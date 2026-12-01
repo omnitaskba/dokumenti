@@ -28,7 +28,7 @@ function render(v) {
   return esc(v);
 }
 
-export const ACCENTS = { tabele: '#047857', tekst: '#4f46e5', prezentacije: '#a23677' };
+export const ACCENTS = { tabele: '#047857', tekst: '#4f46e5', prezentacije: '#a23677', skripta: '#a4461a' };
 
 export function page({ lang = 'en', title, body, nav = '', bodyClass = '' }) {
   return `<!doctype html>

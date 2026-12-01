@@ -8,6 +8,7 @@
   --tabele: #047857;
   --tekst: #4f46e5;
   --prezentacije: #a23677;
+  --skripta: #a4461a;
   --link: #1d4ed8;
   color-scheme: light;
 }
@@ -69,6 +70,7 @@ h3 { font-size: 14px; margin: 0 0 6px; }
 .app-tabele { --accent: var(--tabele); }
 .app-tekst { --accent: var(--tekst); }
 .app-prezentacije { --accent: var(--prezentacije); }
+.app-skripta { --accent: var(--skripta); }
 
 .button {
   display: inline-block;
@@ -131,6 +133,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .tag-tabele { background: var(--tabele); }
 .tag-tekst { background: var(--tekst); }
 .tag-prezentacije { background: var(--prezentacije); }
+.tag-skripta { background: var(--skripta); }
 
 pre.stack {
   background: #f4f6fa;

@@ -8,7 +8,7 @@ import { dayOf } from './db.js';
 export const FEEDBACK_MAX_BYTES = 16 * 1024;
 const USER_AGENT = 'dokumenti-feedback';
 
-export const APPS = { tabele: 'Tabele', tekst: 'Tekst', prezentacije: 'Prezentacije' };
+export const APPS = { tabele: 'Tabele', tekst: 'Tekst', prezentacije: 'Prezentacije', skripta: 'Skripta' };
 const TYPES = ['problem', 'request'];
 const LOCALES = { en: 'English', bs: 'Bosanski' };
 const ZWSP = '\u200B';

@@ -38,6 +38,7 @@ const T = {
     tabele: 'Opens, edits and saves Excel spreadsheets (.xlsx). Imports .xls, .csv and .tsv.',
     tekst: 'Opens, edits and saves Word documents (.docx). Imports .doc.',
     prezentacije: 'Presentations. In development.',
+    skripta: 'Screenplays in Fountain and Final Draft files. In development.',
     download: (a) => `Download ${a}`,
     soon: 'Not available yet',
     req: 'Requires a Mac (Apple Silicon or Intel) with macOS 13 or later. The apps are signed and notarised by Apple.',
@@ -53,6 +54,7 @@ const T = {
     tabele: 'Otvara, uređuje i sprema Excel tabele (.xlsx). Uvozi .xls, .csv i .tsv.',
     tekst: 'Otvara, uređuje i sprema Word dokumente (.docx). Uvozi .doc.',
     prezentacije: 'Prezentacije. U izradi.',
+    skripta: 'Scenariji u Fountain i Final Draft datotekama. U izradi.',
     download: (a) => `Preuzmi ${a}`,
     soon: 'Još nije dostupno',
     req: 'Potreban je Mac (Apple Silicon ili Intel) s macOS-om 13 ili novijim. Aplikacije su potpisane i ovjerene kod Applea.',
@@ -77,6 +79,7 @@ const APPS = [
   { id: 'tabele', name: 'Tabele', available: true },
   { id: 'tekst', name: 'Tekst', available: true },
   { id: 'prezentacije', name: 'Prezentacije', available: false },
+  { id: 'skripta', name: 'Skripta', available: false },
 ];
 
 /** downloads: { tabele: url, … } from the update feed; missing apps link to the releases page. */
