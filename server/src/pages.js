@@ -108,7 +108,9 @@ ${footer(lang)}`;
 }
 
 function privacyBody(lang, days) {
-  const mail = html`<a href="mailto:${CONTACT}">${CONTACT}</a>`;
+  // The email_off comments stop Cloudflare's e-mail obfuscation, which needs a script our CSP forbids
+  // (visitors would see "[email protected]").
+  const mail = html`<!--email_off--><a href="mailto:${CONTACT}">${CONTACT}</a><!--/email_off-->`;
   if (lang === 'bs') {
     return html`
 <article class="card prose">
