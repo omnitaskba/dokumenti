@@ -1,0 +1,1578 @@
+{
+  "accept": {
+    "body": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m16 9-5.5 5.5L8 12\"/>",
+    "source": "lucide:circle-check",
+    "tags": [
+      "review",
+      "accept change",
+      "checkmark",
+      "done",
+      "completed",
+      "finished"
+    ]
+  },
+  "accept-all": {
+    "body": "<path d=\"M13 5h8\"/><path d=\"M13 12h8\"/><path d=\"M13 19h8\"/><path d=\"m3 17 2 2 4-4\"/><path d=\"m3 7 2 2 4-4\"/>",
+    "source": "lucide:list-checks",
+    "tags": [
+      "review",
+      "accept all changes",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "ai": {
+    "body": "<path d=\"m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72\"/><path d=\"m14 7 3 3\"/><path d=\"M5 6v4\"/><path d=\"M19 14v4\"/><path d=\"M10 2v2\"/><path d=\"M7 8H3\"/><path d=\"M21 16h-4\"/><path d=\"M11 3H9\"/>",
+    "source": "lucide:wand-sparkles",
+    "tags": [
+      "ai",
+      "generate",
+      "magic",
+      "sparkle",
+      "stars"
+    ]
+  },
+  "align-bottom": {
+    "body": "<path d=\"M12 17V3\"/><path d=\"m6 11 6 6 6-6\"/><path d=\"M19 21H5\"/>",
+    "source": "lucide:arrow-down-to-line",
+    "tags": [
+      "cell",
+      "vertical alignment",
+      "direction",
+      "movement",
+      "vertical",
+      "downward"
+    ]
+  },
+  "align-center": {
+    "body": "<path d=\"M21 5H3\"/><path d=\"M17 12H7\"/><path d=\"M19 19H5\"/>",
+    "source": "lucide:text-align-center",
+    "tags": [
+      "paragraph",
+      "alignment",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "align-justify": {
+    "body": "<path d=\"M3 5h18\"/><path d=\"M3 12h18\"/><path d=\"M3 19h18\"/>",
+    "source": "lucide:text-align-justify",
+    "tags": [
+      "paragraph",
+      "alignment",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "align-left": {
+    "body": "<path d=\"M21 5H3\"/><path d=\"M15 12H3\"/><path d=\"M17 19H3\"/>",
+    "source": "lucide:text-align-start",
+    "tags": [
+      "paragraph",
+      "alignment",
+      "position",
+      "placement",
+      "left",
+      "left edge"
+    ]
+  },
+  "align-middle": {
+    "body": "<path d=\"M10 12H8\"/><path d=\"M12 22v-6\"/><path d=\"M12 8V2\"/><path d=\"m15 19-3-3-3 3\"/><path d=\"m15 5-3 3-3-3\"/><path d=\"M16 12h-2\"/><path d=\"M22 12h-2\"/><path d=\"M4 12H2\"/>",
+    "source": "lucide:arrows-to-axis-dashed-horizontal",
+    "tags": [
+      "cell",
+      "vertical alignment",
+      "center",
+      "dashed",
+      "dotted",
+      "broken line",
+      "collapse"
+    ]
+  },
+  "align-right": {
+    "body": "<path d=\"M21 5H3\"/><path d=\"M21 12H9\"/><path d=\"M21 19H7\"/>",
+    "source": "lucide:text-align-end",
+    "tags": [
+      "paragraph",
+      "alignment",
+      "position",
+      "placement",
+      "right",
+      "right edge"
+    ]
+  },
+  "align-top": {
+    "body": "<path d=\"M5 3h14\"/><path d=\"m18 13-6-6-6 6\"/><path d=\"M12 7v14\"/>",
+    "source": "lucide:arrow-up-to-line",
+    "tags": [
+      "cell",
+      "vertical alignment",
+      "direction",
+      "movement",
+      "vertical",
+      "upward"
+    ]
+  },
+  "autofit-all-columns": {
+    "body": "<rect x=\"3\" y=\"3\" width=\"18\" height=\"9\" rx=\"2\"/><path d=\"M9 3v9\"/><path d=\"M15 3v9\"/><path d=\"M5 18h14\"/><path d=\"m7 15.5-2.5 2.5 2.5 2.5\"/><path d=\"m17 15.5 2.5 2.5-2.5 2.5\"/>",
+    "source": "custom",
+    "tags": [
+      "column",
+      "width",
+      "autofit",
+      "sheet"
+    ]
+  },
+  "autofit-columns": {
+    "body": "<path d=\"M4 4v16\"/><path d=\"M20 4v16\"/><path d=\"M8 12h8\"/><path d=\"m10 9-3 3 3 3\"/><path d=\"m14 9 3 3-3 3\"/>",
+    "source": "custom",
+    "tags": [
+      "column",
+      "width",
+      "autofit",
+      "fit to contents"
+    ]
+  },
+  "autosum": {
+    "body": "<path d=\"M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2\"/>",
+    "source": "lucide:sigma",
+    "tags": [
+      "cell",
+      "formula",
+      "sum",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "bold": {
+    "body": "<path d=\"M6 12h9a4 4 0 010 8H7a1 1 0 01-1-1V5a1 1 0 011-1h7a4 4 0 010 8\"/>",
+    "source": "lucide:letter-b",
+    "tags": [
+      "text",
+      "format",
+      "strong",
+      "emphasis",
+      "alphabet"
+    ]
+  },
+  "border-bottom": {
+    "body": "<path d=\"M3 21h18\"/><path d=\"M3 3h.01M3 12h.01M12 3h.01M21 3h.01M7.5 3h.01M3 7.5h.01M7.5 12h.01M12 7.5h.01M21 7.5h.01M12 12h.01M21 12h.01M16.5 3h.01M3 16.5h.01M16.5 12h.01M12 16.5h.01M21 16.5h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders",
+      "underline"
+    ]
+  },
+  "border-left": {
+    "body": "<path d=\"M3 3v18\"/><path d=\"M12 3h.01M21 3h.01M7.5 3h.01M7.5 12h.01M12 7.5h.01M7.5 21h.01M21 7.5h.01M12 12h.01M12 21h.01M21 12h.01M16.5 3h.01M16.5 12h.01M12 16.5h.01M16.5 21h.01M21 16.5h.01M21 21h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders"
+    ]
+  },
+  "border-right": {
+    "body": "<path d=\"M21 3v18\"/><path d=\"M3 3h.01M3 12h.01M12 3h.01M3 21h.01M7.5 3h.01M3 7.5h.01M7.5 12h.01M12 7.5h.01M7.5 21h.01M12 12h.01M12 21h.01M16.5 3h.01M3 16.5h.01M16.5 12h.01M12 16.5h.01M16.5 21h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders"
+    ]
+  },
+  "border-top": {
+    "body": "<path d=\"M3 3h18\"/><path d=\"M3 12h.01M3 21h.01M3 7.5h.01M7.5 12h.01M12 7.5h.01M7.5 21h.01M21 7.5h.01M12 12h.01M12 21h.01M21 12h.01M3 16.5h.01M16.5 12h.01M12 16.5h.01M16.5 21h.01M21 16.5h.01M21 21h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders"
+    ]
+  },
+  "borders-all": {
+    "body": "<path d=\"M3 3h18v18H3zM12 3v18M3 12h18\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders",
+      "grid"
+    ]
+  },
+  "borders-none": {
+    "body": "<path d=\"M3 3h.01M3 12h.01M12 3h.01M3 21h.01M21 3h.01M7.5 3h.01M3 7.5h.01M7.5 12h.01M12 7.5h.01M7.5 21h.01M21 7.5h.01M12 12h.01M12 21h.01M21 12h.01M16.5 3h.01M3 16.5h.01M16.5 12h.01M12 16.5h.01M16.5 21h.01M21 16.5h.01M21 21h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders",
+      "remove borders"
+    ]
+  },
+  "borders-outside": {
+    "body": "<path d=\"M3 3h18v18H3z\"/><path d=\"M7.5 12h.01M12 7.5h.01M12 12h.01M16.5 12h.01M12 16.5h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders",
+      "outline"
+    ]
+  },
+  "borders-thick-outside": {
+    "body": "<path d=\"M3 3h18v18H3z\"/><path d=\"M4.5 4.5h15v15h-15z\"/><path d=\"M7.5 12h.01M12 7.5h.01M12 12h.01M16.5 12h.01M12 16.5h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "borders",
+      "thick box border",
+      "outline"
+    ]
+  },
+  "check": {
+    "body": "<path d=\"M20 6 9 17l-5-5\"/>",
+    "source": "lucide:check",
+    "tags": [
+      "done",
+      "selected",
+      "tick",
+      "checkmark",
+      "completed",
+      "finished"
+    ]
+  },
+  "chevron-down": {
+    "body": "<path d=\"m6 9 6 6 6-6\"/>",
+    "source": "lucide:chevron-down",
+    "tags": [
+      "dropdown",
+      "caret",
+      "expand",
+      "direction",
+      "movement",
+      "vertical",
+      "downward"
+    ]
+  },
+  "chevron-left": {
+    "body": "<path d=\"m15 18-6-6 6-6\"/>",
+    "source": "lucide:chevron-left",
+    "tags": [
+      "previous",
+      "back",
+      "direction",
+      "movement",
+      "horizontal",
+      "leftward"
+    ]
+  },
+  "chevron-right": {
+    "body": "<path d=\"m9 18 6-6-6-6\"/>",
+    "source": "lucide:chevron-right",
+    "tags": [
+      "next",
+      "forward",
+      "direction",
+      "movement",
+      "horizontal",
+      "rightward"
+    ]
+  },
+  "chevron-up": {
+    "body": "<path d=\"m18 15-6-6-6 6\"/>",
+    "source": "lucide:chevron-up",
+    "tags": [
+      "dropdown",
+      "caret",
+      "collapse",
+      "direction",
+      "movement",
+      "vertical",
+      "upward"
+    ]
+  },
+  "clear": {
+    "body": "<path d=\"M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21\"/><path d=\"m5.082 11.09 8.828 8.828\"/>",
+    "source": "lucide:eraser",
+    "tags": [
+      "edit",
+      "delete contents",
+      "erase",
+      "minus",
+      "remove",
+      "delete",
+      "cancel"
+    ]
+  },
+  "clear-formatting": {
+    "body": "<path d=\"M4 7V4h16v3\"/><path d=\"M5 20h6\"/><path d=\"M13 4 8 20\"/><path d=\"m15 15 5 5\"/><path d=\"m20 15-5 5\"/>",
+    "source": "lucide:remove-formatting",
+    "tags": [
+      "text",
+      "format",
+      "reset",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "close": {
+    "body": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>",
+    "source": "lucide:x",
+    "tags": [
+      "file",
+      "window",
+      "close",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "comment": {
+    "body": "<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/>",
+    "source": "lucide:message-square",
+    "tags": [
+      "insert",
+      "review",
+      "note",
+      "comment",
+      "chat",
+      "conversation",
+      "dialog"
+    ]
+  },
+  "comments-panel": {
+    "body": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/>",
+    "source": "lucide:panel-right",
+    "tags": [
+      "review",
+      "comments",
+      "side panel",
+      "position",
+      "placement",
+      "right",
+      "right edge"
+    ]
+  },
+  "copy": {
+    "body": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>",
+    "source": "lucide:copy",
+    "tags": [
+      "edit",
+      "clipboard",
+      "duplicate",
+      "clone",
+      "multiple"
+    ]
+  },
+  "currency": {
+    "body": "<rect width=\"20\" height=\"12\" x=\"2\" y=\"6\" rx=\"2\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/><path d=\"M6 12h.01M18 12h.01\"/>",
+    "source": "lucide:banknote",
+    "tags": [
+      "cell",
+      "number",
+      "money",
+      "accounting",
+      "currency",
+      "payment",
+      "bill"
+    ]
+  },
+  "cut": {
+    "body": "<circle cx=\"6\" cy=\"6\" r=\"3\"/><path d=\"M8.12 8.12 12 12\"/><path d=\"M20 4 8.12 15.88\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><path d=\"M14.8 14.8 20 20\"/>",
+    "source": "lucide:scissors",
+    "tags": [
+      "edit",
+      "clipboard",
+      "cut",
+      "snip",
+      "chop",
+      "stationery"
+    ]
+  },
+  "date": {
+    "body": "<path d=\"M8 2v3\"/><path d=\"M16 2v3\"/><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M3 9h18\"/>",
+    "source": "lucide:calendar",
+    "tags": [
+      "insert",
+      "date",
+      "time",
+      "day",
+      "month",
+      "year"
+    ]
+  },
+  "decimals-decrease": {
+    "body": "<path d=\"m13 21-3-3 3-3\"/><path d=\"M20 18H10\"/><path d=\"M3 11h.01\"/><rect x=\"6\" y=\"3\" width=\"5\" height=\"8\" rx=\"2.5\"/>",
+    "source": "lucide:decimals-arrow-left",
+    "tags": [
+      "cell",
+      "number",
+      "precision",
+      "digit",
+      "numeral",
+      "numeric"
+    ]
+  },
+  "decimals-increase": {
+    "body": "<path d=\"M10 18h10\"/><path d=\"m17 21 3-3-3-3\"/><path d=\"M3 11h.01\"/><rect x=\"15\" y=\"3\" width=\"5\" height=\"8\" rx=\"2.5\"/><rect x=\"6\" y=\"3\" width=\"5\" height=\"8\" rx=\"2.5\"/>",
+    "source": "lucide:decimals-arrow-right",
+    "tags": [
+      "cell",
+      "number",
+      "precision",
+      "digit",
+      "numeral",
+      "numeric"
+    ]
+  },
+  "delete": {
+    "body": "<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>",
+    "source": "lucide:trash",
+    "tags": [
+      "remove",
+      "trash",
+      "bin",
+      "minus",
+      "delete",
+      "cancel"
+    ]
+  },
+  "delete-column": {
+    "body": "<rect x=\"14\" y=\"3\" width=\"7\" height=\"18\" rx=\"1\"/><path d=\"m4 9 6 6\"/><path d=\"m10 9-6 6\"/>",
+    "source": "custom",
+    "tags": [
+      "column",
+      "delete",
+      "remove column"
+    ]
+  },
+  "delete-row": {
+    "body": "<rect x=\"3\" y=\"13\" width=\"18\" height=\"7\" rx=\"1\"/><path d=\"m9 3.5 6 6\"/><path d=\"m15 3.5-6 6\"/>",
+    "source": "custom",
+    "tags": [
+      "row",
+      "delete",
+      "remove row"
+    ]
+  },
+  "direction-ltr": {
+    "body": "<path d=\"M10 3v11\"/><path d=\"M10 9H7a1 1 0 0 1 0-6h8\"/><path d=\"M14 3v11\"/><path d=\"m18 14 4 4H2\"/><path d=\"m22 18-4 4\"/>",
+    "source": "lucide:pilcrow-right",
+    "tags": [
+      "paragraph",
+      "left to right",
+      "mark",
+      "paraph",
+      "blind"
+    ]
+  },
+  "direction-rtl": {
+    "body": "<path d=\"M14 3v11\"/><path d=\"M14 9h-3a3 3 0 0 1 0-6h9\"/><path d=\"M18 3v11\"/><path d=\"M22 18H2l4-4\"/><path d=\"m6 22-4-4\"/>",
+    "source": "lucide:pilcrow-left",
+    "tags": [
+      "paragraph",
+      "right to left",
+      "mark",
+      "paraph",
+      "blind"
+    ]
+  },
+  "edit": {
+    "body": "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>",
+    "source": "lucide:pencil",
+    "tags": [
+      "edit",
+      "editing mode",
+      "write",
+      "modify",
+      "update",
+      "revise"
+    ]
+  },
+  "export-pdf": {
+    "body": "<path d=\"M14 2v5a1 1 0 001 1h5\"/><path d=\"M4 9.344V4a2 2 0 012-2h8a2.4 2.4 0 011.706.706l3.588 3.588A2.4 2.4 0 0120 8v12a2 2 0 01-2 2H6a2 2 0 01-1.821-1.172\"/><path d=\"m7 12-3 3\"/><path d=\"m7 18-3-3h8\"/>",
+    "source": "lucide:file-output",
+    "tags": [
+      "file",
+      "export",
+      "pdf",
+      "document"
+    ]
+  },
+  "external-link": {
+    "body": "<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>",
+    "source": "lucide:external-link",
+    "tags": [
+      "open link",
+      "new window",
+      "outbound",
+      "open",
+      "share",
+      "redirect"
+    ]
+  },
+  "file": {
+    "body": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/>",
+    "source": "lucide:file",
+    "tags": [
+      "file",
+      "document"
+    ]
+  },
+  "fill-color": {
+    "body": "<path d=\"M11.25 5.75 7.5 2\"/><path d=\"M17.244 9.5H4.531\"/><path d=\"M18.859 14.285A2.505 2.505 0 0 1 18 12.875a2.475 2.475 0 0 1-.859 1.41c-.431.345-.641.765-.641 1.196A1.5 1.5 0 0 0 18 17a1.5 1.5 0 0 0 1.5-1.519c0-.435-.214-.847-.641-1.196\"/><path d=\"m9.375 3.875 1.611-1.611a.904.904 0 0 1 1.278 0l5.472 5.472a.904.904 0 0 1 0 1.278l-5.694 5.694a2.711 2.711 0 0 1-3.834 0l-2.916-2.916a2.711 2.711 0 0 1 0-3.834l1.96-1.96\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "colour",
+      "background",
+      "paint bucket",
+      "swatch"
+    ],
+    "note": "Lucide paint-bucket scaled to 0.75 above the swatch area"
+  },
+  "fill-handle": {
+    "body": "<rect x=\"3\" y=\"3\" width=\"12\" height=\"12\" rx=\"2\"/><rect x=\"13\" y=\"13\" width=\"4\" height=\"4\" rx=\"1\" fill=\"currentColor\"/><path d=\"m18.5 18.5 2.5 2.5\"/><path d=\"M21 17v4h-4\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "fill",
+      "drag",
+      "autofill",
+      "series"
+    ]
+  },
+  "filter": {
+    "body": "<path d=\"M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z\"/>",
+    "source": "lucide:funnel",
+    "tags": [
+      "data",
+      "filter",
+      "hopper"
+    ]
+  },
+  "find": {
+    "body": "<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>",
+    "source": "lucide:search",
+    "tags": [
+      "edit",
+      "search",
+      "magnifier",
+      "scan",
+      "scanning"
+    ]
+  },
+  "folder": {
+    "body": "<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>",
+    "source": "lucide:folder",
+    "tags": [
+      "file",
+      "folder",
+      "directory"
+    ]
+  },
+  "font": {
+    "body": "<path d=\"M12 4v16\"/><path d=\"M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2\"/><path d=\"M9 20h6\"/>",
+    "source": "lucide:type",
+    "tags": [
+      "text",
+      "font family",
+      "typeface",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "font-size": {
+    "body": "<path d=\"m15 16 2.536-7.328a1.02 1.02 1 0 1 1.928 0L22 16\"/><path d=\"M15.697 14h5.606\"/><path d=\"m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16\"/><path d=\"M3.304 13h6.392\"/>",
+    "source": "lucide:a-large-small",
+    "tags": [
+      "text",
+      "font size",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "format-painter": {
+    "body": "<path d=\"m14.622 17.897-10.68-2.913\"/><path d=\"M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z\"/><path d=\"M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15\"/>",
+    "source": "lucide:paintbrush",
+    "tags": [
+      "text",
+      "copy format",
+      "paint",
+      "brush",
+      "paintbrush",
+      "design",
+      "color"
+    ]
+  },
+  "formatting-marks": {
+    "body": "<path d=\"M13 4v16\"/><path d=\"M17 4v16\"/><path d=\"M19 4H9.5a4.5 4.5 0 0 0 0 9H13\"/>",
+    "source": "lucide:pilcrow",
+    "tags": [
+      "view",
+      "show formatting",
+      "pilcrow",
+      "paragraph",
+      "mark",
+      "paraph",
+      "blind"
+    ]
+  },
+  "freeze-panes": {
+    "body": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M9 21V9\"/>",
+    "source": "lucide:panels-top-left",
+    "tags": [
+      "view",
+      "freeze",
+      "header",
+      "position",
+      "placement",
+      "top",
+      "topmost"
+    ]
+  },
+  "function": {
+    "body": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 17c2 0 2.8-1 2.8-2.8V10c0-2 1-3.3 3.2-3\"/><path d=\"M9 11.2h5.7\"/>",
+    "source": "lucide:square-function",
+    "tags": [
+      "cell",
+      "formula",
+      "fx",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "header-footer": {
+    "body": "<path d=\"M14 15h1\"/><path d=\"M14 9h1\"/><path d=\"M19 15h2\"/><path d=\"M19 9h2\"/><path d=\"M3 15h2\"/><path d=\"M3 9h2\"/><path d=\"M9 15h1\"/><path d=\"M9 9h1\"/><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/>",
+    "source": "lucide:panel-top-bottom-dashed",
+    "tags": [
+      "page",
+      "header",
+      "footer",
+      "position",
+      "placement",
+      "top",
+      "topmost"
+    ]
+  },
+  "help": {
+    "body": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M9 9.5a3 2.5 0 016 0c0 2-2 2-3 3.5\"/><path d=\"M12 17h.01\"/>",
+    "source": "lucide:circle-question-mark",
+    "tags": [
+      "status",
+      "help",
+      "question",
+      "assistance",
+      "support",
+      "guide"
+    ]
+  },
+  "hide": {
+    "body": "<path d=\"M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49\"/><path d=\"M14.084 14.158a3 3 0 0 1-4.242-4.242\"/><path d=\"M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143\"/><path d=\"m2 2 20 20\"/>",
+    "source": "lucide:eye-off",
+    "tags": [
+      "row",
+      "column",
+      "hide",
+      "view",
+      "watch",
+      "see",
+      "show"
+    ]
+  },
+  "highlight": {
+    "body": "<path d=\"M9.2 7.6 4.4 12.4v2.4h7.2l2.4-2.4\"/><path d=\"m19.6 8.4-3.68 3.68a1.6 1.6 0 0 1-2.24 0L9.52 7.92a1.6 1.6 0 0 1 0-2.24L13.2 2\"/>",
+    "source": "custom",
+    "tags": [
+      "text",
+      "colour",
+      "highlighter",
+      "marker",
+      "swatch"
+    ],
+    "note": "Lucide highlighter scaled to 0.8 above the swatch area"
+  },
+  "horizontal-line": {
+    "body": "<path d=\"M2 12h20\"/><path d=\"M6 6h12\"/><path d=\"M6 18h12\"/>",
+    "source": "custom",
+    "tags": [
+      "insert",
+      "rule",
+      "divider",
+      "separator"
+    ]
+  },
+  "image": {
+    "body": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21\"/>",
+    "source": "lucide:image",
+    "tags": [
+      "insert",
+      "picture",
+      "photo"
+    ]
+  },
+  "indent-decrease": {
+    "body": "<path d=\"M21 5H11\"/><path d=\"M21 12H11\"/><path d=\"M21 19H11\"/><path d=\"m7 8-4 4 4 4\"/>",
+    "source": "lucide:list-indent-decrease",
+    "tags": [
+      "paragraph",
+      "outdent",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "indent-increase": {
+    "body": "<path d=\"M21 5H11\"/><path d=\"M21 12H11\"/><path d=\"M21 19H11\"/><path d=\"m3 8 4 4-4 4\"/>",
+    "source": "lucide:list-indent-increase",
+    "tags": [
+      "paragraph",
+      "indent",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "info": {
+    "body": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>",
+    "source": "lucide:info",
+    "tags": [
+      "status",
+      "about",
+      "information",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "insert-column": {
+    "body": "<rect x=\"14\" y=\"3\" width=\"7\" height=\"18\" rx=\"1\"/><path d=\"M3.5 12h7\"/><path d=\"M7 8.5v7\"/>",
+    "source": "custom",
+    "tags": [
+      "column",
+      "insert",
+      "add column left",
+      "before"
+    ]
+  },
+  "insert-column-right": {
+    "body": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"18\" rx=\"1\"/><path d=\"M13.5 12h7\"/><path d=\"M17 8.5v7\"/>",
+    "source": "custom",
+    "tags": [
+      "column",
+      "insert",
+      "add column right",
+      "after"
+    ]
+  },
+  "insert-row": {
+    "body": "<rect x=\"3\" y=\"13\" width=\"18\" height=\"7\" rx=\"1\"/><path d=\"M12 3v7\"/><path d=\"M8.5 6.5h7\"/>",
+    "source": "custom",
+    "tags": [
+      "row",
+      "insert",
+      "add row above",
+      "before"
+    ]
+  },
+  "insert-row-below": {
+    "body": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"7\" rx=\"1\"/><path d=\"M12 14v7\"/><path d=\"M8.5 17.5h7\"/>",
+    "source": "custom",
+    "tags": [
+      "row",
+      "insert",
+      "add row below",
+      "after"
+    ]
+  },
+  "italic": {
+    "body": "<line x1=\"19\" x2=\"10\" y1=\"4\" y2=\"4\"/><line x1=\"14\" x2=\"5\" y1=\"20\" y2=\"20\"/><line x1=\"15\" x2=\"9\" y1=\"4\" y2=\"20\"/>",
+    "source": "lucide:italic",
+    "tags": [
+      "text",
+      "format",
+      "emphasis",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "language": {
+    "body": "<path d=\"m5 8 6 6\"/><path d=\"m4 14 6-6 2-3\"/><path d=\"M2 5h12\"/><path d=\"M7 2h1\"/><path d=\"m22 22-5-10-5 10\"/><path d=\"M14 18h6\"/>",
+    "source": "lucide:languages",
+    "tags": [
+      "settings",
+      "language",
+      "translate",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "line-spacing": {
+    "body": "<path d=\"M3 5h8\"/><path d=\"M3 12h8\"/><path d=\"M3 19h8\"/><path d=\"m15 8 3-3 3 3\"/><path d=\"m15 16 3 3 3-3\"/>",
+    "source": "lucide:list-chevrons-up-down",
+    "tags": [
+      "paragraph",
+      "line height",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "link": {
+    "body": "<path d=\"m11 6 1.5-1.5a5 5 0 018.415 3.51A5 5 0 0119.5 11.5L18 13\"/><path d=\"m13 18-1.5 1.5a5 5 0 01-8.415-3.51A5 5 0 014.5 12.5L6 11\"/><path d=\"m9 15 6-6\"/>",
+    "source": "lucide:link",
+    "tags": [
+      "insert",
+      "hyperlink",
+      "url",
+      "chain",
+      "www",
+      "http"
+    ]
+  },
+  "list-bullet": {
+    "body": "<path d=\"M3 5h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 19h.01\"/><path d=\"M8 5h13\"/><path d=\"M8 12h13\"/><path d=\"M8 19h13\"/>",
+    "source": "lucide:list",
+    "tags": [
+      "paragraph",
+      "bullets",
+      "unordered",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "list-numbered": {
+    "body": "<path d=\"M11 5h10\"/><path d=\"M11 12h10\"/><path d=\"M11 19h10\"/><path d=\"M4 4h1v5\"/><path d=\"M4 9h2\"/><path d=\"M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02\"/>",
+    "source": "lucide:list-ordered",
+    "tags": [
+      "paragraph",
+      "numbering",
+      "ordered",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "margins": {
+    "body": "<rect x=\"4\" y=\"2\" width=\"16\" height=\"20\" rx=\"2\"/><path d=\"M8 6h.01M12 6h.01M16 6h.01M8 10h.01M16 10h.01M8 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01\"/>",
+    "source": "custom",
+    "tags": [
+      "page",
+      "margins",
+      "layout"
+    ]
+  },
+  "match-case": {
+    "body": "<path d=\"m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16\"/><path d=\"M22 9v7\"/><path d=\"M3.304 13h6.392\"/><circle cx=\"18.5\" cy=\"12.5\" r=\"3.5\"/>",
+    "source": "lucide:case-sensitive",
+    "tags": [
+      "find",
+      "match case",
+      "case sensitive",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "merge-cells": {
+    "body": "<path d=\"M12 21v-6\"/><path d=\"M12 9V3\"/><path d=\"M3 15h18\"/><path d=\"M3 9h18\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>",
+    "source": "lucide:table-cells-merge",
+    "tags": [
+      "cell",
+      "table",
+      "merge",
+      "spreadsheet",
+      "grid",
+      "csv",
+      "xls"
+    ]
+  },
+  "minus": {
+    "body": "<path d=\"M5 12h14\"/>",
+    "source": "lucide:minus",
+    "tags": [
+      "remove",
+      "subtract",
+      "minus",
+      "delete",
+      "cancel"
+    ]
+  },
+  "more": {
+    "body": "<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>",
+    "source": "lucide:ellipsis",
+    "tags": [
+      "menu",
+      "overflow",
+      "more",
+      "et cetera",
+      "etc",
+      "loader",
+      "loading"
+    ]
+  },
+  "more-vertical": {
+    "body": "<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"12\" cy=\"5\" r=\"1\"/><circle cx=\"12\" cy=\"19\" r=\"1\"/>",
+    "source": "lucide:ellipsis-vertical",
+    "tags": [
+      "menu",
+      "overflow",
+      "kebab",
+      "options",
+      "spread",
+      "more"
+    ]
+  },
+  "new": {
+    "body": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M9 15h6\"/><path d=\"M12 18v-6\"/>",
+    "source": "lucide:file-plus",
+    "tags": [
+      "file",
+      "document",
+      "create",
+      "plus",
+      "add",
+      "new"
+    ]
+  },
+  "number-format": {
+    "body": "<line x1=\"4\" x2=\"20\" y1=\"9\" y2=\"9\"/><line x1=\"4\" x2=\"20\" y1=\"15\" y2=\"15\"/><line x1=\"10\" x2=\"8\" y1=\"3\" y2=\"21\"/><line x1=\"16\" x2=\"14\" y1=\"3\" y2=\"21\"/>",
+    "source": "lucide:hash",
+    "tags": [
+      "cell",
+      "number",
+      "format",
+      "hashtag",
+      "pound"
+    ]
+  },
+  "open": {
+    "body": "<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>",
+    "source": "lucide:folder-open",
+    "tags": [
+      "file",
+      "folder",
+      "browse",
+      "directory"
+    ]
+  },
+  "orientation-landscape": {
+    "body": "<rect x=\"2\" y=\"5\" width=\"20\" height=\"14\" rx=\"2\"/>",
+    "source": "lucide:rectangle-horizontal",
+    "tags": [
+      "page",
+      "landscape",
+      "rectangle",
+      "aspect ratio",
+      "16:9",
+      "horizontal"
+    ]
+  },
+  "orientation-portrait": {
+    "body": "<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\"/>",
+    "source": "lucide:rectangle-vertical",
+    "tags": [
+      "page",
+      "portrait",
+      "rectangle",
+      "aspect ratio",
+      "9:16",
+      "vertical"
+    ]
+  },
+  "page-break": {
+    "body": "<path d=\"M5 2v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V2\"/><path d=\"M3 12h3\"/><path d=\"M10.5 12h3\"/><path d=\"M18 12h3\"/><path d=\"M5 22v-4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4\"/>",
+    "source": "custom",
+    "tags": [
+      "insert",
+      "page",
+      "break"
+    ]
+  },
+  "page-number": {
+    "body": "<path d=\"M4 12V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 16h2v6\"/><path d=\"M10 22h4\"/><rect x=\"2\" y=\"16\" width=\"4\" height=\"6\" rx=\"2\"/>",
+    "source": "lucide:file-digit",
+    "tags": [
+      "insert",
+      "page",
+      "numbering",
+      "document",
+      "digit",
+      "number",
+      "numeral"
+    ]
+  },
+  "page-size": {
+    "body": "<path d=\"M10 15v-3\"/><path d=\"M14 15v-3\"/><path d=\"M18 15v-3\"/><path d=\"M2 8V4\"/><path d=\"M22 6H2\"/><path d=\"M22 8V4\"/><path d=\"M6 15v-3\"/><rect x=\"2\" y=\"12\" width=\"20\" height=\"8\" rx=\"2\"/>",
+    "source": "lucide:ruler-dimension-line",
+    "tags": [
+      "page",
+      "paper size",
+      "dimensions",
+      "measurements",
+      "centimeters",
+      "cm",
+      "millimeters"
+    ]
+  },
+  "paragraph-spacing": {
+    "body": "<path d=\"M3 4h10\"/><path d=\"M3 8h7\"/><path d=\"M3 16h10\"/><path d=\"M3 20h7\"/><path d=\"M18 9v6\"/><path d=\"m15.5 6.5 2.5-2.5 2.5 2.5\"/><path d=\"m15.5 17.5 2.5 2.5 2.5-2.5\"/>",
+    "source": "custom",
+    "tags": [
+      "paragraph",
+      "spacing",
+      "space before",
+      "space after"
+    ]
+  },
+  "paste": {
+    "body": "<path d=\"M12 14h8\"/><path d=\"M16 4h2a2 2 0 012 2v2.37\"/><path d=\"m17 17 3-3-3-3\"/><path d=\"M8 4H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2v-.37\"/><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/>",
+    "source": "lucide:clipboard-paste",
+    "tags": [
+      "edit",
+      "clipboard",
+      "copy",
+      "paste"
+    ]
+  },
+  "percent": {
+    "body": "<line x1=\"19\" x2=\"5\" y1=\"5\" y2=\"19\"/><circle cx=\"6.5\" cy=\"6.5\" r=\"2.5\"/><circle cx=\"17.5\" cy=\"17.5\" r=\"2.5\"/>",
+    "source": "lucide:percent",
+    "tags": [
+      "cell",
+      "number",
+      "discount",
+      "sale",
+      "offer",
+      "deal"
+    ]
+  },
+  "plus": {
+    "body": "<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>",
+    "source": "lucide:plus",
+    "tags": [
+      "add",
+      "new",
+      "plus",
+      "create"
+    ]
+  },
+  "print": {
+    "body": "<path d=\"M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2\"/><path d=\"M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6\"/><rect x=\"6\" y=\"14\" width=\"12\" height=\"8\" rx=\"1\"/>",
+    "source": "lucide:printer",
+    "tags": [
+      "file",
+      "printer",
+      "fax",
+      "office",
+      "device"
+    ]
+  },
+  "recent": {
+    "body": "<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M12 7v5l4 2\"/>",
+    "source": "lucide:rotate-ccw-clock",
+    "tags": [
+      "file",
+      "recent",
+      "clock",
+      "arrow",
+      "left",
+      "counter-clockwise",
+      "restart"
+    ]
+  },
+  "redo": {
+    "body": "<path d=\"m15 14 5-5-5-5\"/><path d=\"M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13\"/>",
+    "source": "lucide:redo-2",
+    "tags": [
+      "edit",
+      "history",
+      "forward",
+      "undo",
+      "rerun"
+    ]
+  },
+  "reject": {
+    "body": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m15 9-6 6\"/><path d=\"m9 9 6 6\"/>",
+    "source": "lucide:circle-x",
+    "tags": [
+      "review",
+      "reject change",
+      "x",
+      "remove",
+      "delete",
+      "cancel"
+    ]
+  },
+  "reject-all": {
+    "body": "<path d=\"M16 5H3\"/><path d=\"M11 12H3\"/><path d=\"M16 19H3\"/><path d=\"m15.5 9.5 5 5\"/><path d=\"m20.5 9.5-5 5\"/>",
+    "source": "lucide:list-x",
+    "tags": [
+      "review",
+      "reject all changes",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "repair": {
+    "body": "<path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z\"/>",
+    "source": "lucide:wrench",
+    "tags": [
+      "table",
+      "fix tables",
+      "repair",
+      "account",
+      "settings",
+      "spanner",
+      "diy"
+    ]
+  },
+  "replace": {
+    "body": "<path d=\"M14 4a1 1 0 0 1 1-1\"/><path d=\"M15 10a1 1 0 0 1-1-1\"/><path d=\"M21 4a1 1 0 0 0-1-1\"/><path d=\"M21 9a1 1 0 0 1-1 1\"/><path d=\"m3 7 3 3 3-3\"/><path d=\"M6 10V5a2 2 0 0 1 2-2h2\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>",
+    "source": "lucide:replace",
+    "tags": [
+      "edit",
+      "search",
+      "find and replace",
+      "substitute",
+      "swap",
+      "change"
+    ]
+  },
+  "row-height": {
+    "body": "<path d=\"M4 4h16\"/><path d=\"M4 20h16\"/><path d=\"M12 8v8\"/><path d=\"m9 10 3-3 3 3\"/><path d=\"m9 14 3 3 3-3\"/>",
+    "source": "custom",
+    "tags": [
+      "row",
+      "height",
+      "size"
+    ]
+  },
+  "ruler": {
+    "body": "<path d=\"M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z\"/><path d=\"m14.5 12.5 2-2\"/><path d=\"m11.5 9.5 2-2\"/><path d=\"m8.5 6.5 2-2\"/><path d=\"m17.5 15.5 2-2\"/>",
+    "source": "lucide:ruler",
+    "tags": [
+      "view",
+      "ruler",
+      "measure",
+      "measurements",
+      "centimeters",
+      "cm",
+      "millimeters"
+    ]
+  },
+  "save": {
+    "body": "<path d=\"M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z\"/><path d=\"M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7\"/><path d=\"M7 3v4a1 1 0 0 0 1 1h7\"/>",
+    "source": "lucide:save",
+    "tags": [
+      "file",
+      "floppy",
+      "disk",
+      "floppy disk"
+    ]
+  },
+  "save-as": {
+    "body": "<path d=\"M11 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10.2a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V10\"/><path d=\"M7 3v4a1 1 0 0 0 1 1h7\"/><path d=\"M7 21v-7a1 1 0 0 1 1-1h3\"/><path d=\"M21.378 16.626a1 1 0 0 0-3.004-3.004l-4.01 4.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z\"/>",
+    "source": "custom",
+    "tags": [
+      "file",
+      "save",
+      "floppy",
+      "rename",
+      "save as"
+    ],
+    "note": "Lucide save + the pencil of user-pen"
+  },
+  "settings": {
+    "body": "<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
+    "source": "lucide:settings",
+    "tags": [
+      "preferences",
+      "gear",
+      "options",
+      "cog",
+      "cogwheel",
+      "pinion"
+    ]
+  },
+  "sheet-add": {
+    "body": "<path d=\"M12 3v17a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1H3\"/><path d=\"M16 19h6\"/><path d=\"M19 22v-6\"/>",
+    "source": "lucide:grid-2x2-plus",
+    "tags": [
+      "sheet",
+      "add sheet",
+      "tab",
+      "table",
+      "rows",
+      "columns",
+      "blocks"
+    ]
+  },
+  "sidebar": {
+    "body": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/>",
+    "source": "lucide:panel-left",
+    "tags": [
+      "view",
+      "panel",
+      "sidebar",
+      "position",
+      "placement",
+      "left",
+      "left edge"
+    ]
+  },
+  "sort-asc": {
+    "body": "<path d=\"m3 8 4-4 4 4\"/><path d=\"M7 4v16\"/><path d=\"M11 12h4\"/><path d=\"M11 16h7\"/><path d=\"M11 20h10\"/>",
+    "source": "lucide:arrow-up-narrow-wide",
+    "tags": [
+      "data",
+      "sort",
+      "ascending",
+      "direction",
+      "movement",
+      "vertical",
+      "upward"
+    ]
+  },
+  "sort-desc": {
+    "body": "<path d=\"m3 16 4 4 4-4\"/><path d=\"M7 20V4\"/><path d=\"M11 4h10\"/><path d=\"M11 8h7\"/><path d=\"M11 12h4\"/>",
+    "source": "lucide:arrow-down-wide-narrow",
+    "tags": [
+      "data",
+      "sort",
+      "descending",
+      "direction",
+      "movement",
+      "vertical",
+      "downward"
+    ]
+  },
+  "spelling": {
+    "body": "<path d=\"m20 15-5.5 5.5L12 18\"/><path d=\"m4 16 6-12 5.115 10.23\"/><path d=\"M6 12h8\"/>",
+    "source": "lucide:spell-check",
+    "tags": [
+      "review",
+      "spelling",
+      "proofing",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "strikethrough": {
+    "body": "<path d=\"M16 4H9a3 3 0 0 0-2.83 4\"/><path d=\"M14 12a4 4 0 0 1 0 8H6\"/><line x1=\"4\" x2=\"20\" y1=\"12\" y2=\"12\"/>",
+    "source": "lucide:strikethrough",
+    "tags": [
+      "text",
+      "format",
+      "strike",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "styles": {
+    "body": "<path d=\"M15 5h6\"/><path d=\"M15 12h6\"/><path d=\"M3 19h18\"/><path d=\"m3 12 3.553-7.724a.5.5 0 0 1 .894 0L11 12\"/><path d=\"M3.92 10h6.16\"/>",
+    "source": "lucide:text-initial",
+    "tags": [
+      "text",
+      "paragraph styles",
+      "linked styles",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "subscript": {
+    "body": "<path d=\"m4 5 8 8\"/><path d=\"m12 5-8 8\"/><path d=\"M20 19h-4c0-1.5.44-2 1.5-2.5S20 15.33 20 14c0-.47-.17-.93-.48-1.29a2.11 2.11 0 0 0-2.62-.44c-.42.24-.74.62-.9 1.07\"/>",
+    "source": "lucide:subscript",
+    "tags": [
+      "text",
+      "format",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "superscript": {
+    "body": "<path d=\"m4 19 8-8\"/><path d=\"m12 19-8-8\"/><path d=\"M20 12h-4c0-1.5.442-2 1.5-2.5S20 8.334 20 7.002c0-.472-.17-.93-.484-1.29a2.105 2.105 0 0 0-2.617-.436c-.42.239-.738.614-.899 1.06\"/>",
+    "source": "lucide:superscript",
+    "tags": [
+      "text",
+      "format",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "table": {
+    "body": "<path d=\"M12 3v18\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M3 15h18\"/>",
+    "source": "lucide:table",
+    "tags": [
+      "insert",
+      "table",
+      "grid",
+      "spreadsheet",
+      "csv",
+      "xls"
+    ]
+  },
+  "table-of-contents": {
+    "body": "<path d=\"M16 5H3\"/><path d=\"M16 12H3\"/><path d=\"M16 19H3\"/><path d=\"M21 5h.01\"/><path d=\"M21 12h.01\"/><path d=\"M21 19h.01\"/>",
+    "source": "lucide:table-of-contents",
+    "tags": [
+      "insert",
+      "toc",
+      "outline",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "table-properties": {
+    "body": "<path d=\"M15 3v18\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M21 9H3\"/><path d=\"M21 15H3\"/>",
+    "source": "lucide:table-properties",
+    "tags": [
+      "table",
+      "table actions",
+      "options",
+      "spreadsheet",
+      "grid",
+      "csv",
+      "xls"
+    ]
+  },
+  "text-color": {
+    "body": "<path d=\"m6 16 6-12 6 12\"/><path d=\"M8 12h8\"/>",
+    "source": "custom",
+    "tags": [
+      "text",
+      "colour",
+      "font color",
+      "swatch"
+    ],
+    "note": "Lucide baseline without its underline: the area below y=17 is for the colour swatch"
+  },
+  "thousands": {
+    "body": "<ellipse cx=\"5\" cy=\"12\" rx=\"2\" ry=\"4\"/><ellipse cx=\"12\" cy=\"12\" rx=\"2\" ry=\"4\"/><ellipse cx=\"19\" cy=\"12\" rx=\"2\" ry=\"4\"/>",
+    "source": "custom",
+    "tags": [
+      "cell",
+      "number",
+      "thousands separator",
+      "comma style",
+      "000"
+    ]
+  },
+  "track-changes": {
+    "body": "<path d=\"M14.364 13.634a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506l4.013-4.009a1 1 0 0 0-3.004-3.004z\"/><path d=\"M14.487 7.858A1 1 0 0 1 14 7V2\"/><path d=\"M20 19.645V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l2.516 2.516\"/><path d=\"M8 18h1\"/>",
+    "source": "lucide:file-pen-line",
+    "tags": [
+      "review",
+      "suggesting",
+      "revisions",
+      "document",
+      "edit",
+      "modify",
+      "update"
+    ]
+  },
+  "underline": {
+    "body": "<path d=\"M6 4v6a6 6 0 0 0 12 0V4\"/><line x1=\"4\" x2=\"20\" y1=\"20\" y2=\"20\"/>",
+    "source": "lucide:underline",
+    "tags": [
+      "text",
+      "format",
+      "alphabet",
+      "character",
+      "font"
+    ]
+  },
+  "undo": {
+    "body": "<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>",
+    "source": "lucide:undo-2",
+    "tags": [
+      "edit",
+      "history",
+      "back",
+      "redo",
+      "rerun"
+    ]
+  },
+  "unhide": {
+    "body": "<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
+    "source": "lucide:eye",
+    "tags": [
+      "row",
+      "column",
+      "show",
+      "view",
+      "watch",
+      "see"
+    ]
+  },
+  "unlink": {
+    "body": "<path d=\"m11 6 1.5-1.5a5 5 0 018.415 3.51A5 5 0 0119.5 11.5L18 13\"/><path d=\"m13 18-1.5 1.5a5 5 0 01-8.415-3.51A5 5 0 014.5 12.5L6 11\"/><path d=\"M17 20v2\"/><path d=\"M2 7h2\"/><path d=\"M20 17h2\"/><path d=\"M7 2v2\"/>",
+    "source": "lucide:link-broken",
+    "tags": [
+      "insert",
+      "remove link",
+      "chain",
+      "url",
+      "www",
+      "http"
+    ]
+  },
+  "unmerge-cells": {
+    "body": "<path d=\"M12 15V9\"/><path d=\"M3 15h18\"/><path d=\"M3 9h18\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>",
+    "source": "lucide:table-cells-split",
+    "tags": [
+      "cell",
+      "table",
+      "split cell",
+      "spreadsheet",
+      "grid",
+      "csv",
+      "xls"
+    ]
+  },
+  "view": {
+    "body": "<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>",
+    "source": "lucide:eye",
+    "tags": [
+      "viewing mode",
+      "read only",
+      "preview",
+      "view",
+      "watch",
+      "see",
+      "show"
+    ]
+  },
+  "warning": {
+    "body": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
+    "source": "lucide:triangle-exclamation-point",
+    "tags": [
+      "status",
+      "alert",
+      "caution",
+      "warning",
+      "danger"
+    ]
+  },
+  "watermark": {
+    "body": "<path d=\"M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-6 0c0 2 1 2 1 3.5V13\"/><path d=\"M20 15.5a2.5 2.5 0 0 0-2.5-2.5h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1z\"/><path d=\"M5 22h14\"/>",
+    "source": "lucide:stamp",
+    "tags": [
+      "insert",
+      "page",
+      "watermark",
+      "mark",
+      "print",
+      "clone",
+      "loyalty"
+    ]
+  },
+  "word-count": {
+    "body": "<circle cx=\"7\" cy=\"12\" r=\"3\"/><path d=\"M10 9v6\"/><circle cx=\"17\" cy=\"12\" r=\"3\"/><path d=\"M14 7v8\"/><path d=\"M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1\"/>",
+    "source": "lucide:whole-word",
+    "tags": [
+      "review",
+      "statistics",
+      "count",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "wrap-text": {
+    "body": "<path d=\"m16 16-3 3 3 3\"/><path d=\"M3 12h14.5a1 1 0 0 1 0 7H13\"/><path d=\"M3 19h6\"/><path d=\"M3 5h18\"/>",
+    "source": "lucide:text-wrap",
+    "tags": [
+      "cell",
+      "wrap",
+      "text",
+      "typography",
+      "typesetting",
+      "formatting"
+    ]
+  },
+  "x": {
+    "body": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>",
+    "source": "lucide:x",
+    "tags": [
+      "close",
+      "cancel",
+      "remove",
+      "alphabet",
+      "character",
+      "text",
+      "font"
+    ]
+  },
+  "zoom-in": {
+    "body": "<circle cx=\"11\" cy=\"11\" r=\"8\"/><line x1=\"21\" x2=\"16.65\" y1=\"21\" y2=\"16.65\"/><line x1=\"11\" x2=\"11\" y1=\"8\" y2=\"14\"/><line x1=\"8\" x2=\"14\" y1=\"11\" y2=\"11\"/>",
+    "source": "lucide:zoom-in",
+    "tags": [
+      "view",
+      "zoom",
+      "magnify",
+      "plus",
+      "add",
+      "new",
+      "create"
+    ]
+  },
+  "zoom-out": {
+    "body": "<circle cx=\"11\" cy=\"11\" r=\"8\"/><line x1=\"21\" x2=\"16.65\" y1=\"21\" y2=\"16.65\"/><line x1=\"8\" x2=\"14\" y1=\"11\" y2=\"11\"/>",
+    "source": "lucide:zoom-out",
+    "tags": [
+      "view",
+      "zoom",
+      "minus",
+      "remove",
+      "delete",
+      "cancel"
+    ]
+  },
+  "zoom-reset": {
+    "body": "<path d=\"M3 7V5a2 2 0 0 1 2-2h2\"/><path d=\"M17 3h2a2 2 0 0 1 2 2v2\"/><path d=\"M21 17v2a2 2 0 0 1-2 2h-2\"/><path d=\"M7 21H5a2 2 0 0 1-2-2v-2\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"m16 16-1.9-1.9\"/>",
+    "source": "lucide:scan-search",
+    "tags": [
+      "view",
+      "zoom",
+      "fit",
+      "100%",
+      "qr-code",
+      "barcode",
+      "checkout",
+      "augmented reality"
+    ]
+  }
+}

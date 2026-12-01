@@ -1,0 +1,81 @@
+# dokumenti-ui
+
+Shared look for the Dokumenti apps (Tabele, Tekst, Prezentacije).
+
+- `tokens.json` — the source of truth for colours (light and dark), type, spacing, radii, shadows and sizes.
+- `tokens.css` — generated from it (`python3 build-tokens.py`). Light values on `:root`; dark values apply only under `[data-theme="dark"]`, which no app sets yet.
+- `components.css` — the shared components (`dk-` classes): window, panels, toolbar, icon button, tooltip, group tabs, option button, quick bar, button, field.
+- `toolbar.js` — the two-line toolbar layout (global `DokumentiToolbar`); see below.
+
+Each app sets `data-app` on its root element to pick its accent: none for Tabele (emerald), `tekst` (indigo), `prezentacije` (plum). Apps copy these files in at build time; do not edit the copies.
+
+The browsable style guide with previews and usage rules is the "Dokumenti" design system artifact.
+
+## Toolbar layout (`toolbar.js`, end of `components.css`)
+
+Markup: `.dk-toolbar` > `.dk-toolbar__primary` (clusters) + `.dk-toolbar__groups` (tabs, then the card with the options row `.dk-toolbar__options`; several may exist, hidden ones are skipped). Controls sit in `.dk-cluster` runs; the separator is the cluster's `::after`, so a wrapped row never starts with one.
+
+`const layout = DokumentiToolbar.attach(toolbarEl, {primary, groups, options})` (each optional: element, selector or function; defaults are the classes above). Call `layout.refresh()` after a group switch or relabelling; everything else (resize, fonts, a group re-rendered or a third-party toolbar rebuilt) is picked up by ResizeObserver / MutationObserver in the next frame. A hidden or not-yet-built toolbar is skipped. It owns:
+
+- `data-multirow` on `.dk-toolbar`: set while the options need more than one row beside a ONE-line primary panel and the groups sit beside it (they wrap below when narrower than their flex-basis, 560px). Width-only inputs, so it cannot flip itself back.
+- two-line mode: line 1 = first cluster, line 2 = the rest; the panel's width = its widest line, its height = the options card; the options get the panel's two-line height as `min-height` (inline styles), so tops and bottoms match.
+- `data-stacked` on `.dk-toolbar` while the groups are wrapped below the primary panel (no shared rule uses it; an app may restyle the stacked layout with it, e.g. Tekst puts its tabs beside the panel).
+- `.dk-eol` on every cluster (primary panel and visible options) that ends a visual row: its separator becomes transparent but keeps its width.
+
+Apps must not override `flex-wrap`, `row-gap`, `padding-top/bottom`, `order` or `::after` of the primary panel, or `align-content` of the options, with `#id` rules (they outrank the shared ones); use `column-gap` and `padding-left/right` instead.
+
+## Release builds (`scripts/release.js`), notices (`scripts/notices.js`)
+
+Full guide, one-time credential setup and the pre-flight checklist: **`docs/RELEASING.md`**.
+
+`scripts/release.js` is the shared signed + notarised release path, called by each app's `scripts/build.js --release`
+(`npm run release`). Node built-ins and Apple's CLI tools only. In order: preflight (exactly one `Developer ID
+Application: … (22FX9VSZ3M)` identity; working notary credentials: the keychain profile `dokumenti-notary`, stored
+with an Apple ID or an App Store Connect API key, or `DOKUMENTI_NOTARY_KEY`/`_KEY_ID`/`_ISSUER`), package without the
+ad-hoc signature, sign inside-out with the hardened runtime, verify (signature, runtime flag, `lipo -archs`), zip the
+app → notarise → staple the app, build `dist/<App>-<version>-<arm64|universal>.dmg` from the stapled app, sign,
+notarise and staple the DMG, Gatekeeper checks, print path + size + sha256 + submission IDs.
+
+- `--skip-notarize` signs and builds the DMG only; `--dry-run` packages nothing and prints every command against the
+  bundle already in `dist/`; `--universal` builds an arm64 + x86_64 app (@electron/packager `arch: 'universal'`).
+- `release.bundleMetadata(pkg, root)` gives the packager its Info.plist values from package.json (`bundleId`,
+  `version`, `copyright`), a strictly increasing `CFBundleVersion` and Electron's `LSMinimumSystemVersion`.
+- Env: `DOKUMENTI_TEAM_ID`, `DOKUMENTI_NOTARY_PROFILE`, `DOKUMENTI_SIGN_IDENTITY` (SHA-1, when several identities match).
+- Self-test (step order, credentials, universal, build numbers): `node scripts/release.js --self-test [App.app …]`.
+
+`scripts/notices.js` builds THIRD-PARTY-NOTICES.txt and SOURCE.txt from the packages an app ships (each app's
+`scripts/notices.js` says which), fails on a licence outside the allow-list or without a licence text, and copies
+LICENSE, the notices, SOURCE.txt and Electron's `LICENSE` / `LICENSES.chromium.html` into `Contents/Resources`.
+Self-test: `node scripts/notices.js --self-test`.
+
+## About window (`about/`)
+
+`about.html` + `about.js` (renderer, copied to `src/renderer/generated/`) and `about-main.js` + `about-preload.js`
+(main process, copied to `src/main/generated/`) by each app's `scripts/sync-ui.js`. App menu → About <App>: name,
+version (build), copyright, licence line, "Source code: <package.json repository.url>" or the written offer while it is
+empty, and buttons that open the bundled LICENSE and THIRD-PARTY-NOTICES.txt in a scrollable window. Strings are the
+app's `about.*` i18n keys (listed at the top of `about-main.js`); `about.smokeCheck()` is used by the apps' smoke tests.
+
+## Icons (`icons/`)
+
+One icon set for every Dokumenti app: 24×24 grid, outline only, round caps and joins, `stroke="currentColor"`; stroke width 1.7 at the suite's 19px (`--size-icon`), set by CSS, never in the SVG. Based on [Lucide](https://lucide.dev) (ISC licence, `icons/LICENSE-lucide.txt`; keep it with any copy of the pack); icons Lucide has no fitting glyph for are drawn in the same style and marked `"source": "custom"`.
+
+- `icons/icons.json` — the source of truth: `{ "<name>": { "body": "<path …/>…", "source": "lucide:<name>" | "custom", "tags": [ … ], "note"?: "…" } }`, sorted by name. Bodies are bare elements (`path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`) with geometry only; the one exception is `fill="currentColor"` on a dot of at most 5×5.
+- `icons/icons.js`, `icons/sprite.svg` — generated by `node scripts/build-icons.js`, which also validates the JSON (markup parses, allowed elements/attributes only, no ids or stroke attributes, no duplicate names, sorted, everything inside 0–24). `--check` only verifies that the generated files are current. Tests: `node icons/test.js`.
+- `icons/preview.html` — every icon at 19px and 30px on the panel and window surfaces (open it from disk; `?q=custom` filters).
+- `icons/MIGRATION.md` — how Tabele and Tekst (including SuperDoc's toolbar) move onto the pack.
+
+**Consuming.** Each app's `scripts/sync-ui.js` copies `icons/icons.js` (and `sprite.svg` if wanted) next to `tokens.css` and `components.css`; the renderer loads it with `<script src="generated/icons.js">` (global `DokumentiIcons`; `require()` works in Node). Then either
+
+- markup: `<span data-dk-icon="bold"></span>` (optional `data-dk-icon-label`, `-size`, `-class`), and `DokumentiIcons.hydrate(root)` after rendering. It is idempotent: call it again after any DOM update; it only touches elements whose attributes changed, and keeps an element's other content (the icon becomes its first child); or
+- script: `DokumentiIcons.svg('bold', {label, size, className, swatch, standalone})` → `<svg class="dk-icon" viewBox="0 0 24 24" aria-hidden="true">…`. With `label` it is `role="img"` + `aria-label` instead (for icons that carry meaning on their own; icon buttons usually put the name on the button). `swatch: css` adds the colour bar for `text-color`, `highlight`, `fill-color` (their glyphs stay above y=17 for it). `standalone: true` inlines the stroke style for hosts whose CSS would otherwise fill the outlines (SuperDoc's toolbar). `has(name)`, `names()`, `info(name)` → `{source, tags}`.
+- sprite: `<svg class="dk-icon"><use href="sprite.svg#dk-bold"/></svg>`.
+
+Unknown names throw in Node; in the browser they render a dashed placeholder box and warn once in the console. CSS: `.dk-icon` (19px, stroke style), `.dk-icon--sm` (16px); inside `.dk-iconbtn` and `.dk-option` the component rules size and colour the icon.
+
+**Rules.**
+
+- Apps never embed their own icon paths (no inline `<path d>` in HTML, templates, CSS or JS). Everything comes from the pack by name; a missing icon is added here first.
+- Names are the API: kebab-case, describing the action or object (`insert-row`, `align-left`), not the drawing (`plus-box`). Never rename or remove one; add a new name instead. Variants put the qualifier last (`insert-row-below`, `more-vertical`).
+
+**Adding an icon.** Look for a Lucide icon first (`npm install lucide-static` in a scratch directory, not here; browse lucide.dev). Copy the inner elements of `icons/<name>.svg` into `icons.json` without the `<svg>` wrapper or any stroke/fill attributes, with `"source": "lucide:<lucide name>"` and a few tags. If nothing fits, draw it on the 24 grid in the same style: content within about 2–22, Lucide's corner radii (2 on frames, 1 on small bars), round ends, dots as zero-length segments (`M12 12h.01`), and `"source": "custom"`. Keep the names sorted, run `node scripts/build-icons.js` and `node icons/test.js`, then look at it in `icons/preview.html` next to its neighbours at 19px.

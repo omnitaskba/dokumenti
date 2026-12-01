@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>Tabele</title>
+  <!-- generated copies of ../dokumenti-ui (scripts/sync-ui.js): shared variables, then shared dk- classes (icons: generated/icons.js) -->
+  <link rel="stylesheet" href="generated/tokens.css">
+  <link rel="stylesheet" href="generated/components.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="dk-root dk-window">
+  <div id="chrome" class="dk-toolbar">
+    <!-- primary commands: icon-only, styled tooltips (data-tip = i18n key, data-kbd = shortcut) -->
+    <div id="toolbar" class="panel dk-toolbar__primary" role="toolbar" data-i18n-aria="toolbar.aria">
+      <span class="dk-cluster" data-cluster="file">
+        <button data-cmd="new" data-tip="toolbar.new" data-kbd="⌘N" data-i18n-aria="toolbar.new" data-dk-icon="new"></button>
+        <button data-cmd="open" data-tip="toolbar.open" data-kbd="⌘O" data-i18n-aria="toolbar.open" data-dk-icon="open"></button>
+        <button data-cmd="save" data-tip="toolbar.save" data-kbd="⌘S" data-i18n-aria="toolbar.save" data-dk-icon="save"></button>
+        <button data-cmd="saveAs" data-tip="toolbar.saveAs" data-kbd="⇧⌘S" data-i18n-aria="toolbar.saveAs" data-dk-icon="save-as"></button>
+      </span>
+      <span class="dk-cluster" data-cluster="history">
+        <button data-cmd="undo" data-tip="toolbar.undo" data-kbd="⌘Z" data-i18n-aria="toolbar.undo" data-dk-icon="undo"></button>
+        <button data-cmd="redo" data-tip="toolbar.redo" data-kbd="⇧⌘Z" data-i18n-aria="toolbar.redo" data-dk-icon="redo"></button>
+      </span>
+      <span class="dk-cluster" data-cluster="format">
+        <button data-cmd="bold" id="btn-bold" aria-pressed="false" data-tip="toolbar.bold" data-kbd="⌘B" data-i18n-aria="toolbar.bold" data-dk-icon="bold"></button>
+        <button data-cmd="italic" id="btn-italic" aria-pressed="false" data-tip="toolbar.italic" data-kbd="⌘I" data-i18n-aria="toolbar.italic" data-dk-icon="italic"></button>
+      </span>
+    </div>
+    <!-- option groups: tabs on top of a card with the active group's options; filled from OPTION_GROUPS in app.js -->
+    <div id="groupbar" class="dk-toolbar__groups">
+      <div id="grouptabs" role="tablist"></div>
+      <div id="options" class="panel dk-toolbar__options" role="toolbar"></div>
+    </div>
+  </div>
+  <div id="sheet">
+    <div id="fbar">
+      <input id="namebox" spellcheck="false" autocomplete="off" data-i18n-title="toolbar.namebox.tooltip" title="Name box: type a cell address and press Return">
+      <span class="fx">ƒx</span>
+      <div id="fwrap"><div id="fhl" aria-hidden="true"></div><input id="formula" spellcheck="false" autocomplete="off"></div>
+    </div>
+    <div id="grid">
+      <div id="corner"></div>
+      <div id="colhdr"><div id="colhdr-inner"></div><div id="colhdr-frz" class="hdr-frz"></div></div>
+      <div id="rowhdr"><div id="rowhdr-inner"></div><div id="rowhdr-frz" class="hdr-frz"></div></div>
+      <div id="scroller">
+        <div id="spacer"></div>
+        <div id="layer">
+          <div id="lines"></div>
+          <div id="cells"></div>
+          <div id="copyrect" class="copyrect" hidden></div>
+          <div id="selrect" class="selrect"></div>
+          <div id="activerect" class="activerect"></div>
+          <div id="refrects" class="refrects"></div>
+          <div id="fillrect" class="fillrect" hidden></div>
+          <div id="fillhandle" class="fillhandle" data-tip="fill.handle"></div>
+          <!-- frozen panes: copies of the frozen rows / columns that stay in place while the rest scrolls -->
+          <div id="frz-top" class="frz" hidden><div class="frz-lines"></div><div class="frz-cells"></div><div class="frz-deco"></div></div>
+          <div id="frz-left" class="frz" hidden><div class="frz-lines"></div><div class="frz-cells"></div><div class="frz-deco"></div></div>
+          <div id="frz-corner" class="frz" hidden><div class="frz-lines"></div><div class="frz-cells"></div><div class="frz-deco"></div></div>
+          <div id="edhl" aria-hidden="true"></div>
+          <textarea id="editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+        </div>
+      </div>
+      <!-- quick options for the selection (positioned by app.js) -->
+      <div id="quickbar" role="toolbar" hidden data-i18n-aria="quick.aria"></div>
+      <!-- find and replace (Cmd+F), filled by app.js -->
+      <div id="findpanel" class="dk-panel" role="dialog" hidden data-i18n-aria="find.aria"></div>
+    </div>
+    <div id="tabs">
+      <button id="addsheet" data-i18n-title="tabs.addSheet.tooltip" title="Add sheet">+</button>
+      <div id="tablist"></div>
+      <div id="status" role="status" data-i18n-aria="status.aria"></div>
+      <div id="zoomctl" data-i18n-aria="status.zoom">
+        <button data-zoom="out" data-tip="option.zoomOut" data-kbd="⌘−" data-i18n-aria="option.zoomOut" data-dk-icon="zoom-out" tabindex="-1"></button>
+        <button id="zoomval" data-zoom="reset" data-tip="status.zoom.tooltip" data-kbd="⌘0" tabindex="-1">100%</button>
+        <button data-zoom="in" data-tip="option.zoomIn" data-kbd="⌘=" data-i18n-aria="option.zoomIn" data-dk-icon="zoom-in" tabindex="-1"></button>
+      </div>
+    </div>
+  </div>
+  <div id="tip" role="tooltip" hidden></div>
+  <div id="aclist" role="listbox" hidden data-i18n-aria="formula.suggestions"></div>
+  <div id="arghint" hidden></div>
+  <script src="generated/icons.js"></script>
+  <script src="generated/toolbar.js"></script>
+  <script src="../i18n/t.js"></script>
+  <script src="../core/autofit.js"></script>
+  <script src="../core/palette.js"></script>
+  <script src="../core/quickbar.js"></script>
+  <script src="../core/numfmt.js"></script>
+  <script src="../core/formula.js"></script>
+  <script src="../core/rowheight.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

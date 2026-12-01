@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dokumenti icons</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<style>
+  body { margin: 0; padding: 20px 16px 40px; }
+  h1 { font-size: 18px; line-height: 24px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 24px 0 8px; color: var(--ink-muted); text-transform: uppercase; letter-spacing: .04em; }
+  p { margin: 0 0 12px; color: var(--ink-muted); max-width: 70ch; }
+  .bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .card { border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-panel); background: var(--surface-chrome); }
+  .row { display: flex; align-items: center; justify-content: space-around; height: 46px; }
+  .row.panel { background: var(--surface-chrome); }
+  .row.window { background: var(--surface-window); }
+  .row .dk-icon.big { width: 30px; height: 30px; }
+  .name { font: 12px/16px var(--font-mono); padding: 5px 8px 6px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 6px; }
+  .name b { font: 600 10px/16px var(--font-ui); color: var(--accent-strong); background: var(--accent-tint); padding: 0 5px; border-radius: 4px; }
+  .context { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+</style>
+</head>
+<body class="dk-root dk-window">
+  <h1>Dokumenti icons</h1>
+  <p>Every icon in <code>icons.json</code>, at 19px (<code>--size-icon</code>) and 30px, on the panel and window surfaces. <b style="color:var(--accent-strong)">custom</b> marks icons drawn for the suite; the rest come from Lucide (ISC).</p>
+  <div class="bar">
+    <input class="dk-input" id="filter" type="search" placeholder="Filter by name, tag or source (custom, lucide:…)" aria-label="Filter icons" style="width:min(340px,100%)">
+    <button class="dk-btn" id="theme" type="button">Toggle dark</button>
+    <span id="count"></span>
+  </div>
+
+  <h2>In context</h2>
+  <div class="context">
+    <div class="dk-panel dk-toolbar__primary" role="toolbar" id="ctx-bar"></div>
+    <div class="dk-panel dk-toolbar__options" id="ctx-options"></div>
+    <div class="dk-quickbar" id="ctx-quick"></div>
+    <div class="dk-panel dk-toolbar__options" id="ctx-sm"></div>
+  </div>
+
+  <h2>All icons</h2>
+  <div class="grid" id="grid"></div>
+
+  <script src="icons.js"></script>
+  <script>
+    (function () {
+      var I = window.DokumentiIcons;
+      var SWATCH = { 'text-color': '#c0262d', highlight: '#ffe04a', 'fill-color': '#7ed3a8' };
+      var grid = document.getElementById('grid');
+      var filter = document.getElementById('filter');
+      function render() {
+        var q = filter.value.trim().toLowerCase();
+        var shown = I.names().filter(function (n) {
+          var i = I.info(n);
+          return !q || n.indexOf(q) >= 0 || i.source.indexOf(q) >= 0 || i.tags.some(function (t) { return t.indexOf(q) >= 0; });
+        });
+        grid.innerHTML = shown.map(function (n) {
+          var custom = I.info(n).source === 'custom';
+          var sw = SWATCH[n] ? { swatch: SWATCH[n] } : {};
+          var big = Object.assign({ className: 'big' }, sw);
+          return '<div class="card" title="' + n + ' (' + I.info(n).source + ')">' +
+            '<div class="row panel">' + I.svg(n, sw) + I.svg(n, big) + '</div>' +
+            '<div class="row window">' + I.svg(n, sw) + I.svg(n, big) + '</div>' +
+            '<div class="name"><span>' + n + '</span>' + (custom ? '<b>custom</b>' : '') + '</div></div>';
+        }).join('');
+        document.getElementById('count').textContent = shown.length + ' of ' + I.names().length + ' icons';
+      }
+      filter.value = new URLSearchParams(location.search).get('q') || '';
+      filter.addEventListener('input', render);
+      render();
+      var btn = function (n, pressed) {
+        return '<button class="dk-iconbtn" type="button" aria-label="' + n + '"' + (pressed ? ' aria-pressed="true"' : '') +
+          '><span data-dk-icon="' + n + '"></span></button>';
+      };
+      document.getElementById('ctx-bar').innerHTML = ['new', 'open', 'save', 'save-as', 'print'].map(function (n) { return btn(n); }).join('') +
+        '<div class="dk-sep"></div>' + ['undo', 'redo'].map(function (n) { return btn(n); }).join('') +
+        '<div class="dk-sep"></div>' + btn('bold', true) + ['italic', 'underline', 'strikethrough'].map(function (n) { return btn(n); }).join('');
+      document.getElementById('ctx-options').innerHTML =
+        '<button class="dk-option" type="button"><span data-dk-icon="autofit-columns"></span>Autofit</button>' +
+        '<button class="dk-option" type="button">' + I.svg('text-color', { swatch: '#c0262d' }) + 'Text colour</button>' +
+        '<button class="dk-option" type="button">' + I.svg('fill-color', { swatch: '#7ed3a8' }) + 'Fill</button>' +
+        '<button class="dk-option" type="button"><span data-dk-icon="borders-all"></span>Borders</button>';
+      document.getElementById('ctx-quick').innerHTML = ['cut', 'copy', 'paste', 'clear', 'insert-row', 'delete-column', 'more'].map(function (n) { return btn(n); }).join('');
+      document.getElementById('ctx-sm').innerHTML = ['chevron-down', 'check', 'x', 'info', 'warning'].map(function (n) {
+        return '<span data-dk-icon="' + n + '" data-dk-icon-class="dk-icon--sm"></span>';
+      }).join(' ') + ' <span style="font-size:12px;color:var(--ink-muted)">dk-icon--sm (16px)</span>';
+      I.hydrate();
+      I.hydrate(); // idempotent
+      document.getElementById('theme').addEventListener('click', function () {
+        var r = document.documentElement;
+        if (r.getAttribute('data-theme') === 'dark') r.removeAttribute('data-theme'); else r.setAttribute('data-theme', 'dark');
+      });
+    })();
+  </script>
+</body>
+</html>

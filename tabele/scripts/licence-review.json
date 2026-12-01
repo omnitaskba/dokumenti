@@ -1,0 +1,11 @@
+{
+  "_comment": "Reviewed licence decisions for packages whose licence cannot be read automatically. Keys are name@version, so a version bump makes the build fail again until it is re-reviewed. overrides: licence + where its text comes from (template = standard SPDX text with the package.json author as copyright holder; fromReadme = the README's licence section). exceptions: licences outside the allow-list that were accepted on purpose (blocksPublicRelease stops a full npm run release).",
+  "overrides": {
+    "binary@0.3.0": { "licence": "MIT", "template": "MIT", "note": "No licence file; package.json and the README say MIT. Dependency of exceljs → unzipper." },
+    "chainsaw@0.1.0": { "licence": "MIT", "template": "MIT", "note": "No licence file; package.json says MIT/X11 (the X11 licence is the MIT licence). Dependency of exceljs → unzipper → binary." },
+    "buffers@0.1.1": { "licence": "MIT", "template": "MIT", "assumed": true, "note": "The package declares NO licence (no file, no package.json field, nothing in the README) and its GitHub repository no longer exists. Its author published the sibling packages binary and chainsaw, which it was written for, under MIT/X11; it is included here under that assumption. Dependency of exceljs 4.4 → unzipper 0.10 → binary." },
+    "isarray@1.0.0": { "licence": "MIT", "fromReadme": true, "note": "No licence file; the MIT licence text is in the package README. Dependency of exceljs → archiver → lazystream → readable-stream." },
+    "saxes@5.0.1": { "licence": "ISC", "template": "ISC", "note": "No licence file; package.json says ISC. Dependency of exceljs." }
+  },
+  "exceptions": {}
+}

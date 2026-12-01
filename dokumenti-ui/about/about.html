@@ -1,0 +1,36 @@
+<!doctype html>
+<!-- Dokumenti About window + licence/notices viewer (shared; copied into each app's src/renderer/generated/ by its
+     scripts/sync-ui.js, do not edit the copies). ?view=about | licence | notices, ?app=<data-app accent>. -->
+<html lang="en" class="dk-root">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title></title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body, #root { margin: 0; height: 100%; }
+    #root:has(.about) { height: auto; }
+    body { background: var(--surface-window); color: var(--ink); }
+    .about { padding: var(--space-6) var(--space-6) var(--space-5); text-align: center; user-select: none; -webkit-user-select: none; }
+    .about__mark { width: 56px; height: 56px; margin: 0 auto var(--space-4); border-radius: 14px; background: var(--accent);
+      color: var(--on-accent); display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; box-shadow: var(--shadow-panel); }
+    .about h1 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 700; }
+    .about .muted { color: var(--ink-muted); }
+    .about p { margin: var(--space-2) 0 0; }
+    .about__card { margin-top: var(--space-5); padding: var(--space-4) var(--space-5); text-align: left; }
+    .about__card p:first-child { margin-top: 0; }
+    .about__source { word-break: break-all; user-select: text; -webkit-user-select: text; }
+    .about__buttons { display: flex; justify-content: center; gap: var(--space-3); margin-top: var(--space-5); }
+    .viewer { height: 100%; padding: var(--space-4); display: flex; }
+    .viewer .dk-panel { flex: 1; min-height: 0; overflow: auto; }
+    .viewer pre { margin: 0; padding: var(--space-5); font: 12px/17px var(--font-mono); white-space: pre-wrap; word-break: break-word;
+      user-select: text; -webkit-user-select: text; color: var(--ink); }
+  </style>
+</head>
+<body>
+  <main id="root"></main>
+  <script src="about.js"></script>
+</body>
+</html>

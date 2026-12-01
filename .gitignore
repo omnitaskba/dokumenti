@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.DS_Store
+# Copied in from dokumenti-ui at build time by each app's scripts/sync-ui.js
+generated/

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Settings</title>
+  <!-- generated copies of ../dokumenti-ui (scripts/sync-ui.js): shared variables, then shared dk- classes -->
+  <link rel="stylesheet" href="generated/tokens.css">
+  <link rel="stylesheet" href="generated/components.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--surface-chrome); color: var(--ink); font: 13px var(--font-ui);
+      user-select: none; -webkit-user-select: none; }
+    main { padding: 20px 24px; }
+    h2 { margin: 0 0 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-muted); }
+    section + section { margin-top: 20px; }
+    .row { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: 4px 12px; }
+    .row label { text-align: right; }
+    .row + .row { margin-top: 12px; }
+    .row select { font: inherit; padding: 3px 6px; min-width: 180px; justify-self: start; }
+    .row .hint { grid-column: 2; color: var(--ink-muted); font-size: 11px; }
+    .row .check { grid-column: 2; display: flex; align-items: center; gap: 6px; justify-self: start; text-align: left; }
+    .row .check input { margin: 0; accent-color: var(--accent); }
+  </style>
+</head>
+<body class="dk-root">
+  <main id="root"></main>
+  <script src="../i18n/t.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

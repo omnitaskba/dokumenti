@@ -1,0 +1,89 @@
+/* Dokumenti components. Colours, sizes and radii come from tokens.css. */
+[data-app="tekst"]{--accent:var(--tekst);--accent-strong:var(--tekst-strong);--accent-tint:var(--tekst-tint)}
+[data-app="prezentacije"]{--accent:var(--prezentacije);--accent-strong:var(--prezentacije-strong);--accent-tint:var(--prezentacije-tint)}
+
+.dk-root{font-family:var(--font-ui);font-size:13px;line-height:18px;color:var(--ink)}
+.dk-root button,.dk-root input,.dk-root select{font:inherit}
+
+/* Window, panels, toolbar */
+.dk-window{background:var(--surface-window)}
+.dk-panel{background:var(--surface-chrome);border-radius:var(--radius-lg);box-shadow:var(--shadow-panel)}
+.dk-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:0 var(--space-4) var(--space-4)}
+.dk-toolbar__primary{display:flex;align-items:center;gap:var(--space-1);height:46px;box-sizing:border-box;padding:0 var(--space-3)}
+.dk-toolbar__groups{flex:1 1 560px;min-width:0;display:flex;flex-direction:column}
+.dk-toolbar__options{min-height:46px;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:6px 10px}
+.dk-sheet{margin:0 var(--space-4);background:var(--surface-content);border-radius:var(--radius-lg) var(--radius-lg) 0 0;box-shadow:0 1px 2px rgba(0,0,0,.10);overflow:hidden}
+.dk-sep{flex:none;width:1px;height:20px;margin:0 6px;background:var(--line-strong)}
+
+/* QuickBar */
+.dk-quickbar{display:inline-flex;align-items:center;gap:var(--space-1);padding:4px 6px;background:var(--surface-chrome);border-radius:var(--radius-lg);box-shadow:var(--shadow-pop)}
+.dk-quickbar .dk-iconbtn{width:30px;height:30px}
+
+/* IconButton */
+.dk-iconbtn{display:inline-flex;align-items:center;justify-content:center;width:var(--size-iconbtn);height:var(--size-iconbtn);padding:0;border:0;border-radius:var(--radius-md);background:transparent;color:var(--ink);cursor:pointer}
+.dk-iconbtn svg{flex:none;width:var(--size-icon);height:var(--size-icon);fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dk-iconbtn:hover{background:var(--surface-hover)}
+.dk-iconbtn[aria-pressed="true"]{background:var(--accent-tint);color:var(--accent-strong)}
+.dk-iconbtn:disabled{opacity:.4;cursor:default;background:transparent}
+
+/* Tooltip */
+.dk-tip{position:relative;display:inline-flex}
+.dk-tooltip{position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);z-index:10;padding:5px 9px;border-radius:var(--radius-sm);background:var(--tooltip);color:var(--on-tooltip);font-size:12px;line-height:16px;white-space:nowrap;box-shadow:var(--shadow-pop);pointer-events:none;opacity:0;transition:opacity .12s ease .4s}
+.dk-tip:hover>.dk-tooltip,.dk-tip:focus-within>.dk-tooltip,.dk-tooltip[data-open]{opacity:1}
+.dk-tooltip kbd{margin-left:8px;font:inherit;opacity:.75}
+
+/* GroupTabs */
+.dk-tabs{display:flex;gap:2px;padding-left:var(--space-4)}
+.dk-tab{height:30px;padding:0 16px;border:0;border-radius:10px 10px 0 0;background:transparent;color:var(--ink-muted);font-weight:600;cursor:pointer}
+.dk-tab:hover{color:var(--ink)}
+.dk-tab[aria-selected="true"]{background:var(--surface-chrome);color:var(--accent-strong)}
+
+/* OptionButton */
+.dk-option{display:inline-flex;align-items:center;gap:7px;height:var(--size-control);padding:0 10px;border:0;border-radius:var(--radius-md);background:transparent;color:var(--ink);white-space:nowrap;cursor:pointer}
+.dk-option svg{flex:none;width:17px;height:17px;fill:none;stroke:var(--accent);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dk-option:hover{background:var(--surface-hover)}
+.dk-option:disabled{opacity:.4;cursor:default;background:transparent}
+.dk-swatch{width:16px;height:16px;box-sizing:border-box;border-radius:4px;border:1px solid var(--line-control)}
+
+/* Button */
+.dk-btn{height:var(--size-control);padding:0 14px;border:1px solid var(--line-control);border-radius:var(--radius-md);background:var(--surface-content);color:var(--ink);font-weight:600;cursor:pointer}
+.dk-btn:hover{background:var(--surface-hover)}
+.dk-btn--primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.dk-btn--primary:hover{background:var(--accent-strong);border-color:var(--accent-strong)}
+.dk-btn--danger{color:var(--danger)}
+.dk-btn:disabled{opacity:.4;cursor:default}
+
+/* Field */
+.dk-field{display:grid;gap:var(--space-2)}
+.dk-field label{font-size:12px;line-height:16px;color:var(--ink-muted)}
+.dk-input{height:var(--size-control);box-sizing:border-box;padding:0 10px;border:1px solid var(--line-control);border-radius:var(--radius-md);background:var(--surface-content);color:var(--ink)}
+
+/* Focus */
+.dk-iconbtn:focus-visible,.dk-tab:focus-visible,.dk-option:focus-visible,.dk-btn:focus-visible,.dk-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+/* Icons (icons/icons.js, icons/sprite.svg): 24-unit grid, outline, stroke 1.7 at --size-icon.
+   Inside .dk-iconbtn / .dk-option the component rules above size and colour the icon (same stroke style;
+   .dk-option keeps its 17px accent icon). .dk-icon--sm is 16px everywhere, so it outranks them. */
+.dk-icon{display:inline-block;flex:none;width:var(--size-icon);height:var(--size-icon);vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.dk-icon.dk-icon--sm{width:16px;height:16px}
+.dk-icon .dk-icon__swatch{stroke:var(--line-control);stroke-width:.6}
+.dk-icon.dk-icon--missing{stroke:var(--danger);stroke-dasharray:2 2}
+span[data-dk-icon]{display:inline-flex;flex:none;align-items:center;justify-content:center;line-height:0}
+
+/* Clusters: a run of related controls inside a panel. The separator belongs to the END of a cluster, so a
+   wrapped row never starts with one. toolbar.js marks a cluster that ends a visual row .dk-eol: its separator
+   turns transparent but keeps its width, so marking can never re-flow the row. */
+.dk-cluster{display:inline-flex;align-items:center;gap:var(--space-1);flex:none}
+.dk-cluster:not(:last-child)::after{content:"";flex:none;width:1px;height:20px;margin:0 6px;background:var(--line-strong)}
+.dk-cluster.dk-eol::after{background:transparent}
+
+/* Two-line toolbar, driven by toolbar.js (DokumentiToolbar.attach): data-multirow on .dk-toolbar while the
+   options need more than one row beside a one-line primary panel. The primary panel then puts its first
+   cluster on line 1 and the rest on line 2 (its ::after is the line break); toolbar.js sets its width and
+   height and the options' min-height inline. Apps must not override flex-wrap, row-gap, padding-top/bottom,
+   order or ::after of .dk-toolbar__primary, or align-content of .dk-toolbar__options, with #id rules (they
+   outrank these): use column-gap / padding-left / padding-right there instead. */
+.dk-toolbar[data-multirow] .dk-toolbar__primary{flex-wrap:wrap;align-content:center;row-gap:0;padding-top:6px;padding-bottom:6px}
+.dk-toolbar[data-multirow] .dk-toolbar__primary::after{content:"";flex:0 0 100%;height:var(--space-2);order:1}
+.dk-toolbar[data-multirow] .dk-toolbar__primary>:not(:first-child){order:2}
+.dk-toolbar[data-multirow] .dk-toolbar__options{align-content:center}
