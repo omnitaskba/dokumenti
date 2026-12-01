@@ -177,7 +177,32 @@ ${rows.length ? rows.map((r) => html`<tr>${withApp ? html`<td>${appName(r.app)}<
 </tbody></table></div>`;
 }
 
-export function renderDashboard(d, range, session) {
+const ASSET_KINDS = [['dmg', 'dmg'], ['zip', 'zip'], ['exe', 'setup.exe']];
+
+function releasesSection(feed) {
+  const apps = feed?.data?.apps;
+  const status = feed?.data
+    ? html`GitHub data from ${new Date(feed.data.fetchedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC${feed.lastError ? html` · last refresh failed: ${feed.lastError}` : ''}`
+    : html`No release data${feed?.lastError ? html` (GitHub: ${feed.lastError})` : ''}`;
+  const row = (app) => {
+    const r = apps?.[app]?.[0];
+    if (!r) return html`<tr><td>${appName(app)}</td><td colspan="${2 + ASSET_KINDS.length}" class="muted">No release</td></tr>`;
+    return html`<tr><td>${appName(app)}</td><td><a href="${r.page}">${r.version.text}</a></td><td>${r.published ? r.published.slice(0, 16).replace('T', ' ') : '–'}</td>
+    ${ASSET_KINDS.map(([kind]) => {
+      const archs = r.assets.filter((a) => a.kind === kind).map((a) => a.arch || 'no arch');
+      return archs.length ? html`<td>${archs.join(', ')}</td>` : html`<td><strong>missing</strong></td>`;
+    })}</tr>`;
+  };
+  return html`<section class="card">
+  <h2>Releases</h2>
+  <p class="muted">${status}</p>
+  <table><thead><tr><th>App</th><th>Latest</th><th>Published</th>${ASSET_KINDS.map(([, label]) => html`<th>${label}</th>`)}</tr></thead><tbody>
+  ${Object.keys(APPS).map(row)}
+  </tbody></table>
+</section>`;
+}
+
+export function renderDashboard(d, range, session, feed = null) {
   const series = Object.keys(APPS).map((app) => {
     const values = new Map();
     for (const r of d.activeDaily) if (r.app === app) values.set(r.day, (values.get(r.day) || 0) + r.n);
@@ -245,6 +270,8 @@ ${rangeNav(range)}
   </tbody></table></div>
 </section>
 
+${releasesSection(feed)}
+
 <section class="card">
   <h2>Recent feedback</h2>
   <table><thead><tr><th>Issue</th><th>App</th><th>Type</th><th>Sent</th></tr></thead><tbody>
@@ -254,10 +281,11 @@ ${rangeNav(range)}
   return adminPage('Dashboard', body, session);
 }
 
-export function serveDashboard(ctx, req, res, url, session) {
+export async function serveDashboard(ctx, req, res, url, session) {
   const range = url.searchParams.get('range') === '90' ? 90 : 30;
   const d = dashboardData(ctx.db, ctx.now(), range);
-  sendHtml(res, 200, renderDashboard(d, range, session));
+  await ctx.updates.get().catch(() => null);
+  sendHtml(res, 200, renderDashboard(d, range, session, ctx.updates));
 }
 
 export function serveErrorDetail(ctx, req, res, fp, session) {

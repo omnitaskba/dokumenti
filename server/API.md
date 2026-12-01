@@ -1,6 +1,6 @@
 # dokumenti-server API
 
-Base URL: `https://dokumenti.omnitask.ba`. Both endpoints take and return JSON only
+Base URL: `https://dokumenti.omnitask.ba`. The endpoints take and return JSON only
 (`Content-Type: application/json`, UTF-8). There are no CORS headers: the endpoints are meant for the
 desktop apps (Electron main process), not for web pages.
 
@@ -218,6 +218,138 @@ DELETE /api/diagnostics/3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b
 A job runs at start-up and every 24 hours. Rows tied to an install id older than `RETENTION_DAYS`
 (default 90) are rolled up into daily aggregates without any install id and deleted; error samples older
 than that are cleared (the next occurrence becomes the new sample).
+
+---
+
+## 4. `GET /api/updates/<app>`: is there a newer version?
+
+Asked by the app (main process) on launch and, say, every few hours while running, unless the user has
+turned update checks off in Settings. No body; everything is in the URL. `HEAD` works too.
+
+```
+GET /api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64
+```
+
+| Parameter | Rule |
+| --- | --- |
+| `<app>` (path) | `tabele` \| `tekst` \| `prezentacije` (lowercase) |
+| `version` | the running app's version, semver `MAJOR.MINOR.PATCH` with optional `-prerelease` and `+build` (`/^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/`), no leading `v`. Electron: `app.getVersion()`. |
+| `platform` | `darwin` \| `win32` (Electron: `process.platform`) |
+| `arch` | `arm64` \| `x64` (Electron: `process.arch`; a Mac app built as universal sends the arch it is running on) |
+
+Validation is in the order app, version, platform, arch:
+`400 {"ok":false,"error":"invalid","field":"version"}`.
+
+### Responses
+
+Up to date, or no release has an installer for this platform and architecture:
+
+```json
+{ "ok": true, "update": false, "latest": "1.0.1" }
+```
+
+`latest` is the newest version that has an installer for this platform/arch (otherwise the newest version
+of the app). It is missing when the server knows no release at all, e.g. GitHub has been unreachable since
+start-up: `{"ok":true,"update":false}`.
+
+Update available:
+
+```json
+{
+  "ok": true,
+  "update": true,
+  "latest": "1.0.2",
+  "notes": "Faster opening of large files.\nFixes printing.",
+  "published": "2026-11-25T09:30:00.000Z",
+  "page": "https://github.com/omnitaskba/dokumenti/releases/tag/tabele-v1.0.2",
+  "download": "https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.2/Tabele-1.0.2-universal.dmg",
+  "auto": { "kind": "squirrel-mac", "feed": "https://dokumenti.omnitask.ba/api/updates/tabele/squirrel?version=1.0.1&arch=arm64" }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `latest` | version offered (no `v`) |
+| `notes` | the GitHub release text as plain text (Markdown source, not rendered; control characters and HTML comments removed; at most 4000 characters, ending in `…` when cut). Show it as text, never as HTML. |
+| `published` | ISO 8601 UTC time the release was published, or `null` |
+| `page` | the release's page on GitHub (fallback: the releases list) |
+| `download` | the human installer for this platform/arch: the `.dmg` on `darwin`, the `.exe` on `win32`. Open it in the browser (`shell.openExternal`). |
+| `auto` | how the app can update itself, or `null` when it can only send the user to `download`: |
+| | `{"kind":"squirrel-mac","feed":"<url>"}` (darwin, the release has a `.zip` for this arch): pass `feed` to Electron's `autoUpdater.setFeedURL({ url: feed })` and call `checkForUpdates()`; the feed is endpoint 5. |
+| | `{"kind":"installer","url":"<.exe url>","sha256":"<64 lowercase hex>" \| null,"size":<bytes> \| null}` (win32): download `url`, check `size` and, when not `null`, `sha256`, then run it. |
+
+All URLs in `download`, `auto.url` and the Squirrel `url` start with
+`https://github.com/omnitaskba/dokumenti/releases/download/` (anything else in a release is ignored);
+`page` starts with `https://github.com/omnitaskba/dokumenti/releases/`. GitHub answers download URLs with a
+302 redirect to its CDN, so the client must follow redirects. The app should still check the prefix before
+opening a URL.
+
+---
+
+## 5. `GET /api/updates/<app>/squirrel`: Electron `autoUpdater` feed (macOS)
+
+The format Electron's `autoUpdater` (Squirrel.Mac) expects. Use the `auto.feed` URL from endpoint 4
+rather than building it; it is `/api/updates/<app>/squirrel?version=<semver>&arch=<arm64|x64>` (same rules
+as above; `400` with `field` on invalid input).
+
+- `204 No Content` (empty body): no newer version, or the newest release that has a `.zip` for this
+  arch is not newer than `version`, or no release has a `.zip`, or no data.
+- `200`:
+
+  ```json
+  {
+    "url": "https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.2/Tabele-1.0.2-universal.zip",
+    "name": "1.0.2",
+    "notes": "Faster opening of large files.",
+    "pub_date": "2026-11-25T09:30:00.000Z"
+  }
+  ```
+
+  `pub_date` is left out when unknown. Squirrel.Mac installs whatever a `200` points to, so the server
+  only answers `200` for a strictly newer version.
+
+---
+
+## Update feed: how releases are read
+
+- Source: the GitHub releases of `omnitaskba/dokumenti`, one release per app and version, tagged
+  `<app>-v<semver>` (e.g. `tabele-v1.0.2`). Drafts, prereleases, other tags and tags whose version does not
+  parse are ignored. Versions are compared numerically by semver rules (`1.0.10` > `1.0.9`; `1.0.2-beta.1` <
+  `1.0.2`).
+- Assets, by file name (case-insensitive):
+  - `*.dmg` → macOS installer, `*.zip` → macOS update payload (not if the name contains `-win`),
+    `*.exe` → Windows installer. Other files (`.blockmap`, `.yml`, …) are ignored.
+  - Architecture token `-universal`, `-arm64` or `-x64` (also with `_`, `.` or space around it). Universal
+    serves both arches; `-arm64`/`-x64` only that arch; no token counts as x64 (electron-builder's default
+    naming). When several fit, the arch-specific one wins over universal.
+  - Expected names: `Tabele-1.0.2-universal.dmg`, `Tabele-1.0.2-universal.zip`, `Tabele-1.0.2-win-x64-setup.exe`.
+- Which release is offered: the newest release that has an installer (dmg / exe) for the client's
+  platform and arch. So a newest release without, say, the Windows installer does not hide the previous one
+  from Windows clients, and an old arm64-only release is never offered to an x64 Mac. `auto` is taken from
+  that same release; the Squirrel feed uses the newest release that has a matching `.zip`.
+- `sha256` of the Windows installer comes from the release text: a line `sha256(<asset name>)= <hex>`
+  (exactly one such line for that asset; this is what `openssl dgst -sha256 <file>` prints, and
+  `SHA2-256(<asset name>)= <hex>` from OpenSSL 3 is accepted too), or else a single line `SHA-256: <hex>`
+  when the release has exactly one `.exe`. Otherwise `null`.
+- The list is cached in memory for `UPDATES_CACHE_SECONDS` (default 600). Only one request to GitHub runs at
+  a time. If GitHub fails, the last good list is served (and GitHub is retried after a minute at the
+  earliest); with no list at all the answers are `{"ok":true,"update":false}` / `204`. An update check never
+  returns a 5xx because of GitHub.
+- Packaging for Squirrel.Mac: the `.zip` must contain the `.app` itself, signed with the same Developer ID
+  as the installed app (Electron: "Your application must be signed for automatic updates on macOS"), and
+  notarised/stapled like the DMG. Squirrel.Mac only installs ZIP updates and installs whatever a `200`
+  points to. A universal `.zip` serves both arches.
+
+### Caching, limits, privacy
+
+- `200` and `204` answers carry `Cache-Control: public, max-age=300` (Cloudflare may cache them per full
+  URL); errors carry `no-store`. A new release can therefore take up to about 15 minutes to be offered.
+- Rate limit: 120 requests per hour per client (`UPDATES_PER_IP`), shared by endpoints 4 and 5, then
+  `429 {"ok":false,"error":"rate_limited"}`. Treat `429`, `5xx` and network errors as "no update" and try
+  again at the next scheduled check. Electron's `autoUpdater` reports them as an `error` event: handle it
+  quietly.
+- Nothing is stored: no install id, no counters, no version statistics. The request log has method, path
+  (`/api/updates/tabele`) and status only, no query string.
 
 ## Other endpoints
 

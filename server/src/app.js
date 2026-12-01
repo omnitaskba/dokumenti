@@ -8,6 +8,7 @@ import { RateLimiter, hashIp, clientIp } from './ratelimit.js';
 import { handleFeedback } from './feedback.js';
 import { handleDiagnostics, handleDeleteInstall } from './diagnostics.js';
 import { servePage } from './pages.js';
+import { UpdateFeed, handleUpdateCheck, handleSquirrel } from './updates.js';
 import { Sessions } from './auth.js';
 import { currentSession, showLogin, handleLogin, handleLogout, serveDashboard, serveErrorDetail } from './admin.js';
 import { page, html } from './html.js';
@@ -33,7 +34,9 @@ export function createApp({ db, config, fetch = globalThis.fetch, now = () => ne
       diagnostics: new RateLimiter(config.diagnosticsPerIp, 60 * 60_000, clock),
       login: new RateLimiter(10, 15 * 60_000, clock),
       loginGlobal: new RateLimiter(100, 15 * 60_000, clock),
+      updates: new RateLimiter(config.updatesPerIp, 60 * 60_000, clock),
     },
+    updates: new UpdateFeed({ config, fetch, clock, log }),
     sessions: new Sessions(config.sessionSecret, config.sessionHours, clock),
   };
 
@@ -53,6 +56,11 @@ export function createApp({ db, config, fetch = globalThis.fetch, now = () => ne
       if (path === '/api/diagnostics') {
         if (m !== 'POST') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' }, { allow: 'POST' });
         return handleDiagnostics(ctx, req, res, ipKey());
+      }
+      const upd = path.match(/^\/api\/updates\/([^/]+)(\/squirrel)?$/);
+      if (upd) {
+        if (!isGet) return sendJson(res, 405, { ok: false, error: 'method_not_allowed' }, { allow: 'GET, HEAD' });
+        return (upd[2] ? handleSquirrel : handleUpdateCheck)(ctx, req, res, ipKey(), upd[1], url);
       }
       const del = path.match(/^\/api\/diagnostics\/([^/]+)$/);
       if (del) {

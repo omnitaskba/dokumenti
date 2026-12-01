@@ -2,7 +2,7 @@
   "name": "dokumenti-server",
   "version": "1.0.0",
   "private": true,
-  "description": "Companion web service for the Dokumenti apps: feedback relay, opt-in diagnostics, public pages, admin dashboard",
+  "description": "Companion web service for the Dokumenti apps: feedback relay, opt-in diagnostics, update feed, public pages, admin dashboard",
   "license": "GPL-3.0-only",
   "type": "module",
   "main": "src/main.js",

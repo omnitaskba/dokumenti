@@ -23,6 +23,12 @@ export function loadConfig(env = process.env) {
 
     retentionDays: int(env.RETENTION_DAYS, 90, 1),
 
+    // Update feed: GitHub releases cache lifetime, per-client limit (per hour),
+    // and the public base URL used in the Squirrel feed links.
+    updatesCacheSeconds: int(env.UPDATES_CACHE_SECONDS, 600),
+    updatesPerIp: int(env.UPDATES_PER_IP, 120, 1),
+    publicUrl: (env.PUBLIC_URL || 'https://dokumenti.omnitask.ba').replace(/\/+$/, ''),
+
     adminPasswordHash: env.ADMIN_PASSWORD_HASH || '',
     // Signs the admin session cookie. If unset a random key is used, which
     // simply logs the admin out on every restart.

@@ -153,3 +153,27 @@ test('dashboard and error detail escape attacker-controlled strings', async () =
     assert.equal(d90.status, 200);
   } finally { await s.close(); }
 });
+
+test('dashboard shows a Releases table with missing assets', async () => {
+  const D = 'https://github.com/omnitaskba/dokumenti/releases/download';
+  const rel = (tag, names) => ({
+    tag_name: tag, draft: false, prerelease: false, published_at: '2026-11-25T09:30:00Z',
+    html_url: `https://github.com/omnitaskba/dokumenti/releases/tag/${tag}`, body: '',
+    assets: names.map((name) => ({ name, state: 'uploaded', size: 1, browser_download_url: `${D}/${tag}/${name}` })),
+  });
+  const fetch = async () => new Response(JSON.stringify([
+    rel('tabele-v1.0.2', ['Tabele-1.0.2-universal.dmg', 'Tabele-1.0.2-universal.zip', 'Tabele-1.0.2-win-x64-setup.exe']),
+    rel('tekst-v1.0.1', ['Tekst-1.0.1-universal.dmg']),
+  ]), { status: 200 });
+  const s = await start({ env: env(), fetch });
+  try {
+    const sc = pair(cookiesOf(await login(s)).find((c) => c.startsWith('__Host-dk_session=')));
+    const dash = await (await s.req('/admin', { headers: { cookie: sc } })).text();
+    const section = dash.slice(dash.indexOf('<h2>Releases</h2>'), dash.indexOf('Recent feedback'));
+    assert.match(section, /<th>dmg<\/th><th>zip<\/th><th>setup\.exe<\/th>/);
+    assert.match(section, /<td>Tabele<\/td><td><a href="[^"]+tabele-v1\.0\.2">1\.0\.2<\/a><\/td><td>2026-11-25 09:30<\/td>\s*<td>universal<\/td><td>universal<\/td><td>x64<\/td>/);
+    assert.match(section, /<td>Tekst<\/td>.*1\.0\.1.*<td>universal<\/td><td><strong>missing<\/strong><\/td><td><strong>missing<\/strong><\/td>/s);
+    assert.match(section, /<td>Prezentacije<\/td><td colspan="5" class="muted">No release<\/td>/);
+    assert.match(section, /GitHub data from/);
+  } finally { await s.close(); }
+});

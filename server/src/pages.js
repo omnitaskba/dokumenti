@@ -2,6 +2,7 @@
 
 import { html, page } from './html.js';
 import { sendHtml } from './http.js';
+import { landingDownload } from './updates.js';
 
 const RELEASES = 'https://github.com/omnitaskba/dokumenti/releases';
 const SOURCE = 'https://github.com/omnitaskba/dokumenti';
@@ -78,7 +79,8 @@ const APPS = [
   { id: 'prezentacije', name: 'Prezentacije', available: false },
 ];
 
-export function renderLanding(lang) {
+/** downloads: { tabele: url, … } from the update feed; missing apps link to the releases page. */
+export function renderLanding(lang, downloads = {}) {
   const t = T[lang];
   const body = html`
 <section class="hero">
@@ -90,7 +92,7 @@ ${APPS.map(
   (a) => html`<article class="card app app-${a.id}">
   <h2><span class="dot" aria-hidden="true"></span>${a.name}</h2>
   <p>${t[a.id]}</p>
-  ${a.available ? html`<a class="button" href="${RELEASES}">${t.download(a.name)}</a>` : html`<span class="button disabled" aria-disabled="true">${t.soon}</span>`}
+  ${a.available ? html`<a class="button" href="${downloads[a.id] || RELEASES}">${t.download(a.name)}</a>` : html`<span class="button disabled" aria-disabled="true">${t.soon}</span>`}
 </article>`,
 )}
 </section>
@@ -115,7 +117,7 @@ function privacyBody(lang, days) {
     return html`
 <article class="card prose">
 <h1>Privatnost</h1>
-<p class="lead">Aplikacije Dokumenti rade bez interneta i ništa ne šalju dok to sami ne dozvolite.</p>
+<p class="lead">Aplikacije Dokumenti rade bez interneta. Osim provjere novih verzija, koju možete isključiti, ništa ne šalju dok to sami ne dozvolite.</p>
 
 <h2>Dijagnostika je isključena dok ne kažete „da“</h2>
 <p>Aplikacija vas pita želite li slati anonimnu dijagnostiku. Dok ne pristanete, ne šalje se ništa. Ako pristanete, aplikacija povremeno šalje sljedeće:</p>
@@ -135,6 +137,9 @@ function privacyBody(lang, days) {
 <h2>Kako isključiti i obrisati podatke</h2>
 <p>Dijagnostiku možete isključiti u postavkama aplikacije, kad god želite. Tamo je i dugme za brisanje vaših dijagnostičkih podataka: ono briše sve što je na serveru spremljeno uz vaš ID instalacije. Ostaju samo zbirne brojke koje ne sadrže nijedan ID.</p>
 
+<h2>Provjera novih verzija</h2>
+<p>Aplikacije provjeravaju ima li nova verzija tako što ovaj server pitaju za broj najnovije verzije. Pri tome šalju samo naziv aplikacije, njenu verziju i vrstu sistema (macOS ili Windows, arm64 ili x64). Provjeru možete isključiti u postavkama aplikacije. Ništa od toga se ne sprema. Nove verzije se preuzimaju s GitHuba.</p>
+
 <h2>Prijava problema i prijedlozi postaju javni</h2>
 <p>Ono što pošaljete kroz obrazac „Prijavi problem“ u aplikaciji postaje <strong>javni issue na GitHubu</strong> u repozitoriju <a href="${ISSUES}">omnitaskba/dokumenti</a>: naslov, opis, verzija aplikacije, operativni sistem i jezik. Ne upisujte lične podatke. Naš server ne čuva tekst prijave, samo broj issuea. Ako želite da se prijava ukloni, pišite nam.</p>
 
@@ -148,7 +153,7 @@ function privacyBody(lang, days) {
   return html`
 <article class="card prose">
 <h1>Privacy</h1>
-<p class="lead">The Dokumenti apps work without an internet connection and send nothing unless you allow it.</p>
+<p class="lead">The Dokumenti apps work without an internet connection. Apart from a check for new versions, which you can turn off, they send nothing unless you allow it.</p>
 
 <h2>Diagnostics are off unless you say yes</h2>
 <p>The app asks whether you want to send anonymous diagnostics. Until you agree, nothing is sent. If you agree, the app sends the following from time to time:</p>
@@ -168,6 +173,9 @@ function privacyBody(lang, days) {
 <h2>How to turn it off and delete your data</h2>
 <p>You can turn diagnostics off in the app’s settings at any time. The same place has a button to delete your diagnostics data: it deletes everything the server stored with your install ID. Only the totals that contain no ID remain.</p>
 
+<h2>Checking for new versions</h2>
+<p>The apps check for updates by asking this server for the latest version number. They send only the app name, its version and the system type (macOS or Windows, arm64 or x64). You can turn this off in the app’s settings. Nothing of this is stored. New versions are downloaded from GitHub.</p>
+
 <h2>Problem reports and requests are public</h2>
 <p>What you send through “Report a problem” in the app becomes a <strong>public GitHub issue</strong> in <a href="${ISSUES}">omnitaskba/dokumenti</a>: the title, description, app version, operating system and language. Do not include personal details. Our server does not keep the text, only the issue number. If you want a report removed, write to us.</p>
 
@@ -184,8 +192,17 @@ export function renderPrivacy(lang, days) {
   return page({ lang, title: lang === 'bs' ? 'Privatnost · Dokumenti' : 'Privacy · Dokumenti', body, nav: nav(lang, '/privacy') });
 }
 
-export function servePage(ctx, req, res, url, which) {
+export async function servePage(ctx, req, res, url, which) {
   const lang = pickLang(url, req);
-  const out = which === 'privacy' ? renderPrivacy(lang, ctx.config.retentionDays) : renderLanding(lang);
+  let out;
+  if (which === 'privacy') out = renderPrivacy(lang, ctx.config.retentionDays);
+  else {
+    const downloads = {};
+    try {
+      const data = await ctx.updates.get();
+      for (const a of APPS) if (data?.apps[a.id]) downloads[a.id] = landingDownload(data.apps[a.id]);
+    } catch { /* fall back to the releases page */ }
+    out = renderLanding(lang, downloads);
+  }
   sendHtml(res, 200, out, { 'cache-control': 'public, max-age=300', vary: 'Accept-Language', 'content-language': lang });
 }
