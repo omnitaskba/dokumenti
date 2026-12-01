@@ -1,0 +1,189 @@
+// Public pages: landing (/) and privacy (/privacy), English and Bosnian.
+
+import { html, page } from './html.js';
+import { sendHtml } from './http.js';
+
+const RELEASES = 'https://github.com/omnitaskba/dokumenti/releases';
+const SOURCE = 'https://github.com/omnitaskba/dokumenti';
+const ISSUES = 'https://github.com/omnitaskba/dokumenti/issues';
+const CONTACT = 'hello@omnitask.ba';
+
+/** ?lang=bs|en wins; otherwise the first supported language in Accept-Language. */
+export function pickLang(url, req) {
+  const q = url.searchParams.get('lang');
+  if (q === 'bs' || q === 'en') return q;
+  const al = String(req.headers['accept-language'] || '');
+  const prefs = al
+    .split(',')
+    .map((p) => {
+      const [tag, ...params] = p.trim().toLowerCase().split(';');
+      const qp = params.find((x) => x.trim().startsWith('q='));
+      return { tag: tag.split('-')[0], q: qp ? Number(qp.trim().slice(2)) || 0 : 1 };
+    })
+    .filter((p) => p.tag)
+    .sort((a, b) => b.q - a.q);
+  for (const p of prefs) {
+    if (['bs', 'hr', 'sr', 'sh', 'cnr'].includes(p.tag)) return 'bs';
+    if (p.tag === 'en') return 'en';
+  }
+  return 'en';
+}
+
+const T = {
+  en: {
+    switchTo: 'Bosanski', switchLang: 'bs',
+    privacy: 'Privacy', home: 'Dokumenti',
+    lead: 'Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo. In English and Bosnian, open source.',
+    tabele: 'Opens, edits and saves Excel spreadsheets (.xlsx). Imports .xls, .csv and .tsv.',
+    tekst: 'Opens, edits and saves Word documents (.docx). Imports .doc.',
+    prezentacije: 'Presentations. In development.',
+    download: (a) => `Download ${a}`,
+    soon: 'Not available yet',
+    req: 'Requires a Mac (Apple Silicon or Intel) with macOS 13 or later. The apps are signed and notarised by Apple.',
+    allReleases: 'All versions and release notes',
+    source: 'Source code on GitHub',
+    problems: 'Report a problem: use “Report a problem” in the app, or open an issue on GitHub.',
+    footer: 'OMNITASK d.o.o. Sarajevo',
+  },
+  bs: {
+    switchTo: 'English', switchLang: 'en',
+    privacy: 'Privatnost', home: 'Dokumenti',
+    lead: 'Besplatne aplikacije za svakodnevne kancelarijske datoteke, od OMNITASK d.o.o. Sarajevo. Na bosanskom i engleskom jeziku, otvorenog koda.',
+    tabele: 'Otvara, uređuje i sprema Excel tabele (.xlsx). Uvozi .xls, .csv i .tsv.',
+    tekst: 'Otvara, uređuje i sprema Word dokumente (.docx). Uvozi .doc.',
+    prezentacije: 'Prezentacije. U izradi.',
+    download: (a) => `Preuzmi ${a}`,
+    soon: 'Još nije dostupno',
+    req: 'Potreban je Mac (Apple Silicon ili Intel) s macOS-om 13 ili novijim. Aplikacije su potpisane i ovjerene kod Applea.',
+    allReleases: 'Sve verzije i bilješke o izdanjima',
+    source: 'Izvorni kod na GitHubu',
+    problems: 'Prijava problema: u aplikaciji izaberite „Prijavi problem“ ili otvorite issue na GitHubu.',
+    footer: 'OMNITASK d.o.o. Sarajevo',
+  },
+};
+
+function nav(lang, path) {
+  const t = T[lang];
+  const other = t.switchLang;
+  return html`<nav class="topnav"><a href="/privacy${lang === 'bs' ? '?lang=bs' : ''}">${t.privacy}</a><a href="${path}?lang=${other}" lang="${other}" hreflang="${other}">${t.switchTo}</a></nav>`;
+}
+
+function footer(lang) {
+  return html`<footer class="foot">${T[lang].footer} · <a href="${SOURCE}">GitHub</a> · <a href="/privacy${lang === 'bs' ? '?lang=bs' : ''}">${T[lang].privacy}</a></footer>`;
+}
+
+const APPS = [
+  { id: 'tabele', name: 'Tabele', available: true },
+  { id: 'tekst', name: 'Tekst', available: true },
+  { id: 'prezentacije', name: 'Prezentacije', available: false },
+];
+
+export function renderLanding(lang) {
+  const t = T[lang];
+  const body = html`
+<section class="hero">
+  <h1>Dokumenti</h1>
+  <p class="lead">${t.lead}</p>
+</section>
+<section class="apps">
+${APPS.map(
+  (a) => html`<article class="card app app-${a.id}">
+  <h2><span class="dot" aria-hidden="true"></span>${a.name}</h2>
+  <p>${t[a.id]}</p>
+  ${a.available ? html`<a class="button" href="${RELEASES}">${t.download(a.name)}</a>` : html`<span class="button disabled" aria-disabled="true">${t.soon}</span>`}
+</article>`,
+)}
+</section>
+<section class="card plain">
+  <p>${t.req}</p>
+  <ul class="links">
+    <li><a href="${RELEASES}">${t.allReleases}</a></li>
+    <li><a href="${SOURCE}">${t.source}</a></li>
+    <li><a href="/privacy${lang === 'bs' ? '?lang=bs' : ''}">${t.privacy}</a></li>
+  </ul>
+  <p class="muted">${t.problems.split('GitHub')[0]}<a href="${ISSUES}">GitHub</a>${t.problems.split('GitHub')[1]}</p>
+</section>
+${footer(lang)}`;
+  return page({ lang, title: 'Dokumenti', body, nav: nav(lang, '/') });
+}
+
+function privacyBody(lang, days) {
+  const mail = html`<a href="mailto:${CONTACT}">${CONTACT}</a>`;
+  if (lang === 'bs') {
+    return html`
+<article class="card prose">
+<h1>Privatnost</h1>
+<p class="lead">Aplikacije Dokumenti rade bez interneta i ništa ne šalju dok to sami ne dozvolite.</p>
+
+<h2>Dijagnostika je isključena dok ne kažete „da“</h2>
+<p>Aplikacija vas pita želite li slati anonimnu dijagnostiku. Dok ne pristanete, ne šalje se ništa. Ako pristanete, aplikacija povremeno šalje sljedeće:</p>
+<ul>
+  <li><strong>Nasumični ID instalacije</strong> koji aplikacija sama napravi. Nije povezan s vama, s vašim računarom ni s nalogom, i možete ga ponovo postaviti.</li>
+  <li><strong>Podatke o aplikaciji i sistemu:</strong> naziv aplikacije, verziju i build, operativni sistem i njegovu verziju (npr. „macOS 15.1“), vrstu procesora (arm64 ili x64) i jezik aplikacije.</li>
+  <li><strong>Pokretanje:</strong> da je aplikacija pokrenuta tog dana. Tako brojimo koliko se instalacija koristi dnevno.</li>
+  <li><strong>Greške:</strong> vrstu greške, poruku greške i mjesto u programu gdje je nastala (stack trace). Aplikacija prije slanja uklanja putanje do foldera i nazive datoteka; server dodatno briše korisnička imena iz putanja i e-mail adrese.</li>
+  <li><strong>Korištenje funkcija:</strong> brojače po naredbi, npr. „umetni red: 12“. Ne i šta ste upisali.</li>
+  <li><strong>Otvaranje i spremanje datoteka:</strong> format (npr. xlsx), da li je uspjelo, kratku oznaku vrste greške i okvirnu veličinu (manje od 1 MB, 1–10 MB, više od 10 MB).</li>
+</ul>
+<p><strong>Nikad se ne prikuplja:</strong> sadržaj dokumenata, nazivi datoteka i foldera, vaše ime, e-mail adresa, podaci o nalogu, identifikatori uređaja niti vaša IP adresa. Server vidi IP adresu kao dio svake internet veze, ali je ne sprema: koristi je samo u memoriji, u izmiješanom obliku, da ograniči zloupotrebu, i zaboravlja je nakon ponovnog pokretanja.</p>
+
+<h2>Koliko dugo čuvamo podatke</h2>
+<p>Podaci vezani uz ID instalacije čuvaju se ${days} dana. Nakon toga se spajaju u dnevne zbirne brojke bez ikakvog ID-a (npr. „120 instalacija na dan 3. 5.“) i brišu. Iz zbirnih brojki se ne može saznati ništa o pojedinoj instalaciji.</p>
+
+<h2>Kako isključiti i obrisati podatke</h2>
+<p>Dijagnostiku možete isključiti u postavkama aplikacije, kad god želite. Tamo je i dugme za brisanje vaših dijagnostičkih podataka: ono briše sve što je na serveru spremljeno uz vaš ID instalacije. Ostaju samo zbirne brojke koje ne sadrže nijedan ID.</p>
+
+<h2>Prijava problema i prijedlozi postaju javni</h2>
+<p>Ono što pošaljete kroz obrazac „Prijavi problem“ u aplikaciji postaje <strong>javni issue na GitHubu</strong> u repozitoriju <a href="${ISSUES}">omnitaskba/dokumenti</a>: naslov, opis, verzija aplikacije, operativni sistem i jezik. Ne upisujte lične podatke. Naš server ne čuva tekst prijave, samo broj issuea. Ako želite da se prijava ukloni, pišite nam.</p>
+
+<h2>Ova stranica</h2>
+<p>Ova web stranica ne koristi kolačiće (osim prijave za administratora), analitiku ni vanjske fontove i skripte.</p>
+
+<h2>Kontakt</h2>
+<p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
+</article>`;
+  }
+  return html`
+<article class="card prose">
+<h1>Privacy</h1>
+<p class="lead">The Dokumenti apps work without an internet connection and send nothing unless you allow it.</p>
+
+<h2>Diagnostics are off unless you say yes</h2>
+<p>The app asks whether you want to send anonymous diagnostics. Until you agree, nothing is sent. If you agree, the app sends the following from time to time:</p>
+<ul>
+  <li><strong>A random install ID</strong> that the app makes up itself. It is not linked to you, your computer or any account, and you can reset it.</li>
+  <li><strong>App and system details:</strong> app name, version and build, operating system and its version (for example “macOS 15.1”), processor type (arm64 or x64) and the app’s language.</li>
+  <li><strong>Starts:</strong> that the app was started on a given day. This is how we count how many installs are in use each day.</li>
+  <li><strong>Errors:</strong> the kind of error, the error message and where in the program it happened (the stack trace). The app removes folder paths and file names before sending; the server also removes user names from paths and e-mail addresses.</li>
+  <li><strong>Feature use:</strong> counters per command, for example “insert row: 12”. Not what you typed.</li>
+  <li><strong>Opening and saving files:</strong> the format (for example xlsx), whether it worked, a short error category and a rough size (under 1 MB, 1–10 MB, over 10 MB).</li>
+</ul>
+<p><strong>Never collected:</strong> document contents, file or folder names, your name, e-mail address, account details, device identifiers or your IP address. The server sees an IP address as part of any internet connection but does not store it: it uses a scrambled form only in memory to limit abuse, and forgets it when it restarts.</p>
+
+<h2>How long we keep it</h2>
+<p>Data tied to an install ID is kept for ${days} days. After that it is merged into daily totals without any ID (for example “120 installs on 3 May”) and deleted. The totals say nothing about any single install.</p>
+
+<h2>How to turn it off and delete your data</h2>
+<p>You can turn diagnostics off in the app’s settings at any time. The same place has a button to delete your diagnostics data: it deletes everything the server stored with your install ID. Only the totals that contain no ID remain.</p>
+
+<h2>Problem reports and requests are public</h2>
+<p>What you send through “Report a problem” in the app becomes a <strong>public GitHub issue</strong> in <a href="${ISSUES}">omnitaskba/dokumenti</a>: the title, description, app version, operating system and language. Do not include personal details. Our server does not keep the text, only the issue number. If you want a report removed, write to us.</p>
+
+<h2>This website</h2>
+<p>This website uses no cookies (except the administrator’s login), no analytics and no external fonts or scripts.</p>
+
+<h2>Contact</h2>
+<p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
+</article>`;
+}
+
+export function renderPrivacy(lang, days) {
+  const body = html`${privacyBody(lang, days)}${footer(lang)}`;
+  return page({ lang, title: lang === 'bs' ? 'Privatnost · Dokumenti' : 'Privacy · Dokumenti', body, nav: nav(lang, '/privacy') });
+}
+
+export function servePage(ctx, req, res, url, which) {
+  const lang = pickLang(url, req);
+  const out = which === 'privacy' ? renderPrivacy(lang, ctx.config.retentionDays) : renderLanding(lang);
+  sendHtml(res, 200, out, { 'cache-control': 'public, max-age=300', vary: 'Accept-Language', 'content-language': lang });
+}
