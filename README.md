@@ -11,6 +11,8 @@ The apps are in English and Bosnian.
 
 ## Download and install
 
+### macOS
+
 Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 
 1. Download the app you want:
@@ -26,6 +28,32 @@ warning.
 
 To open files with these apps by default: select an `.xlsx` (or `.docx`) file in Finder, press ⌘I, choose Tabele
 (or Tekst) under "Open with" and click "Change All…".
+
+### Windows (test builds)
+
+Tabele for Windows is in testing. Test builds are on the [releases page](https://github.com/omnitaskba/dokumenti/releases)
+under "Pre-release"; the file is named `Tabele-<version>-win-x64-…-setup.exe`. Requirements: Windows 10 or 11, 64-bit.
+
+The test builds are **not yet signed**, so Windows warns you twice: once when downloading and once when installing.
+Both warnings are expected. Only continue if you downloaded the file from the link above.
+
+1. **Download** the `…-setup.exe` file. If the browser says the file "isn't commonly downloaded" or "could harm your
+   device", open the downloads list, click the **…** next to the file and choose **Keep**, then **Keep anyway**
+   (the wording differs slightly between browsers).
+2. **Open** the downloaded file. A blue window appears: **"Windows protected your PC"**.
+3. Click **More info** (a small link under the text). The window now shows the app name and "Publisher: Unknown
+   publisher".
+4. Click **Run anyway**. (This button only appears after you click *More info*.)
+5. The installer needs no administrator password. It installs Tabele for your user account, adds it to the Start
+   menu and the desktop, and starts it.
+
+Good to know:
+
+- Tabele does not make itself the default app for spreadsheets. To open a file with it, right-click the file and
+  choose **Open with → Tabele**.
+- To remove it: **Settings → Apps → Installed apps → Tabele → Uninstall**. Your settings are kept.
+- If there is no *More info* link or no *Run anyway* button, your organisation's security policy blocks unsigned
+  apps; ask your administrator, or wait for the signed version.
 
 ### Tabele: what to know before relying on it
 
