@@ -49,7 +49,9 @@ To open files with these apps by default: select an `.xlsx` (or `.docx`) file in
 - `dokumenti-ui/` — the look shared by all Dokumenti apps: colours and sizes (`tokens.json`), components, the icon
   pack, the toolbar layout script and the release scripts. Each app copies what it needs from here when it builds.
 
-## Build from source
+## Build from source (developers only)
+
+You do not need any of this to use the apps: the downloads above are complete and need nothing else installed.
 
 You need Node.js 22 or later and macOS.
 
