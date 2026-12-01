@@ -13,8 +13,11 @@ The apps are in English and Bosnian.
 
 Requirements: a Mac with Apple Silicon (M1 or newer) and macOS 13 or later.
 
-1. Open the [releases page](https://github.com/omnitaskba/dokumenti/releases) and download the app you want:
-   `Tabele-<version>-arm64.dmg` or `Tekst-<version>-arm64.dmg`.
+1. Download the app you want:
+   - [Tabele 1.0.0](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.0/Tabele-1.0.0-arm64.dmg)
+   - [Tekst 1.0.0](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.0/Tekst-1.0.0-arm64.dmg)
+
+   All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
 3. Open it from Applications or Launchpad.
 
