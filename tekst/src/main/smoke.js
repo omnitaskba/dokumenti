@@ -143,26 +143,30 @@ const consistent = r => r.primaryLines.length === (r.multirow ? 2 : 1) &&
 const twoLineHome = r => r.multirow && r.optionRows <= 2 && consistent(r) &&
   JSON.stringify(r.primaryLines) === JSON.stringify(['new,open,save,saveAs', 'print,exportPdf,settings']);
 const twoRowHome = r => twoLineHome(r) && r.optionRows === 2;
-// The user's usual window width: Home on ONE row beside the one-line primary panel (layout 1), every other
-// group either on one row too or beside the two-line panel (layout 2), never stacked; Home's panels at
-// least 75% filled. Checked in English and Bosnian.
+// The user's usual window width: never stacked, every group on one row or beside the two-line panel, and the
+// SAME layout on every tab (mode, primary panel, tabs, card and the page below do not move when switching;
+// toolbar.js decides it from all groups at once); a group on one row sits level with the panel's first line.
+// Checked in English and Bosnian.
 const USUAL_WIDTH = 1204;
 const ONE_ROW_H = 46, TWO_LINE_H = 84; // primary top to card bottom: one-line panel / two-line panel
 const layoutOf = r => r.stacked ? 'stacked' : r.multirow ? 'two-line panel beside the card' : 'one row';
 async function usualWidthChecks(win, js, wc, lang) {
   const failures = [], res = {};
   await settleAt(win, js, USUAL_WIDTH);
+  let first = null;
   for (const g of ['home', 'insert', 'page', 'review']) {
     await js(`window.__tekst.selectGroup('${g}')`);
     await wait(250);
     const r = await js(TOOLBAR_ROWS);
     r.stable = await js(MULTIROW_STABLE);
+    const m = await js(MEASURE_BOXES);
+    const same = JSON.stringify([m.primary, m.tabs, m.card, m.content, m.multirow]);
+    if (!first) first = same;
     const height = r.options.b - r.filebar.t;
     res[g] = { layout: layoutOf(r), height, rows: r.optionRows, fill: [r.primaryFill, r.optionsFill].map(f => Math.round(f * 100)) };
     const ok = !r.stacked && consistent(r) && r.stable && !r.rowStartsWithSep && !r.rowEndsWithSep && !r.brokenClusters &&
-      height <= (r.multirow ? TWO_LINE_H : ONE_ROW_H) + 1 && (r.multirow || r.optionRows === 1) &&
-      (g !== 'home' || (!r.multirow && r.primaryFill >= 0.75 && r.optionsFill >= 0.75));
-    if (!ok) failures.push(`${lang} ${USUAL_WIDTH}px ${g}: ` + JSON.stringify(r));
+      height <= (r.multirow ? TWO_LINE_H : ONE_ROW_H) + 1 && (r.multirow || r.optionRows === 1) && same === first && m.optionsTop === m.primaryTop;
+    if (!ok) failures.push(`${lang} ${USUAL_WIDTH}px ${g}: ` + JSON.stringify({ r, m }));
     await shot(wc, `usual-${USUAL_WIDTH}-${lang}-${g}`);
   }
   return { failures, res };
@@ -201,6 +205,50 @@ async function shot(wc, name) {
   fs.writeFileSync(path.join(dir, name + '.png'), img.toPNG());
 }
 
+// Dev aid (TEKST_MEASURE=<dir>): the boxes of the primary panel, the tabs, the options card and the content
+// below for every group at MEASURE_WIDTHS, in English and Bosnian; a group's first-row control top beside the
+// primary panel's; screenshots <dir>/tekst-<w>-<group>[-bs].png at 1130/1204; JSON in <dir>/tekst-measure.json.
+// ok when every box is identical across the groups at each width and language.
+const MEASURE_WIDTHS = [1000, 1130, 1204, 1440];
+const MEASURE_BOXES = `(() => {
+  const R = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); };
+  const bar = document.getElementById('bar'), g = document.querySelector('#options > .group:not([hidden])');
+  const top = el => Math.min(...[...el.querySelectorAll('button, input')].filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().top)));
+  const p = g.style.width; g.style.width = 'max-content'; const natural = Math.round(g.getBoundingClientRect().width); g.style.width = p;
+  return { group: g.id.replace('group-', ''), primary: R(document.getElementById('filebar')), tabs: R(document.querySelector('#groups .dk-tabs')),
+    card: R(document.getElementById('options')), content: R(document.getElementById('editor')),
+    multirow: bar.hasAttribute('data-multirow'), stacked: bar.hasAttribute('data-stacked'),
+    primaryTop: top(document.getElementById('filebar')), optionsTop: top(g), natural, optionsWidth: Math.round(g.getBoundingClientRect().width) };
+})()`;
+async function measureToolbar(win, js, wc, applySettings, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = [], bad = [];
+  for (const lang of ['en', 'bs']) {
+    if (lang !== 'en') {
+      applySettings({ language: lang });
+      for (let i = 0; i < 100; i++) { await wait(100); const l = await js(UI_LABELS); if (l.lang === lang && l.ready) break; }
+      await wait(1000);
+    }
+    for (const w of MEASURE_WIDTHS) {
+      await settleAt(win, js, w);
+      const at = [];
+      for (const g of ['home', 'insert', 'page', 'review']) {
+        await js(`window.__tekst.selectGroup('${g}')`);
+        await wait(300);
+        const r = { lang, w, ...(await js(MEASURE_BOXES)) };
+        at.push(r);
+        rows.push(r);
+        if (w === 1130 || w === 1204) fs.writeFileSync(path.join(dir, `tekst-${w}-${g}${lang === 'en' ? '' : '-bs'}.png`), (await wc.capturePage()).toPNG());
+      }
+      const key = r => JSON.stringify([r.primary, r.tabs, r.card, r.content]);
+      if (new Set(at.map(key)).size > 1) bad.push(`${lang} ${w}px`);
+      if (at.some(r => r.optionsTop !== at[0].primaryTop)) bad.push(`${lang} ${w}px top`);
+    }
+  }
+  fs.writeFileSync(path.join(dir, 'tekst-measure.json'), JSON.stringify(rows, null, 1));
+  return { ok: !bad.length, summary: bad.length ? 'boxes differ across groups at ' + bad.join(', ') : 'boxes identical across groups at every width (en, bs)' };
+}
+
 async function settleAt(win, js, w) {
   win.setContentSize(w, 860);
   let last = null;
@@ -233,7 +281,12 @@ async function layoutChecks(win, js, wc) {
       const r = await js(TOOLBAR_ROWS);
       r.stable = await js(MULTIROW_STABLE);
       res[g] = r;
-      const bad = r.rowStartsWithSep || r.rowEndsWithSep || r.sepElements || r.brokenClusters || !r.stable || !expect(r, g);
+      // every tab: the same panels, tabs, card and page position (decided from all groups at once)
+      const m = await js(MEASURE_BOXES);
+      r.boxes = JSON.stringify([m.primary, m.tabs, m.card, m.content]);
+      r.levelTop = m.optionsTop === m.primaryTop || r.stacked;
+      const bad = r.rowStartsWithSep || r.rowEndsWithSep || r.sepElements || r.brokenClusters || !r.stable || !expect(r, g) ||
+        r.boxes !== res.home.boxes || !r.levelTop;
       if (bad) rowFailures.push(label + '/' + g + ': ' + JSON.stringify(r));
     }
     await js("window.__tekst.selectGroup('home')");
@@ -386,6 +439,11 @@ async function runSmoke({ files, openPath, docs, applySettings, about }) {
       if (process.env.TEKST_PROBE_SHOT) { const img = await wc.capturePage(); fs.writeFileSync(process.env.TEKST_PROBE_SHOT, img.toPNG()); }
       console.log('PROBE ERRORS: ' + JSON.stringify(errors));
       return finish(true, 'probe done');
+    }
+
+    if (process.env.TEKST_MEASURE) { // dev aid: toolbar boxes of every group at several widths, en + bs, then exit
+      const res = await measureToolbar(doc.win, js, wc, applySettings, process.env.TEKST_MEASURE);
+      return finish(res.ok, 'measure ' + res.summary);
     }
 
     // 1b. the Dokumenti look: root, accent, icon-only buttons, tooltip, panel layout

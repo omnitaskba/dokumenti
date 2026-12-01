@@ -12,7 +12,7 @@
 .dk-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:0 var(--space-4) var(--space-4)}
 .dk-toolbar__primary{display:flex;align-items:center;gap:var(--space-1);height:46px;box-sizing:border-box;padding:0 var(--space-3)}
 .dk-toolbar__groups{flex:1 1 560px;min-width:0;display:flex;flex-direction:column}
-.dk-toolbar__options{min-height:46px;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:6px 10px}
+.dk-toolbar__options{min-height:46px;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;gap:var(--space-1);padding:6px 10px}
 .dk-sheet{margin:0 var(--space-4);background:var(--surface-content);border-radius:var(--radius-lg) var(--radius-lg) 0 0;box-shadow:0 1px 2px rgba(0,0,0,.10);overflow:hidden}
 .dk-sep{flex:none;width:1px;height:20px;margin:0 6px;background:var(--line-strong)}
 
@@ -79,12 +79,13 @@ span[data-dk-icon]{display:inline-flex;flex:none;align-items:center;justify-cont
 .dk-cluster.dk-eol::after{background:transparent}
 
 /* Two-line toolbar, driven by toolbar.js (DokumentiToolbar.attach): data-multirow on .dk-toolbar while the
-   options need more than one row beside a one-line primary panel. The primary panel then puts its first
-   cluster on line 1 and the rest on line 2 (its ::after is the line break); toolbar.js sets its width and
-   height and the options' min-height inline. Apps must not override flex-wrap, row-gap, padding-top/bottom,
-   order or ::after of .dk-toolbar__primary, or align-content of .dk-toolbar__options, with #id rules (they
-   outrank these): use column-gap / padding-left / padding-right there instead. */
-.dk-toolbar[data-multirow] .dk-toolbar__primary{flex-wrap:wrap;align-content:center;row-gap:0;padding-top:6px;padding-bottom:6px}
+   options of any group need more than one row beside a one-line primary panel. The primary panel then puts its
+   first cluster on line 1 and the rest on line 2 (its ::after is the line break); toolbar.js sets its width and
+   height and the options' min-height inline (the tallest group, so every tab has the same card). Rows sit at
+   the top of both panels (align-content:flex-start), so a group on one row stays level with line 1. Apps must
+   not override flex-wrap, row-gap, padding-top/bottom, order or ::after of .dk-toolbar__primary, or
+   align-content of .dk-toolbar__options, with #id rules (they outrank these): use column-gap / padding-left /
+   padding-right there instead. */
+.dk-toolbar[data-multirow] .dk-toolbar__primary{flex-wrap:wrap;align-content:flex-start;row-gap:0;padding-top:6px;padding-bottom:6px}
 .dk-toolbar[data-multirow] .dk-toolbar__primary::after{content:"";flex:0 0 100%;height:var(--space-2);order:1}
 .dk-toolbar[data-multirow] .dk-toolbar__primary>:not(:first-child){order:2}
-.dk-toolbar[data-multirow] .dk-toolbar__options{align-content:center}

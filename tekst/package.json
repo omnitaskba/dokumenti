@@ -1,7 +1,7 @@
 {
   "name": "tekst",
   "productName": "Tekst",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A very simple word processor for opening, editing and saving Microsoft Word files.",
   "main": "src/main/main.js",
   "private": true,

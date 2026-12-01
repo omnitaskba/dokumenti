@@ -131,6 +131,32 @@ async function test(name, fn) {
     assert.strictEqual(saveTarget({ filePath: path.join(tmp, 'Real.rtf') }, { documentsDir: tmp }), path.join(tmp, 'Real 2.docx'));
   });
 
+  await test('toolbar layout: the mode is decided from ALL groups, so every tab gets the same one', () => {
+    const { decide } = require('../src/renderer/generated/toolbar.js');
+    const N = { home: 871, insert: 712, page: 465, review: 932 }; // the groups' one-row widths (English)
+    const at = (w, naturals) => decide({ inner: w - 24, gap: 8, primaryOneLine: 292, groupsMin: 560, inset: 0, naturals });
+    for (const w of [700, 1000, 1130, 1204, 1300, 1440, 1600]) {
+      const all = at(w, Object.values(N));
+      // the same answer whichever group is shown first (the input order does not matter)
+      for (const g of Object.keys(N)) assert.deepStrictEqual(at(w, [N[g], ...Object.values(N).filter(v => v !== N[g])]), all, w + 'px ' + g);
+      // two-line as soon as ANY group needs it; one row only when every group fits
+      const besides = w - 24 - 292 - 8;
+      assert.strictEqual(all.multirow, !all.stacked && Object.values(N).some(n => n > besides + 0.5), w + 'px');
+      if (all.stacked) assert.strictEqual(all.multirow, false);
+    }
+    // a narrow group alone would stay on one row; the widest one decides for all
+    const w = Math.round(24 + 292 + 8 + (Math.min(...Object.values(N).filter(v => v > 560)) + Math.max(...Object.values(N))) / 2);
+    assert.strictEqual(at(w, [Math.min(...Object.values(N))]).multirow, false);
+    assert.strictEqual(at(w, Object.values(N)).multirow, true);
+    // stacked depends only on the primary panel and the groups' basis, never on a group
+    assert.strictEqual(at(700, []).stacked, true);
+    assert.strictEqual(at(1600, Object.values(N)).multirow, false);
+    // the boundary does not oscillate: just above / below the widest group's width
+    const edge = 24 + 292 + 8 + Math.max(...Object.values(N));
+    assert.strictEqual(at(edge + 1, Object.values(N)).multirow, false);
+    assert.strictEqual(at(edge - 1, Object.values(N)).multirow, true);
+  });
+
   await test('Dokumenti UI: synced tokens.css/components.css/icons.js/toolbar.js match ../dokumenti-ui byte for byte', () => {
     const { sync, SOURCE, TARGET, FILES, copyName } = require('../scripts/sync-ui');
     assert.ok(FILES.includes('icons/icons.js'), 'the icon pack is synced too');

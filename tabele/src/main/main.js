@@ -891,6 +891,10 @@ async function runSmoke(files) {
   wc.on('render-process-gone', (_e, d) => finish(false, 'renderer gone: ' + d.reason));
   wc.on('preload-error', (_e, p, err) => errors.push('preload: ' + err.message));
   const ready = await doc.ready;
+  if (process.env.TABELE_MEASURE) { // dev aid: chrome boxes of every group at several widths, en + bs, then exit
+    const res = await measureChrome(doc, process.env.TABELE_MEASURE);
+    return finish(res.ok, 'measure ' + res.summary);
+  }
   const start = { groups: await wc.executeJavaScript("[...document.querySelectorAll('#grouptabs .gtab')].map(e => e.dataset.group + (e.classList.contains('active') ? '*' : '')).join()") };
   const result = await new Promise(resolve => {
     doc.resolveSmoke = resolve;
@@ -1663,11 +1667,67 @@ async function smokeChromeRows(doc) {
     s1000.slack <= 1 && s1000.tbW === 169 && s1000.sepOk && s1000.firstIsControl && s1000.stable, JSON.stringify(s1000));
   check('1400-one-line', !s1400.multi && s1400.tbLines === 1 && s1400.optRows === 1 && s1400.tbBottom === s1400.cardBottom && s1400.tbW === 328 && s1400.sepOk && s1400.stable, JSON.stringify(s1400));
   check('640-stacked-one-line', !s640.multi && s640.tbLines === 1 && s640.stacked && s640.tbW === 328 && s640.sepOk && s640.stable, JSON.stringify(s640));
+  // every tab has the same layout (decided from all groups at once): primary panel, tabs, card and sheet do not move,
+  // and the options' first row is level with the primary panel's first line
+  for (const w of [1000, 1204, 1400]) {
+    doc.win.setContentSize(w, h0);
+    await sleep(500);
+    const seen = [];
+    for (const g of ['home', 'data', 'view', 'design']) {
+      await js(`document.querySelector('.gtab[data-group=${g}]').click()`);
+      await sleep(150);
+      seen.push(await js(`(() => { const R = id => { const b = document.getElementById(id).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round).join(','); };
+        const top = el => Math.min(...[...el.querySelectorAll('button, input')].filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().top)));
+        return { boxes: ['toolbar', 'grouptabs', 'options', 'sheet'].map(R).join(' '), level: top(document.getElementById('toolbar')) === top(document.getElementById('options')) }; })()`));
+    }
+    check(`${w}-same-on-every-tab`, seen.every(x => x.boxes === seen[0].boxes && x.level), JSON.stringify(seen));
+  }
+  await clickEl(wc, '.gtab[data-group=home]');
   doc.win.setContentSize(w0, h0);
   await sleep(300);
   await clickEl(wc, '.gtab[data-group=view]');
   const report = results.join(' ');
   return { ok: !report.includes('FAIL'), report };
+}
+
+// Dev aid (TABELE_MEASURE=<dir>): the boxes of the primary panel, the tabs, the options card and the sheet below
+// for every group at 1000/1130/1204/1440px, in English and Bosnian; a group's first-row control top beside the
+// primary panel's; screenshots <dir>/tabele-<w>-<group>[-bs].png at 1130/1204; JSON in <dir>/tabele-measure.json.
+// ok when every box is identical across the groups at each width and language.
+async function measureChrome(doc, dir) {
+  const wc = doc.win.webContents;
+  const js = code => wc.executeJavaScript(code);
+  fs.mkdirSync(dir, { recursive: true });
+  const [, h0] = doc.win.getContentSize();
+  const rows = [], bad = [];
+  const BOXES = `(() => {
+    const R = id => { const b = document.getElementById(id).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); };
+    const top = el => Math.min(...[...el.querySelectorAll('button, input')].filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().top)));
+    const o = document.getElementById('options'), p = o.style.width; o.style.width = 'max-content'; const natural = Math.round(o.getBoundingClientRect().width); o.style.width = p;
+    const c = document.getElementById('chrome');
+    return { group: document.querySelector('#grouptabs .gtab.active').dataset.group, primary: R('toolbar'), tabs: R('grouptabs'), card: R('options'), content: R('sheet'),
+      multirow: c.hasAttribute('data-multirow'), stacked: c.hasAttribute('data-stacked'), primaryTop: top(document.getElementById('toolbar')), optionsTop: top(o), natural }; })()`;
+  for (const lang of ['en', 'bs']) {
+    if (i18n.language() !== lang) { applyLanguage(lang); await sleep(800); }
+    for (const w of [1000, 1130, 1204, 1440]) {
+      doc.win.setContentSize(w, h0);
+      await sleep(600);
+      const at = [];
+      for (const g of ['home', 'data', 'view', 'design']) {
+        await js(`document.querySelector('.gtab[data-group=${g}]').click()`);
+        await sleep(250);
+        const r = Object.assign({ lang, w }, await js(BOXES));
+        at.push(r);
+        rows.push(r);
+        if (w === 1130 || w === 1204) fs.writeFileSync(path.join(dir, `tabele-${w}-${g}${lang === 'en' ? '' : '-bs'}.png`), (await wc.capturePage()).toPNG());
+      }
+      const key = r => JSON.stringify([r.primary, r.tabs, r.card, r.content]);
+      if (new Set(at.map(key)).size > 1) bad.push(`${lang} ${w}px`);
+      if (at.some(r => r.optionsTop !== at[0].primaryTop)) bad.push(`${lang} ${w}px top`);
+    }
+  }
+  fs.writeFileSync(path.join(dir, 'tabele-measure.json'), JSON.stringify(rows, null, 1));
+  return { ok: !bad.length, summary: bad.length ? 'boxes differ across groups at ' + bad.join(', ') : 'boxes identical across groups at every width (en, bs)' };
 }
 
 // Styled tooltips (renderer #tip): hover an element with a real mouse move to this webContents only.

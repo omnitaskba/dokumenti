@@ -231,14 +231,9 @@
       `<button class="split-arrow" data-menu="fontSize" data-tip="${esc(o.labelKey)}" aria-label="${esc(t(o.labelKey))}" aria-haspopup="menu" aria-expanded="false">${icon('chevron-down')}</button></div>`,
   };
 
-  function renderGroups() {
-    closePopovers(false);
-    if (tip.el && optionsEl.contains(tip.el)) hideTip();
-    grouptabs.innerHTML = OPTION_GROUPS.map(g =>
-      `<button class="gtab${g.id === activeGroup ? ' active' : ''}" role="tab" aria-selected="${g.id === activeGroup}" data-group="${esc(g.id)}">${esc(t(g.labelKey))}</button>`).join('');
-    const g = OPTION_GROUPS.find(x => x.id === activeGroup) || OPTION_GROUPS[0];
-    // every option sits in a cluster (shared .dk-cluster): the separator is drawn at the END of a cluster, so a
-    // wrapped row never starts with one, and a cluster never breaks in the middle
+  // one group's options: every option sits in a cluster (shared .dk-cluster): the separator is drawn at the END
+  // of a cluster, so a wrapped row never starts with one, and a cluster never breaks in the middle
+  function groupHtml(g) {
     let html = '';
     let cluster;
     for (const o of g.options) {
@@ -251,7 +246,15 @@
       html += OPTION_TYPES[o.type || 'button'](o);
     }
     if (cluster !== undefined) html += '</span>';
-    optionsEl.innerHTML = html;
+    return html;
+  }
+
+  function renderGroups() {
+    closePopovers(false);
+    if (tip.el && optionsEl.contains(tip.el)) hideTip();
+    grouptabs.innerHTML = OPTION_GROUPS.map(g =>
+      `<button class="gtab${g.id === activeGroup ? ' active' : ''}" role="tab" aria-selected="${g.id === activeGroup}" data-group="${esc(g.id)}">${esc(t(g.labelKey))}</button>`).join('');
+    optionsEl.innerHTML = groupHtml(OPTION_GROUPS.find(x => x.id === activeGroup) || OPTION_GROUPS[0]);
     optionsEl.classList.add('clustered');
     updateOptionState();
     chromeLayout.refresh();
@@ -260,7 +263,19 @@
   // ------------------------------------------------------------ two-line chrome
   // When the options card needs more than one row beside the primary panel, the primary panel takes two lines.
   // Shared implementation (generated/toolbar.js + components.css): data-multirow, panel sizes, .dk-eol row ends.
-  const chromeLayout = DokumentiToolbar.attach($('chrome'));
+  // Only the shown group is rendered into #options; the others are measured in a probe beside it (a shallow copy of
+  // #options, so the same #options rules apply; removed again at once), so every tab gets the same layout.
+  const chromeLayout = DokumentiToolbar.attach($('chrome'), {
+    otherGroups(measure) {
+      const probe = optionsEl.cloneNode(false);
+      probe.setAttribute('aria-hidden', 'true');
+      probe.inert = true;
+      optionsEl.after(probe);
+      try {
+        for (const g of OPTION_GROUPS) if (g.id !== activeGroup) { probe.innerHTML = groupHtml(g); measure(probe); }
+      } finally { probe.remove(); }
+    },
+  });
 
   function showGroup(id) {
     if (activeGroup === id) return;

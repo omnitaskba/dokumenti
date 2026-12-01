@@ -11,11 +11,11 @@ The apps are in English and Bosnian.
 
 ## Download and install
 
-Requirements: a Mac with Apple Silicon (M1 or newer) and macOS 13 or later.
+Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 
 1. Download the app you want:
-   - [Tabele 1.0.0](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.0/Tabele-1.0.0-arm64.dmg)
-   - [Tekst 1.0.0](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.0/Tekst-1.0.0-arm64.dmg)
+   - [Tabele 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.1/Tabele-1.0.1-universal.dmg)
+   - [Tekst 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.1/Tekst-1.0.1-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
@@ -51,7 +51,7 @@ To open files with these apps by default: select an `.xlsx` (or `.docx`) file in
 
 ## Build from source
 
-You need Node.js 22 or later and macOS on Apple Silicon.
+You need Node.js 22 or later and macOS.
 
 ```
 cd tabele          # or: cd tekst
