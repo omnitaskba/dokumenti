@@ -1,10 +1,9 @@
 'use strict';
-const { app, BrowserWindow, Menu, dialog, ipcMain, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, clipboard, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { Book } = require('../core/book');
-const palette = require('../core/palette');
 const i18n = require('../i18n');
 const settings = require('./settings');
 const { saveAllTarget } = require('../core/savetarget');
@@ -12,10 +11,15 @@ const numfmt = require('../core/numfmt');
 const recent = require('../core/recent');
 const printer = require('../core/print');
 const csvFmt = require('../core/csv');
+const platform = require('./platform');
+const { menuTemplate } = require('./menu');
 
 const t = (key, vars) => i18n.t(key, vars);
 t.lang = () => i18n.language();
 app.setName('Tabele');
+const IS_MAC = process.platform === 'darwin';
+// Windows: taskbar grouping / jump list identity; the installer's Start-menu shortcut uses the same id
+if (process.platform === 'win32') app.setAppUserModelId(require('../../package.json').bundleId);
 
 const OPENABLE = ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'];
 const SMOKE = process.argv.includes('--smoke-test');
@@ -33,18 +37,28 @@ if (SMOKE) {
 // (used by `scripts/build.js --install`). The single-instance lock lives in the userData directory, so
 // smoke runs (temporary userData) never talk to the user's instance.
 const SAVE_ALL = process.argv.includes('--save-all-and-quit');
-const argValue = (argv, name) => {
-  const eq = argv.find(a => a.startsWith(name + '='));
-  if (eq) return eq.slice(name.length + 1);
-  const i = argv.indexOf(name);
-  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null;
-};
+const argValue = platform.argValue;
 // Chromium rewrites the argv it forwards, so the original argv + cwd travel as additionalData
 const primary = app.requestSingleInstanceLock({ argv: process.argv, cwd: process.cwd() });
 if (!primary) app.exit(0); // the request (files to open, or save-all) was forwarded to the running instance
 let settingsWin = null;
+// Report a problem / request a feature, and opt-in diagnostics (shared Dokumenti code, copied by scripts/sync-ui.js).
+// Never pass file names, paths, cell values or text into it: usage ids and file events carry only kinds and formats.
+const support = require('./generated/support-main')({
+  app: 'tabele', pkg: require('../../package.json'), testMode: SMOKE, lang: () => i18n.language(),
+  settings: { get: () => settings.get('diagnostics'), set: d => settings.set('diagnostics', d) },
+});
+// In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
+// Settings "Updates" block; installs by saving every document like --save-all-and-quit, then restarting.
+const updater = require('./generated/update-main')({
+  app: 'tabele', pkg: require('../../package.json'), testMode: SMOKE, lang: () => i18n.language(),
+  settings: { get: () => settings.get('updates'), set: u => settings.set('updates', u) },
+  saveAll: () => saveAll(),
+  prepareQuit: () => { quitting = true; for (const d of docs.values()) d.forceClose = true; },
+});
 // About window + licence / third-party notices viewer (shared Dokumenti code, copied by scripts/sync-ui.js)
-const about = require('./generated/about-main')({ t, pkg: require('../../package.json'), root: path.join(__dirname, '..', '..'), smoke: SMOKE });
+const about = require('./generated/about-main')({ t, pkg: require('../../package.json'), root: path.join(__dirname, '..', '..'), smoke: SMOKE,
+  report: support.aboutReport() });
 const docs = new Map(); // webContents.id -> doc
 let pendingOpen = [];
 let appReady = false;
@@ -52,7 +66,8 @@ let quitting = false;
 let untitledCounter = 0;
 let clip = null; // internal clipboard: {book, ws, r0, c0, r1, c1, text, cut}
 
-// macOS may deliver files before 'ready' (Finder "Open With", `open -a`)
+// macOS may deliver files before 'ready' (Finder "Open With", `open -a`). Windows has no open-file event: Explorer
+// starts `Tabele.exe <file>`, read from process.argv at startup or forwarded by 'second-instance' below.
 app.on('open-file', (event, file) => {
   event.preventDefault();
   if (appReady) openPath(file);
@@ -60,11 +75,14 @@ app.on('open-file', (event, file) => {
 });
 
 function argvFiles(argv, cwd = process.cwd()) {
-  const resultFile = argValue(argv, '--result');
-  return argv.slice(1).filter(a => {
-    if (!a || a.startsWith('-') || a === resultFile) return false;
-    try { return fs.statSync(path.resolve(cwd, a)).isFile(); } catch (e) { return false; }
-  }).map(a => path.resolve(cwd, a));
+  return platform.argvFiles(argv, { cwd, isFile: f => fs.statSync(f).isFile(), platform: process.platform });
+}
+
+/** Brings a window to the front (Windows: also out of the taskbar when minimised). */
+function reveal(win) {
+  if (!IS_MAC && win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 // a second launch (another `Tabele file.xlsx`, or `--save-all-and-quit`) is handled here
@@ -76,7 +94,7 @@ app.on('second-instance', (_e, chromiumArgv, chromiumCwd, data) => {
   const files = argvFiles(argv, cwd);
   if (files.length) { files.reduce((p, f) => p.then(() => openPath(f)), Promise.resolve()); return; }
   const win = BrowserWindow.getAllWindows().find(w => docs.has(w.webContents.id));
-  if (win) { win.show(); win.focus(); } else createWindow(newBook());
+  if (win) reveal(win); else createWindow(newBook());
 });
 
 // ------------------------------------------------------------------ save all and quit
@@ -164,8 +182,10 @@ function updateTitle(doc) {
   if (doc.win.isDestroyed()) return;
   const dirty = doc.book.dirty;
   doc.win.setTitle(displayName(doc) + (dirty ? ' — ' + t('window.edited') : ''));
-  doc.win.setDocumentEdited(dirty);
-  doc.win.setRepresentedFilename(doc.book.filePath || '');
+  if (IS_MAC) { // the dot in the close button + the title's proxy icon; macOS only
+    doc.win.setDocumentEdited(dirty);
+    doc.win.setRepresentedFilename(doc.book.filePath || '');
+  }
 }
 
 function createWindow(book) {
@@ -184,6 +204,10 @@ function createWindow(book) {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      // smoke run: its windows are shown inactive, so the user's own windows may cover them; macOS then reports the
+      // window occluded, Chromium hides the page and stops requestAnimationFrame, and the grid (drawn in rAF) stops
+      // painting mid-check. Keep the page "visible" while occluded, in the smoke run only.
+      backgroundThrottling: !SMOKE,
     },
   };
   if (focused) {
@@ -230,12 +254,14 @@ function freshUntitled() {
 async function openPath(file) {
   file = path.resolve(file);
   for (const d of docs.values()) {
-    if (d.book.filePath === file) { d.win.show(); d.win.focus(); return d; }
+    if (d.book.filePath === file) { reveal(d.win); return d; }
   }
   let book;
   try {
     book = await Book.open(file);
+    support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: true, size: fileSize(file) });
   } catch (e) {
+    support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: false, error: e, size: fileSize(file) });
     await dialog.showMessageBox({ type: 'error', message: t('dialog.openError.message', { name: path.basename(file) }), detail: e.message });
     return null;
   }
@@ -247,11 +273,15 @@ async function openPath(file) {
     reuse.untitledN = 0;
     updateTitle(reuse);
     reuse.win.webContents.send('doc:reload');
-    reuse.win.show();
-    reuse.win.focus();
+    reveal(reuse.win);
     return reuse;
   }
   return createWindow(book);
+}
+
+/** Bytes on disk, or undefined (for the diagnostics file event: size only, never the name). */
+function fileSize(file) {
+  try { return fs.statSync(file).size; } catch (e) { return undefined; }
 }
 
 async function openDialog(win) {
@@ -336,7 +366,9 @@ async function saveDoc(doc, saveAs, si = 0) {
   try {
     if (asCsv && (saveAs || !book.csvExport)) await book.saveCSV(target, Math.max(0, Math.min(si | 0, book.sheets.length - 1)), csvFmt.listSeparator(i18n.language()));
     else await book.save(target);
+    support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: true, size: fileSize(target) });
   } catch (e) {
+    support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: false, error: e });
     await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveError.message'), detail: e.message });
     return false;
   }
@@ -420,19 +452,6 @@ function sendMenu(cmd, arg) {
   };
 }
 
-/** Format > Text colour / Background colour: reset, a few named colours, and "More colours…" (palette popover). */
-function colorSubmenu(cmd, kind, resetKey) {
-  return [
-    { id: cmd + ':reset', label: t(resetKey), click: sendMenu(cmd, { argb: null }) },
-    { type: 'separator' },
-    ...palette.NAMED[kind].map(c => ({ id: cmd + ':' + c.argb, label: t(c.labelKey), click: sendMenu(cmd, { argb: c.argb }) })),
-    { type: 'separator' },
-    { id: cmd + ':more', label: t('color.more'), click: sendMenu(cmd + 'Palette') },
-  ];
-}
-
-const BORDER_KINDS = ['all', 'outside', 'thickOutside', 'bottom', 'top', 'left', 'right', 'none'];
-
 /** File > Open Recent: our own list (newest first) + Clear Menu. Same base names get their folder added. */
 function recentSubmenu() {
   const list = settings.get('recentFiles') || [];
@@ -447,176 +466,35 @@ function recentSubmenu() {
 }
 
 function buildMenu() {
-  const app_ = { app: app.getName() };
-  const template = [
-    {
-      label: app.getName(),
-      submenu: [
-        { id: 'about', label: t('menu.app.about', app_), click: () => about.open() },
-        { type: 'separator' },
-        { id: 'settings', label: t('menu.app.settings'), accelerator: 'CmdOrCtrl+,', click: () => openSettings() },
-        { type: 'separator' },
-        { role: 'services', label: t('menu.app.services') },
-        { type: 'separator' },
-        { role: 'hide', label: t('menu.app.hide', app_) },
-        { role: 'hideOthers', label: t('menu.app.hideOthers') },
-        { role: 'unhide', label: t('menu.app.showAll') },
-        { type: 'separator' },
-        { role: 'quit', label: t('menu.app.quit', app_) },
-      ],
+  // the template itself (per platform) is src/main/menu.js
+  const template = menuTemplate({
+    platform: process.platform,
+    t,
+    appName: app.getName(),
+    recent: recentSubmenu(),
+    quickBar: settings.get('quickBar') !== false,
+    report: support.menuItem(),
+    updates: updater.menuItem(),
+    actions: {
+      send: sendMenu,
+      about: () => about.open(),
+      settings: () => openSettings(),
+      newDoc: () => { support.track('file.new'); createWindow(newBook()); },
+      open: () => { support.track('file.open'); openDialog(BrowserWindow.getFocusedWindow()); },
+      close: () => { const w = BrowserWindow.getFocusedWindow(); if (w) w.close(); },
+      setQuickBar: checked => setSetting('quickBar', checked),
     },
-    {
-      id: 'file',
-      label: t('menu.file'),
-      submenu: [
-        { label: t('menu.file.new'), accelerator: 'CmdOrCtrl+N', click: () => createWindow(newBook()) },
-        { label: t('menu.file.open'), accelerator: 'CmdOrCtrl+O', click: () => openDialog(BrowserWindow.getFocusedWindow()) },
-        { id: 'openRecent', label: t('menu.file.openRecent'), submenu: recentSubmenu() },
-        { type: 'separator' },
-        { label: t('menu.file.close'), accelerator: 'CmdOrCtrl+W', click: () => { const w = BrowserWindow.getFocusedWindow(); if (w) w.close(); } },
-        // routed through the renderer so an in-progress cell edit is committed first
-        { label: t('menu.file.save'), accelerator: 'CmdOrCtrl+S', click: sendMenu('save') },
-        { label: t('menu.file.saveAs'), accelerator: 'Shift+CmdOrCtrl+S', click: sendMenu('saveAs') },
-        { type: 'separator' },
-        { id: 'exportPdf', label: t('menu.file.exportPdf'), click: sendMenu('exportPdf') },
-        { id: 'print', label: t('menu.file.print'), accelerator: 'CmdOrCtrl+P', click: sendMenu('print') },
-      ],
-    },
-    {
-      id: 'edit',
-      label: t('menu.edit'),
-      submenu: [
-        { label: t('menu.edit.undo'), accelerator: 'CmdOrCtrl+Z', click: sendMenu('undo') },
-        { label: t('menu.edit.redo'), accelerator: 'Shift+CmdOrCtrl+Z', click: sendMenu('redo') },
-        { type: 'separator' },
-        { label: t('menu.edit.cut'), accelerator: 'CmdOrCtrl+X', click: sendMenu('cut') },
-        { label: t('menu.edit.copy'), accelerator: 'CmdOrCtrl+C', click: sendMenu('copy') },
-        { label: t('menu.edit.paste'), accelerator: 'CmdOrCtrl+V', click: sendMenu('paste') },
-        { label: t('menu.edit.selectAll'), accelerator: 'CmdOrCtrl+A', click: sendMenu('selectAll') },
-        { type: 'separator' },
-        { id: 'find', label: t('menu.edit.find'), submenu: [
-          { id: 'findItem', label: t('menu.edit.findItem'), accelerator: 'CmdOrCtrl+F', click: sendMenu('find') },
-          { id: 'replace', label: t('menu.edit.replace'), accelerator: 'Alt+CmdOrCtrl+F', click: sendMenu('replace') },
-          { id: 'findNext', label: t('menu.edit.findNext'), accelerator: 'CmdOrCtrl+G', click: sendMenu('findNext') },
-          { id: 'findPrev', label: t('menu.edit.findPrev'), accelerator: 'Shift+CmdOrCtrl+G', click: sendMenu('findPrev') },
-        ] },
-      ],
-    },
-    {
-      id: 'format',
-      label: t('menu.format'),
-      submenu: [
-        { label: t('menu.format.bold'), accelerator: 'CmdOrCtrl+B', click: sendMenu('bold') },
-        { label: t('menu.format.italic'), accelerator: 'CmdOrCtrl+I', click: sendMenu('italic') },
-        { id: 'underline', label: t('menu.format.underline'), accelerator: 'CmdOrCtrl+U', click: sendMenu('underline') },
-        { id: 'strike', label: t('menu.format.strike'), accelerator: 'Shift+CmdOrCtrl+X', click: sendMenu('strike') },
-        { type: 'separator' },
-        { id: 'align', label: t('menu.format.align'), submenu: [
-          { id: 'alignLeft', label: t('option.alignLeft'), accelerator: 'CmdOrCtrl+L', click: sendMenu('alignLeft') },
-          { id: 'alignCenter', label: t('option.alignCenter'), accelerator: 'CmdOrCtrl+E', click: sendMenu('alignCenter') },
-          { id: 'alignRight', label: t('option.alignRight'), accelerator: 'CmdOrCtrl+R', click: sendMenu('alignRight') },
-          { type: 'separator' },
-          { id: 'alignTop', label: t('option.alignTop'), click: sendMenu('alignTop') },
-          { id: 'alignMiddle', label: t('option.alignMiddle'), click: sendMenu('alignMiddle') },
-          { id: 'alignBottom', label: t('option.alignBottom'), click: sendMenu('alignBottom') },
-        ] },
-        { id: 'wrap', label: t('option.wrap'), click: sendMenu('wrap') },
-        { id: 'mergeCenter', label: t('option.mergeCenter'), click: sendMenu('mergeCenter') },
-        { id: 'unmerge', label: t('option.unmerge'), click: sendMenu('unmerge') },
-        { type: 'separator' },
-        { id: 'numFmt', label: t('menu.format.numFmt'), submenu: [
-          ...numfmt.PRESETS.map(p => ({ id: 'numFmt:' + p, label: t('numfmt.' + p), click: sendMenu('numFmt', { preset: p }) })),
-          { type: 'separator' },
-          { id: 'decimalsUp', label: t('option.decimalsUp'), click: sendMenu('decimalsUp') },
-          { id: 'decimalsDown', label: t('option.decimalsDown'), click: sendMenu('decimalsDown') },
-          { id: 'thousands', label: t('option.thousands'), click: sendMenu('thousands') },
-        ] },
-        { id: 'borders', label: t('menu.format.borders'), submenu: BORDER_KINDS.map(k => ({ id: 'borders:' + k, label: t('border.' + k), click: sendMenu('borders', { kind: k }) })) },
-        { type: 'separator' },
-        { id: 'autoSum', label: t('menu.format.autoSum'), submenu: ['SUM', 'AVERAGE', 'COUNT', 'MIN', 'MAX'].map(fn => ({ id: 'autoSum:' + fn, label: t('autosum.' + fn),
-          accelerator: fn === 'SUM' ? 'Shift+CmdOrCtrl+T' : undefined, click: sendMenu('autoSum', { fn }) })) },
-        { type: 'separator' },
-        { id: 'textColor', label: t('menu.format.textColor'), submenu: colorSubmenu('textColor', 'font', 'color.automatic') },
-        { id: 'fillColor', label: t('menu.format.fillColor'), submenu: colorSubmenu('fillColor', 'fill', 'color.noFill') },
-        { type: 'separator' },
-        { id: 'formatRow', label: t('menu.format.row'), submenu: [
-          { id: 'rowHeight', label: t('menu.format.rowHeight'), click: sendMenu('rowHeight') },
-          { id: 'rowAuto', label: t('menu.format.rowAuto'), click: sendMenu('rowAuto') },
-          { type: 'separator' },
-          { id: 'hideRow', label: t('menu.format.hide'), accelerator: 'Ctrl+9', click: sendMenu('hideRow') },
-          { id: 'unhideRows', label: t('menu.format.unhide'), accelerator: 'Shift+Ctrl+9', click: sendMenu('unhideRows') },
-        ] },
-        { id: 'formatColumn', label: t('menu.format.column'), submenu: [
-          { id: 'columnAuto', label: t('menu.format.columnAuto'), click: sendMenu('autofitSelected') },
-          { type: 'separator' },
-          { id: 'hideColumn', label: t('menu.format.hide'), accelerator: 'Ctrl+0', click: sendMenu('hideColumn') },
-          { id: 'unhideColumns', label: t('menu.format.unhide'), accelerator: 'Shift+Ctrl+0', click: sendMenu('unhideColumns') },
-        ] },
-      ],
-    },
-    {
-      id: 'data',
-      label: t('menu.data'),
-      submenu: [
-        { id: 'sortAsc', label: t('menu.data.sortAsc'), click: sendMenu('sortAsc') },
-        { id: 'sortDesc', label: t('menu.data.sortDesc'), click: sendMenu('sortDesc') },
-        { type: 'separator' },
-        { id: 'filter', label: t('menu.data.filter'), accelerator: 'Shift+CmdOrCtrl+L', click: sendMenu('filter') },
-        { id: 'clearFilter', label: t('menu.data.clearFilter'), click: sendMenu('clearFilter') },
-        { id: 'removeFilter', label: t('menu.data.removeFilter'), click: sendMenu('removeFilter') },
-      ],
-    },
-    {
-      id: 'view',
-      label: t('menu.view'),
-      submenu: [
-        { id: 'autofitSelected', label: t('menu.view.autofitSelected'), click: sendMenu('autofitSelected') },
-        { id: 'autofitAll', label: t('menu.view.autofitAll'), click: sendMenu('autofitAll') },
-        { type: 'separator' },
-        { id: 'freeze', label: t('menu.view.freeze'), submenu: [
-          { id: 'freeze:topRow', label: t('freeze.topRow'), click: sendMenu('freeze', { kind: 'topRow' }) },
-          { id: 'freeze:firstCol', label: t('freeze.firstCol'), click: sendMenu('freeze', { kind: 'firstCol' }) },
-          { id: 'freeze:selection', label: t('freeze.selection'), click: sendMenu('freeze', { kind: 'selection' }) },
-          { type: 'separator' },
-          { id: 'freeze:unfreeze', label: t('freeze.unfreeze'), click: sendMenu('freeze', { kind: 'unfreeze' }) },
-        ] },
-        { type: 'separator' },
-        { id: 'zoomIn', label: t('menu.view.zoomIn'), accelerator: 'CmdOrCtrl+=', click: sendMenu('zoomIn') },
-        // ⌘+ (shift on most layouts) does the same, hidden from the menu like in other Mac apps
-        { label: t('menu.view.zoomIn'), accelerator: 'CmdOrCtrl+Plus', click: sendMenu('zoomIn'), visible: false, acceleratorWorksWhenHidden: true },
-        { id: 'zoomOut', label: t('menu.view.zoomOut'), accelerator: 'CmdOrCtrl+-', click: sendMenu('zoomOut') },
-        { id: 'zoomReset', label: t('menu.view.zoomReset'), accelerator: 'CmdOrCtrl+0', click: sendMenu('zoomReset') },
-        { type: 'separator' },
-        { id: 'quickBar', type: 'checkbox', label: t('menu.view.quickBar'), checked: settings.get('quickBar') !== false,
-          click: item => setSetting('quickBar', item.checked) },
-        { type: 'separator' },
-        { role: 'togglefullscreen', label: t('menu.view.fullScreen') },
-        { type: 'separator' },
-        { role: 'toggleDevTools', label: t('menu.view.devTools') },
-      ],
-    },
-    {
-      id: 'window',
-      label: t('menu.window'),
-      role: 'window',
-      submenu: [
-        { role: 'minimize', label: t('menu.window.minimize') },
-        { role: 'zoom', label: t('menu.window.zoom') },
-        { type: 'separator' },
-        { role: 'front', label: t('menu.window.front') },
-      ],
-    },
-  ];
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 // ------------------------------------------------------------------ settings & language
 
 function openSettings() {
-  if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); return settingsWin; }
+  if (settingsWin && !settingsWin.isDestroyed()) { reveal(settingsWin); return settingsWin; }
   settingsWin = new BrowserWindow({
     width: 460,
-    height: 230,
+    height: 440, // first guess; the page fits it to its content ('settings:fit'), incl. the Diagnostics section
     useContentSize: true,
     resizable: false,
     minimizable: false,
@@ -631,8 +509,10 @@ function openSettings() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      backgroundThrottling: !SMOKE, // smoke run: fitting (ResizeObserver) must keep working when covered, see createWindow
     },
   });
+  if (!IS_MAC) settingsWin.removeMenu(); // Windows: no copy of the menu bar in the Settings window
   settingsWin.loadFile(path.join(__dirname, '..', 'renderer', 'settings.html'));
   settingsWin.once('ready-to-show', () => (SMOKE ? settingsWin.showInactive() : settingsWin.show()));
   settingsWin.on('closed', () => { settingsWin = null; });
@@ -650,6 +530,8 @@ function applyLanguage(code) {
   }
   if (settingsWin && !settingsWin.isDestroyed()) settingsWin.setTitle(t('settings.title'));
   about.refresh();
+  support.refresh();
+  updater.refresh();
 }
 
 function setSetting(key, value) {
@@ -710,6 +592,16 @@ function registerIpc() {
   ipcMain.on('i18n:sync', e => { e.returnValue = i18n.payload(); });
   ipcMain.handle('settings:get', () => ({ values: settings.all(), languages: i18n.languages() }));
   ipcMain.handle('settings:set', (_e, key, value) => setSetting(key, value));
+  // the Settings window fits its content (it grew a Diagnostics section whose details can be opened): content height in px
+  ipcMain.handle('settings:fit', (e, height) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (!w || w !== settingsWin || !Number.isFinite(height)) return false;
+    const max = screen.getDisplayMatching(w.getBounds()).workAreaSize.height - 40;
+    const h = Math.max(200, Math.min(max, Math.ceil(height)));
+    const [cw, ch] = w.getContentSize();
+    if (Math.abs(ch - h) > 1) w.setContentSize(cw, h);
+    return true;
+  });
   // one use of a quick-bar candidate command (any entry point); persisted debounced
   ipcMain.handle('usage:bump', (_e, cmd) => settings.bumpUsage(cmd));
   handle('doc:init', doc => ({ sheets: doc.book.sheetNames(), name: displayName(doc) }));
@@ -758,7 +650,7 @@ function registerIpc() {
   handle('range:copy', async (doc, si, R, cut) => {
     // a filtered list copies its visible rows only
     const rows = doc.book.copyRows(si, R.r0, R.r1);
-    const text = doc.book.getRangeTSV(si, R.r0, R.c0, R.r1, R.c1, rows);
+    const text = doc.book.getRangeTSV(si, R.r0, R.c0, R.r1, R.c1, rows, process.platform === 'win32' ? '\r\n' : '\n');
     await clipboard.writeText(text); // Promise-based since Electron 4x; await is harmless on older versions
     clip = { book: doc.book, ws: doc.book.sheets[si], ...R, text, cut: !!cut, rows };
     return { rows: rows ? rows.length : R.r1 - R.r0 + 1 };
@@ -766,7 +658,9 @@ function registerIpc() {
   handle('range:paste', async (doc, si, r, c) => {
     const text = await clipboard.readText();
     const book = doc.book;
-    if (clip && clip.book === book && clip.text === text && book.sheets.includes(clip.ws)) {
+    // Windows: compare without caring whether the clipboard kept \r\n or \n between rows
+    const same = IS_MAC ? clip && clip.text === text : clip && clip.text.replace(/\r\n/g, '\n') === String(text).replace(/\r\n/g, '\n');
+    if (clip && clip.book === book && same && book.sheets.includes(clip.ws)) {
       const srcSi = book.sheets.indexOf(clip.ws);
       const wasCut = clip.cut;
       book.pasteCells(srcSi, clip.r0, clip.c0, clip.r1, clip.c1, si, r, c, wasCut, clip.rows);
@@ -814,6 +708,8 @@ function registerIpc() {
     return { sheets: doc.book.sheetNames() };
   }, { mutates: true });
   handle('file', async (doc, cmd, si) => {
+    // usage: new/open counted here (toolbar) and in the menu actions; save/saveAs by the renderer's dispatcher
+    if (cmd === 'new' || cmd === 'open') support.track('file.' + cmd);
     if (cmd === 'new') createWindow(newBook());
     else if (cmd === 'open') await openDialog(doc.win);
     else if (cmd === 'save') await saveDoc(doc, false, si);
@@ -856,7 +752,7 @@ function registerIpc() {
     let done = false;
     const menu = Menu.buildFromTemplate(items.map(it => (it.type === 'separator'
       ? { type: 'separator' }
-      : { label: it.label, enabled: it.enabled !== false, click: () => { done = true; resolve(it.id); } })));
+      : { label: platform.menuLabel(it.label, process.platform), enabled: it.enabled !== false, click: () => { done = true; resolve(it.id); } })));
     menu.popup({ window: doc.win, callback: () => setTimeout(() => { if (!done) resolve(null); }, 150) });
   }));
   handle('renderer:ready', (doc, report) => { doc.resolveReady(report); return true; });
@@ -872,14 +768,24 @@ function registerIpc() {
 
 async function runSmoke(files) {
   const errors = [];
+  // window focus changes (the smoke windows never take the focus; the user clicking one does), listed on failure
+  const focusLog = [];
+  const tFocus = Date.now();
+  for (const ev of ['focus', 'blur']) {
+    app.on('browser-window-' + ev, (_e, w) => { if (focusLog.length < 40) focusLog.push(`${ev} "${w.isDestroyed() ? '?' : w.getTitle()}"@${Math.round((Date.now() - tFocus) / 1000)}s`); });
+  }
   const finish = (ok, msg) => {
-    console.log((ok ? 'SMOKE OK: ' : 'SMOKE FAIL: ') + msg);
+    console.log((ok ? 'SMOKE OK: ' : 'SMOKE FAIL: ') + msg + (ok ? '' : '; window focus changes: ' + (focusLog.join(', ') || 'none')));
     try { fs.rmSync(smokeUserData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
     const smokeDocs = app.getPath('documents');
     if (path.basename(smokeDocs).startsWith('tabele-smoke-documents-')) fs.rmSync(smokeDocs, { recursive: true, force: true });
     app.exit(ok ? 0 : 1);
   };
-  setTimeout(() => finish(false, 'timeout after 240s; errors: ' + JSON.stringify(errors)), 240000);
+  // stage + elapsed seconds of each feature check, so a timeout says where it stopped
+  const t0 = Date.now();
+  const stages = [];
+  const stage = name => stages.push(`${name}@${Math.round((Date.now() - t0) / 1000)}s`);
+  setTimeout(() => finish(false, 'timeout after 300s in ' + stages.join(' > ') + '; errors: ' + JSON.stringify(errors)), 300000);
   const input = files[0];
   if (!input) return finish(false, 'no input file given');
   const doc = await openPath(input);
@@ -904,21 +810,35 @@ async function runSmoke(files) {
     w.on('console-message', e => { if (e.level === 'error' || e.level === 3) errors.push(tag + ': ' + e.message); });
     w.on('preload-error', (_e, p, err) => errors.push(tag + ' preload: ' + err.message));
   };
-  let fit, design, chrome, lang, quickRes, home, data, rows, aboutRes, big = '';
+  let fit, design, chrome, lang, quickRes, home, data, rows, aboutRes, supportRes, updateRes, big = '';
   try {
     // About (app menu item) + the bundled LICENSE / THIRD-PARTY-NOTICES.txt views
+    stage('about');
     aboutRes = await about.smokeCheck({ viaMenu: () => Menu.getApplicationMenu().getMenuItemById('about').click() });
+    stage('support');
+    supportRes = await smokeSupport(doc, watchErrors);
+    stage('update');
+    updateRes = await smokeUpdate(doc, watchErrors);
+    stage('autofit');
     fit = await smokeAutofit(doc);
+    stage('design');
     design = await smokeDesign(doc);
+    stage('chrome');
     chrome = await smokeChrome(doc);
+    stage('language');
     lang = await smokeLanguage(doc, watchErrors);
+    stage('quickbar');
     quickRes = await smokeQuickbar(doc);
+    stage('home');
     home = await smokeHome(doc, start);
+    stage('rows');
     rows = await smokeChromeRows(doc);
+    stage('data');
     data = await smokeData(doc);
+    stage('after-data');
     if (process.env.TABELE_SMOKE_AUTOFIT_FILE) big = ' ' + await smokeAutofitBig(process.env.TABELE_SMOKE_AUTOFIT_FILE, watchErrors);
   } catch (err) {
-    return finish(false, 'feature checks threw: ' + (err && err.stack || err) + '; errors: ' + JSON.stringify(errors));
+    return finish(false, 'feature checks threw in ' + stages.join(' > ') + ': ' + (err && err.stack || err) + '; errors: ' + JSON.stringify(errors));
   }
   let perf = '';
   if (process.env.TABELE_SMOKE_PERF) {
@@ -964,17 +884,19 @@ async function runSmoke(files) {
   fs.unlinkSync(out);
   const widthsPersisted = savedWidths.every((w, i) => w === fit.after[i]);
   let saveAllRes;
+  stage('save-all');
   try {
     saveAllRes = await smokeSaveAll(doc, watchErrors, input);
   } catch (err) {
     saveAllRes = { ok: false, report: 'FAIL threw ' + (err && err.stack || err) };
   }
-  const summary = perf + interactive + ` rendered ${ready.cells} cells on first paint; edited B3 -> ${JSON.stringify(b3)}; ` +
+  stage('done');
+  const summary = perf + interactive + `stages ${stages.join(' > ')}; rendered ${ready.cells} cells on first paint; edited B3 -> ${JSON.stringify(b3)}; ` +
     `grid shows B6 = "${result.checkText}"; saved B6 = ${JSON.stringify(b6)}; ` +
     `auto-fit all (${fit.ms} ms): ${fit.report} -> ${fit.ok ? 'ok' : 'FAIL'}; widths after save+re-read ${JSON.stringify(savedWidths)} ${widthsPersisted ? 'ok' : 'FAIL'}; ` +
-    `design: ${design.report}; saved colours: ${savedDesign.report}; chrome: ${chrome.report}; language: ${lang.report}; quick bar: ${quickRes.report}; home: ${home.report}; saved home: ${savedHome.report}; chrome rows: ${rows.report}; data/view/file: ${data.report}; saved data: ${savedData.report}${big}; save-all-and-quit: ${saveAllRes.report}; about: ${aboutRes.report}; renderer errors: ${errors.length}`;
+    `design: ${design.report}; saved colours: ${savedDesign.report}; chrome: ${chrome.report}; language: ${lang.report}; quick bar: ${quickRes.report}; home: ${home.report}; saved home: ${savedHome.report}; chrome rows: ${rows.report}; data/view/file: ${data.report}; saved data: ${savedData.report}${big}; save-all-and-quit: ${saveAllRes.report}; about: ${aboutRes.report}; ${supportRes.report}; ${updateRes.report}; renderer errors: ${errors.length}`;
   const ok = errors.length === 0 && ready.cells > 0 && b3 === 1300 && result.ok && !interactive.includes('FAIL') &&
-    fit.ok && widthsPersisted && design.ok && savedDesign.ok && chrome.ok && lang.ok && quickRes.ok && home.ok && savedHome.ok && rows.ok && data.ok && savedData.ok && !big.includes('FAIL') && saveAllRes.ok && aboutRes.ok;
+    fit.ok && widthsPersisted && design.ok && savedDesign.ok && chrome.ok && lang.ok && quickRes.ok && home.ok && savedHome.ok && rows.ok && data.ok && savedData.ok && !big.includes('FAIL') && saveAllRes.ok && aboutRes.ok && supportRes.ok && updateRes.ok;
   finish(ok, summary + (errors.length ? ' ' + JSON.stringify(errors) : ''));
 }
 
@@ -1626,7 +1548,7 @@ async function smokeData(doc) {
 }
 
 // Two-line chrome: when the options card needs two rows beside the primary panel, the primary panel takes two lines
-// (file cluster above), both bottoms align, and no row of either panel starts with a separator; at 1400 px (one row)
+// (file cluster above), both bottoms align, and no row of either panel starts with a separator; at 1440 px (one row)
 // and 640 px (stacked) the primary panel is one line. Screenshots at the three widths.
 async function smokeChromeRows(doc) {
   const wc = doc.win.webContents;
@@ -1657,19 +1579,20 @@ async function smokeChromeRows(doc) {
       tbTop: Math.round(b(tb).top), cardTop: Math.round(b(o).top), tbW: Math.round(b(tb).width),
       slack: Math.round(b(tb).width - parseFloat(tcs.paddingLeft) - parseFloat(tcs.paddingRight) - widest),
       tbH: Math.round(b(tb).height), cardH: Math.round(b(o).height), sepOk, firstIsControl, stacked: b(document.getElementById('groupbar')).top >= b(tb).bottom }; })()`);
-  // data-multirow must hold still (no toggling back and forth): sampled over 20 frames
-  const stable = () => js(`new Promise(res => { const seen = new Set(); let n = 0;
+  // data-multirow must hold still (no toggling back and forth): sampled over 20 frames (no frames within 5 s: FAIL, not a hang)
+  const stable = () => js(`new Promise(res => { const seen = new Set(); let n = 0; setTimeout(() => res(false), 5000);
     const tick = () => { seen.add(document.getElementById('chrome').hasAttribute('data-multirow')); if (++n < 20) requestAnimationFrame(tick); else res(seen.size === 1); };
     requestAnimationFrame(tick); })`);
   const at = async w => { doc.win.setContentSize(w, h0); await sleep(500); const s = await state(); s.stable = await stable(); if (shotDir) fs.writeFileSync(path.join(shotDir, `chrome-home-${w}.png`), (await wc.capturePage()).toPNG()); return s; };
-  const s1400 = await at(1400), s1000 = await at(1000), s640 = await at(640);
+  // primary panel: file cluster (New, Open, Save, Save As, Report a problem) | Undo, Redo | Bold, Italic
+  const s1440 = await at(1440), s1000 = await at(1000), s640 = await at(640);
   check('1000-two-lines', s1000.multi && s1000.tbLines === 2 && s1000.optRows === 2 && s1000.tbBottom === s1000.cardBottom && s1000.tbTop === s1000.cardTop && s1000.tbH === s1000.cardH &&
-    s1000.slack <= 1 && s1000.tbW === 169 && s1000.sepOk && s1000.firstIsControl && s1000.stable, JSON.stringify(s1000));
-  check('1400-one-line', !s1400.multi && s1400.tbLines === 1 && s1400.optRows === 1 && s1400.tbBottom === s1400.cardBottom && s1400.tbW === 328 && s1400.sepOk && s1400.stable, JSON.stringify(s1400));
-  check('640-stacked-one-line', !s640.multi && s640.tbLines === 1 && s640.stacked && s640.tbW === 328 && s640.sepOk && s640.stable, JSON.stringify(s640));
+    s1000.slack <= 1 && s1000.tbW === 190 && s1000.sepOk && s1000.firstIsControl && s1000.stable, JSON.stringify(s1000));
+  check('1440-one-line', !s1440.multi && s1440.tbLines === 1 && s1440.optRows === 1 && s1440.tbBottom === s1440.cardBottom && s1440.tbW === 364 && s1440.sepOk && s1440.stable, JSON.stringify(s1440));
+  check('640-stacked-one-line', !s640.multi && s640.tbLines === 1 && s640.stacked && s640.tbW === 364 && s640.sepOk && s640.stable, JSON.stringify(s640));
   // every tab has the same layout (decided from all groups at once): primary panel, tabs, card and sheet do not move,
   // and the options' first row is level with the primary panel's first line
-  for (const w of [1000, 1204, 1400]) {
+  for (const w of [1000, 1204, 1440]) {
     doc.win.setContentSize(w, h0);
     await sleep(500);
     const seen = [];
@@ -1757,7 +1680,7 @@ async function smokeChrome(doc) {
   const check = (name, cond, extra = '') => results.push(`${name}:${cond ? 'ok' : 'FAIL' + (extra ? ' [' + extra + ']' : '')}`);
   const tb = await js(`[...document.querySelectorAll('#toolbar button')].map(b => ({ cmd: b.dataset.cmd, aria: b.getAttribute('aria-label'),
     text: b.innerText.trim(), title: b.hasAttribute('title'), w: Math.round(b.getBoundingClientRect().width) }))`);
-  check('icon-only', tb.length === 8 && tb.every(b => b.aria && !b.text && !b.title && b.w === 34), JSON.stringify(tb));
+  check('icon-only', tb.length === 9 && tb.every(b => b.aria && !b.text && !b.title && b.w === 34), JSON.stringify(tb));
   const boxes = () => js(`(() => { const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
     return { w: window.innerWidth, toolbar: r('toolbar'), groups: r('groupbar'), card: r('options'), sheet: r('sheet') }; })()`);
   const shotDir = process.env.TABELE_SMOKE_SCREENSHOT_DIR;
@@ -1908,6 +1831,196 @@ async function smokeAutofit(doc) {
     gridPx[1] === Book.charsToPx(after[1]);
   const report = cols.map((c, i) => `${c} ${before[i]}->${after[i]}`).join(', ') + ` (grid px ${gridPx.join('/')})`;
   return { ok, ms, report, before, after, cols };
+}
+
+// Report form + opt-in diagnostics (shared support module) against a local stub server (DOKUMENTI_SERVER, never the
+// real one): the form in en/bs through Help > Report a problem (inline validation, 503 -> open in browser, 429, draft
+// kept, success with the issue link), the first-run prompt in en/bs and "Send diagnostics" (one batch to the stub);
+// then Settings > Diagnostics in bs/en. Screenshots (<name>.png) go to TABELE_SUPPORT_SHOTS or TABELE_SMOKE_SCREENSHOT_DIR.
+async function smokeSupport(doc, watchErrors) {
+  const shotDir = process.env.TABELE_SUPPORT_SHOTS || process.env.TABELE_SMOKE_SCREENSHOT_DIR;
+  const shot = async (webContents, name) => {
+    if (!shotDir) return;
+    fs.mkdirSync(shotDir, { recursive: true });
+    fs.writeFileSync(path.join(shotDir, name + '.png'), (await webContents.capturePage()).toPNG());
+  };
+  const startLang = i18n.language();
+  const sup = await require('./generated/support-smoke')(support, {
+    viaMenu: () => Menu.getApplicationMenu().getMenuItemById('reportProblem').click(),
+    setLanguage: async l => setSetting('language', l), parent: doc.win, shot,
+  });
+  let diag = null;
+  try {
+    diag = sup.ok ? await diagnosticsSettingsCheck({ shot, watchErrors }) : null;
+  } catch (e) {
+    diag = { ok: false, report: 'threw ' + (e && e.stack || e) };
+  } finally {
+    await sup.restore();
+    if (support.client.enabled()) support.client.optOut();
+    if (i18n.language() !== startLang) setSetting('language', startLang);
+  }
+  const ok = sup.ok && !!diag && diag.ok;
+  return { ok, report: `support: ${sup.report}; diagnostics settings: ${diag ? diag.report : 'skipped'}` };
+}
+
+// In-app updater (shared update module) against a local update stub (DOKUMENTI_SERVER, never the real server): the
+// update window in en/bs ("Version 9.9.9 is available", plain-text notes, Download… / Later / Skip This Version; no
+// "Install and Restart" in an ad-hoc build), automatic prompt once per day, skip persisted, manual check of a skipped
+// version, up to date, 503; then Settings > Updates in en/bs (switch off -> no request, Check Now). Screenshots
+// (<name>.png) go to TABELE_UPDATE_SHOTS or TABELE_SMOKE_SCREENSHOT_DIR.
+async function smokeUpdate(doc, watchErrors) {
+  const shotDir = process.env.TABELE_UPDATE_SHOTS || process.env.TABELE_SMOKE_SCREENSHOT_DIR;
+  const shot = async (webContents, name) => {
+    if (!shotDir) return;
+    fs.mkdirSync(shotDir, { recursive: true });
+    fs.writeFileSync(path.join(shotDir, name + '.png'), (await webContents.capturePage()).toPNG());
+  };
+  const startLang = i18n.language();
+  const upd = await require('./generated/update-smoke')(updater, { setLanguage: async l => setSetting('language', l), shot });
+  let set = null;
+  try {
+    set = upd.ok ? await updateSettingsCheck({ shot, watchErrors, stub: upd.stub }) : null;
+  } catch (e) {
+    set = { ok: false, report: 'threw ' + (e && e.stack || e) };
+  } finally {
+    await upd.restore();
+    if (i18n.language() !== startLang) setSetting('language', startLang);
+  }
+  return { ok: upd.ok && !!set && set.ok, report: `update: ${upd.report}; updates settings: ${set ? set.report : 'skipped'}` };
+}
+
+// Settings > Updates (shared block in the Settings window): heading, switch (on), installed version, in en and bs
+// (screenshots settings-updates-<lang>); switching off is stored and stops automatic requests; Check Now opens the window.
+async function updateSettingsCheck({ shot, watchErrors, stub }) {
+  const fails = [];
+  const notes = [];
+  let sw = null;
+  const js = code => sw.webContents.executeJavaScript(code);
+  const open = async () => {
+    sw = openSettings();
+    watchErrors(sw.webContents, 'settings');
+    await new Promise(r => (sw.webContents.isLoading() ? sw.webContents.once('did-finish-load', r) : r()));
+  };
+  const close = async () => {
+    if (!sw || sw.isDestroyed()) return;
+    const closed = new Promise(r => sw.once('closed', r));
+    sw.close();
+    await Promise.race([closed, sleep(2000)]);
+  };
+  const click = async sel => {
+    const p = await js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; el.scrollIntoView({ block: 'center' });
+      const b = el.getBoundingClientRect(); return [Math.round(b.left + Math.min(b.width / 2, 12)), Math.round(b.top + b.height / 2)]; })()`);
+    if (!p) throw new Error('no ' + sel);
+    sw.webContents.sendInputEvent({ type: 'mouseMove', x: p[0], y: p[1] });
+    sw.webContents.sendInputEvent({ type: 'mouseDown', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+    sw.webContents.sendInputEvent({ type: 'mouseUp', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+  };
+  const poll = async (fn, n = 80) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await sleep(100); } return null; };
+  for (const lang of ['en', 'bs']) {
+    setSetting('language', lang);
+    await open();
+    const ready = await poll(() => js(`(() => { const h = document.getElementById('dk-upd-heading'); return !!h && h.textContent === ${JSON.stringify(updater.t('settings.heading'))}; })()`));
+    if (!ready) { fails.push('updates block not rendered ' + lang); await close(); continue; }
+    const d = await js(`({ on: document.getElementById('dk-upd-switch').checked, version: document.getElementById('dk-upd-version').textContent,
+      check: document.getElementById('dk-upd-check').textContent, label: document.querySelector('.dk-upd__switch span').textContent })`);
+    if (!d.on || d.version !== updater.t('settings.version', { version: app.getVersion() }) || d.check !== updater.t('settings.check') || d.label !== updater.t('settings.switch')) fails.push(`${lang}: ${JSON.stringify(d)}`);
+    if (!(await poll(() => js('document.documentElement.scrollHeight <= innerHeight + 1'), 30))) fails.push(`settings window does not fit (${lang})`);
+    await sleep(200);
+    await shot(sw.webContents, 'settings-updates-' + lang);
+    notes.push(`${lang}: "${d.label}", "${d.version}", [${d.check}]`);
+    await close();
+  }
+  await open();
+  await poll(() => js("!!document.getElementById('dk-upd-switch')"));
+  await click('#dk-upd-switch');
+  const off = await poll(() => settings.get('updates').auto === false && js("!document.getElementById('dk-upd-switch').checked"));
+  if (!off) fails.push('switch off not stored ' + JSON.stringify(settings.get('updates')));
+  const n = stub.requests.length;
+  const r = await updater.autoCheck();
+  if (r.shown || stub.requests.length !== n) fails.push('automatic check while switched off ' + JSON.stringify(r));
+  await click('#dk-upd-check');
+  const w = await poll(async () => { const u = updater.windows.update; return u && !u.isDestroyed() && !u.webContents.isLoading() &&
+    (await u.webContents.executeJavaScript("document.body.dataset.ready === '1' && document.getElementById('root').dataset.view")) === 'available' && u; });
+  if (!w) fails.push('Check Now did not show the update window ' + JSON.stringify(updater.state()));
+  else { w.close(); await poll(() => !updater.windows.update, 30); }
+  if (stub.requests.length !== n + 1) fails.push(`Check Now: ${stub.requests.length - n} requests`);
+  await click('#dk-upd-switch');
+  if (!(await poll(() => settings.get('updates').auto === true))) fails.push('switch on again not stored');
+  await close();
+  notes.push('switched off -> stored, automatic check sends nothing; Check Now -> one request, window shows the update; switched on again');
+  return { ok: !fails.length, report: notes.join('; ') + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
+}
+
+// Settings > Diagnostics (shared section in the Settings window) with diagnostics on: switch, the pending batch as JSON,
+// the window grown to fit the open details, in Bosnian and English (screenshots settings-diagnostics-<lang>); then
+// "Delete my diagnostics data" (stub: 200 -> new installId) and switching off (no installId, no queue file, inert).
+async function diagnosticsSettingsCheck({ shot, watchErrors }) {
+  const fails = [];
+  const notes = [];
+  let sw = null;
+  const js = code => sw.webContents.executeJavaScript(code);
+  const open = async () => {
+    sw = openSettings();
+    watchErrors(sw.webContents, 'settings');
+    await new Promise(r => (sw.webContents.isLoading() ? sw.webContents.once('did-finish-load', r) : r()));
+  };
+  const close = async () => {
+    if (!sw || sw.isDestroyed()) return;
+    const closed = new Promise(r => sw.once('closed', r));
+    sw.close();
+    await Promise.race([closed, sleep(2000)]);
+  };
+  const click = async sel => {
+    const p = await js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; el.scrollIntoView({ block: 'center' });
+      const b = el.getBoundingClientRect(); return [Math.round(b.left + Math.min(b.width / 2, 12)), Math.round(b.top + b.height / 2)]; })()`);
+    if (!p) throw new Error('no ' + sel);
+    sw.webContents.sendInputEvent({ type: 'mouseMove', x: p[0], y: p[1] });
+    sw.webContents.sendInputEvent({ type: 'mouseDown', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+    sw.webContents.sendInputEvent({ type: 'mouseUp', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+  };
+  const poll = async (fn, n = 80) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await sleep(100); } return null; };
+  const fits = () => js('document.documentElement.scrollHeight <= innerHeight + 1 && document.body.offsetHeight <= innerHeight + 1');
+  for (const lang of ['bs', 'en']) {
+    setSetting('language', lang);
+    await open();
+    const ready = await poll(() => js(`(() => { const h = document.getElementById('dk-diag-heading'); return !!h && h.textContent === ${JSON.stringify(support.t('diag.heading'))}; })()`));
+    if (!ready) { fails.push('section not rendered ' + lang); await close(); continue; }
+    const closedH = sw.getContentSize()[1];
+    if (!(await poll(fits, 30))) fails.push(`window does not fit its content (${lang}, closed details)`);
+    if (!(await js("!!document.getElementById('dk-diag-details').open"))) await click('#dk-diag-details summary');
+    const pending = await poll(() => js("(() => { const t = document.getElementById('dk-diag-pending').textContent; return t.includes('\"schema\": 1') && t; })()"));
+    let batch = null;
+    try { batch = JSON.parse(pending); } catch (e) { fails.push('pending is not JSON ' + lang); }
+    if (!(await js("document.getElementById('dk-diag-switch').checked"))) fails.push('switch off while diagnostics are on');
+    if (batch && !(batch.app === 'tabele' && /^[0-9a-f-]{36}$/.test(batch.installId) && batch.events.some(e => e.kind === 'usage' && e.counts['smoke.pending']))) fails.push('pending batch ' + String(pending).slice(0, 200));
+    const grown = await poll(async () => (await fits()) && sw.getContentSize()[1] > closedH && sw.getContentSize()[1], 30);
+    if (!grown) fails.push(`window did not grow for the open details (${lang})`);
+    await js("document.getElementById('dk-diag-pending').scrollTop = 0");
+    await sleep(300);
+    await shot(sw.webContents, 'settings-diagnostics-' + lang);
+    notes.push(`${lang}: "${await js("document.getElementById('dk-diag-heading').textContent")}", pending ${batch ? batch.events.length : 0} events, window ${closedH}->${grown}px`);
+    await close();
+  }
+  await open();
+  await poll(() => js("!!document.getElementById('dk-diag-delete')"));
+  const id1 = support.client.state().installId;
+  await click('#dk-diag-delete');
+  const status = await poll(() => js("(() => { const s = document.getElementById('dk-diag-status'); return s && s.textContent; })()"));
+  const id2 = support.client.state().installId;
+  if (status !== support.t('diag.deleted') || !id2 || id2 === id1) fails.push(`delete: "${status}" ${id1} -> ${id2}`);
+  await click('#dk-diag-switch');
+  const off = await poll(() => js("(() => { const s = document.getElementById('dk-diag-switch'); return s && !s.checked && document.getElementById('dk-diag-delete').disabled; })()"));
+  const st = support.client.state();
+  if (!off || st.enabled || st.installId || fs.existsSync(support.client.queueFile)) fails.push('switch off: ' + JSON.stringify(st));
+  if (JSON.stringify(settings.get('diagnostics')) !== JSON.stringify(st)) fails.push('settings.json diagnostics ' + JSON.stringify(settings.get('diagnostics')));
+  await sleep(200);
+  await shot(sw.webContents, 'settings-diagnostics-off-en');
+  support.track('file.save');
+  support.client.persistNow();
+  if (fs.existsSync(support.client.queueFile) || support.client.batches().length) fails.push('not inert after switching off');
+  await close();
+  notes.push(`delete -> "${status}" (new installId), switched off -> no installId, no queue file, inert`);
+  return { ok: !fails.length, report: notes.join('; ') + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
 }
 
 // Switch the language through the real Settings window, check menu + renderer labels, switch back.
@@ -2147,7 +2260,8 @@ async function interactiveChecks(doc) {
 
 app.on('before-quit', () => { quitting = true; });
 app.on('will-quit', () => settings.flush());
-app.on('window-all-closed', () => { if (SMOKE) app.quit(); });
+// macOS keeps running without windows (Dock, menu bar); Windows/Linux quit with the last window
+app.on('window-all-closed', () => { if (SMOKE || platform.quitWhenAllWindowsClosed(process.platform)) app.quit(); });
 app.on('activate', () => { if (appReady && docs.size === 0) createWindow(newBook()); });
 
 if (primary && SAVE_ALL && !SMOKE) {
@@ -2168,4 +2282,12 @@ if (primary && SAVE_ALL && !SMOKE) {
   if (SMOKE) return runSmoke(files);
   for (const f of files) await openPath(f);
   if (docs.size === 0) createWindow(newBook());
+  // diagnostics: `start` event and send timer when opted in; otherwise, once, the opt-in prompt a few seconds later
+  support.afterLaunch(() => {
+    const w = BrowserWindow.getFocusedWindow();
+    const doc = (w && [...docs.values()].find(d => d.win === w)) || [...docs.values()][0];
+    return doc ? doc.win : null;
+  });
+  // update checks: 20 s after launch, then every 6 h, unless switched off in Settings
+  updater.afterLaunch();
 });

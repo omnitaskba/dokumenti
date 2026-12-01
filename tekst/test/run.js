@@ -190,7 +190,7 @@ async function test(name, fn) {
     assert.ok(html.indexOf('src="generated/toolbar.js"') > 0 && html.indexOf('src="generated/toolbar.js"') < html.indexOf('src="build/app.js"'));
     assert.ok(/<html[^>]*class="dk-root dk-window"[^>]*data-app="tekst"/.test(html));
     const buttons = html.match(/<button[^>]*data-cmd="[^"]+"[^>]*>/g);
-    assert.strictEqual(buttons.length, 7);
+    assert.strictEqual(buttons.length, 8); // New Open Save Save As | Print Export | Settings, Report a problem
     for (const b of buttons) {
       assert.ok(/class="dk-iconbtn"/.test(b), b);
       assert.ok(!/\btitle=/.test(b), 'native title on ' + b);
@@ -214,7 +214,7 @@ async function test(name, fn) {
     assert.notStrictEqual(i18n.DICTIONARIES.bs['toolbar.save'], i18n.DICTIONARIES.en['toolbar.save']);
     for (const k of keys.filter(x => x.startsWith('toolbar.'))) assert.ok(!/[⌘⇧]/.test(i18n.DICTIONARIES.en[k] + i18n.DICTIONARIES.bs[k]), k + ' still carries a shortcut');
     const primary = html.slice(html.indexOf('id="filebar"'), html.indexOf('id="groups"'));
-    assert.strictEqual((primary.match(/<kbd>/g) || []).length, 7);
+    assert.strictEqual((primary.match(/<kbd>/g) || []).length, 7); // every button but Report a problem (no shortcut)
   });
 
   await test('i18n: every key used by app.js, main.js and the menus exists, non-empty, in en and bs', () => {
@@ -405,9 +405,130 @@ async function test(name, fn) {
     assert.ok(/id: 'about'.*about\.open\(\)/.test(main) && !/role: 'about'/.test(main), 'menu item replaces the default panel');
   });
 
+  // ------------------------------------------------------------------ report form + opt-in diagnostics (shared support module)
+  await test('support: shared self-test (validation, fallback URL, allow-list, scrubbing, queue, batches, opt-out, delete, stub integration)', () => {
+    const script = fs.existsSync(path.join(root, '..', 'dokumenti-ui', 'support', 'test.js')) ? path.join(root, '..', 'dokumenti-ui', 'support', 'test.js') : null;
+    if (!script) return;
+    const out = runNode(script, []);
+    assert.match(out, /support self-test: \d+ passed, 0 failed/);
+  });
+
+  await test('support: integration of the generated copies against a local stub (feedback + diagnostics, no real server)', async () => {
+    const gen = p => require(path.join(root, 'src', 'main', 'generated', p));
+    const server = gen('support-server.js'), fbc = gen('feedback-core.js'), dc = gen('diagnostics-core.js'), stubs = gen('stub-server.js');
+    const stub = await stubs.start();
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const payload = fbc.buildPayload({ app: 'tekst', type: 'problem', title: 'Crash on save', description: 'Saving a file with a table closes the app.', appVersion: require('../package.json').version, os: 'macOS 15.1', locale: 'en' });
+      const o = fbc.outcome(await server.request('POST', server.serverBase(env) + '/api/feedback', payload));
+      assert.strictEqual(o.kind, 'ok');
+      assert.ok(server.isAllowedExternal(o.url, env));
+      let st = {};
+      const client = dc.createClient({ app: 'tekst', dir: path.join(tmp, 'diag'), getState: () => st, setState: s => { st = s; },
+        info: () => ({ appVersion: require('../package.json').version, build: '', os: 'macOS 15.1', arch: 'arm64', locale: 'bs' }), env, allowNetwork: () => true });
+      client.track('file.save');
+      assert.ok(!fs.existsSync(path.join(tmp, 'diag')), 'off: nothing written');
+      client.optIn();
+      client.track('format.bold');
+      client.file({ action: 'open', format: 'rtf', ok: false, errorClass: 'Unsupported', size: 100 });
+      assert.deepStrictEqual(await client.flush(), { sent: 1 });
+      const body = stub.requests.find(r => r.path === '/api/diagnostics').body;
+      assert.deepStrictEqual(stubs.checkDiagnostics(body), { accepted: 3, dropped: 0 });
+      assert.deepStrictEqual(await client.deleteData(), { ok: true });
+    } finally { await stub.close(); }
+  });
+
+  await test('support: Tekst wiring (Help menu, About button, usage ids, file events, settings entry, Settings section)', () => {
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /id: 'help',\s*role: 'help',\s*label: t\('menu\.help'\),\s*submenu: \[support\.menuItem\(\)\]/);
+    assert.match(main, /report: support\.aboutReport\(\)/);
+    assert.match(main, /support\.afterLaunch\(/);
+    assert.strictEqual((main.match(/support\.fileEvent\(\{ action: 'open'/g) || []).length, 2);
+    assert.strictEqual((main.match(/support\.fileEvent\(\{ action: 'save'/g) || []).length, 2);
+    const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'app.js'), 'utf8');
+    const area = Function('return ' + /const COMMAND_AREA = (\{[\s\S]*?\});/.exec(app)[1])();
+    const ids = Object.entries(area).map(([cmd, a]) => `${a}.${cmd.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`);
+    const { COMMAND_RE } = require('../src/main/generated/diagnostics-core.js');
+    for (const id of ids) assert.match(id, COMMAND_RE);
+    assert.ok(ids.includes('file.save') && ids.includes('format.bold') && ids.includes('file.save-as') && ids.includes('insert.page-break'));
+    assert.match(app, /if \(usageId\(cmd\)\) track\(usageId\(cmd\)\);/);
+    const html = fs.readFileSync(path.join(root, 'src', 'renderer', 'index.html'), 'utf8');
+    assert.ok(html.indexOf('generated/support-settings.js') > 0 && html.indexOf('generated/support-settings.js') < html.indexOf('build/app.js'));
+    assert.match(html, /id="settings-diagnostics"/);
+    const settingsSrc = fs.readFileSync(path.join(root, 'src', 'main', 'settings.js'), 'utf8');
+    assert.match(settingsSrc, /diagnostics: sanitizeDiagnostics\(s && s\.diagnostics\)/);
+    assert.strictEqual(i18n.DICTIONARIES.bs['menu.help'], 'Pomoć');
+    const smoke = fs.readFileSync(path.join(root, 'src', 'main', 'smoke.js'), 'utf8');
+    assert.match(smoke, /generated\/support-smoke/);
+  });
+
   await test('release: shared release.js self-test (step order, credentials, universal, build numbers)', () => {
     const out = runNode(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'), ['--self-test', ...(fs.existsSync(builtApp) ? [builtApp] : [])]);
     assert.match(out, /ok {3}release order: sign app → zip → notarise app → staple app → DMG/);
+    assert.match(out, /update ZIP \(ditto --sequesterRsrc --keepParent\) of the stapled app before the DMG/);
+  });
+
+  // ------------------------------------------------------------------ in-app updater (shared update module)
+  await test('update: shared self-test (versions, parsing, allow-lists, schedule, prompt policy, state machine, Windows download, stub)', () => {
+    const script = path.join(root, '..', 'dokumenti-ui', 'update', 'test.js');
+    if (!fs.existsSync(script)) return;
+    assert.match(runNode(script, []), /update self-test: \d+ passed, 0 failed/);
+  });
+
+  await test('update: generated copies against the local update stub (no real server); only app/version/platform/arch sent', async () => {
+    const gen = p => require(path.join(root, 'src', 'main', 'generated', p));
+    const core = gen('update-core.js'), server = gen('support-server.js'), stubs = gen('update-stub-server.js');
+    const version = require('../package.json').version;
+    const stub = await stubs.start({ latest: '99.0.0' });
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const r = core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tekst', version, platform: 'darwin', arch: 'arm64' }, env), undefined, { timeoutMs: 5000 }), { app: 'tekst', current: version, platform: 'darwin' }, env);
+      assert.strictEqual(r.update, true);
+      assert.strictEqual(r.auto.kind, 'squirrel-mac');
+      assert.match(r.download, /Tekst-99\.0\.0-universal\.dmg$/);
+      stub.latest = null;
+      assert.deepStrictEqual(core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tekst', version, platform: 'darwin', arch: 'arm64' }, env)), { app: 'tekst', current: version, platform: 'darwin' }, env),
+        { ok: true, update: false, latest: version });
+      for (const q of stub.requests) assert.deepStrictEqual(Object.keys(q.query).sort(), ['arch', 'platform', 'version']);
+      assert.strictEqual(server.networkAllowed({ testMode: true, env: {} }), false);
+    } finally { await stub.close(); }
+  });
+
+  await test('update: Tekst wiring (app menu item, save-all reuse, Settings block, smoke, sync lists, toolbar report button)', () => {
+    const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
+    const main = read('src', 'main', 'main.js');
+    assert.match(main, /require\('\.\/generated\/update-main'\)\(\{\s*app: 'tekst', pkg: require\('\.\.\/\.\.\/package\.json'\), dataApp: 'tekst', testMode: TEST_MODE/);
+    assert.match(main, /settings: \{ get: \(\) => settings\.load\(\)\.updates, set: u => settings\.update\(\{ updates: u \}\) \}/);
+    assert.match(main, /saveAll: \(\) => saveAllDocs\(\),/);
+    assert.match(main, /prepareQuit: \(\) => \{ quitting = true; for \(const d of docs\.values\(\)\) d\.forceClose = true; \}/);
+    // --save-all-and-quit and the updater share one saving routine
+    assert.match(main, /async function saveAllAndQuit\(resultPath\) \{[\s\S]{0,120}const result = await saveAllDocs\(\);/);
+    assert.match(main, /\{ id: 'about', label: t\('menu\.app\.about'\), click: \(\) => about\.open\(\) \},\s*updater\.menuItem\(\),/);
+    assert.match(main, /updater\.refresh\(\)/);
+    assert.ok(main.indexOf('updater.afterLaunch()') > main.indexOf("if (SMOKE_HOST) return require('./smoke')"), 'no update checks in test runs');
+    const smoke = read('src', 'main', 'smoke.js');
+    assert.match(smoke, /require\('\.\/generated\/update-smoke'\)\(updater/);
+    assert.match(smoke, /async function updateSettingsCheck\(/);
+    assert.match(read('src', 'main', 'settings.js'), /updates: sanitizeUpdates\(s && s\.updates\)/);
+    const html = read('src', 'renderer', 'index.html');
+    assert.match(html, /<div id="settings-updates"><\/div>/);
+    assert.ok(html.indexOf('generated/update-settings.js') > 0 && html.indexOf('generated/update-settings.js') < html.indexOf('build/app.js'));
+    const app = read('src', 'renderer', 'src', 'app.js');
+    assert.equal((app.match(/mountUpdates\(/g) || []).length, 1);
+    const { FILES, MAIN_FILES } = require('../scripts/sync-ui');
+    for (const f of ['update.html', 'update.js', 'update-settings.js']) assert.ok(FILES.includes('update/' + f), f);
+    for (const f of ['update-main.js', 'update-preload.js', 'update-core.js', 'win-installer.js', 'update-strings.json', 'update-stub-server.js', 'update-smoke.js']) assert.ok(MAIN_FILES.includes('update/' + f), f);
+    assert.ok(MAIN_FILES.includes('support/support-server.js'));
+    // toolbar: the report button next to Settings in the last cluster, tooltip = the Help item's text, usage app.report
+    assert.match(html, /data-cmd="settings"[\s\S]*?<\/span>\s*<span class="dk-tip">\s*<button type="button" class="dk-iconbtn" data-cmd="report" data-dk-icon="report" data-i18n-label="toolbar\.report"/);
+    assert.ok(require('../src/renderer/generated/icons.js').has('report'));
+    const sup = require('../src/main/generated/support-strings.json');
+    assert.strictEqual(i18n.DICTIONARIES.en['toolbar.report'], sup.en['menu.report']);
+    assert.strictEqual(i18n.DICTIONARIES.bs['toolbar.report'], sup.bs['menu.report']);
+    assert.match(app, /case 'report': return api\.invoke\('support:open-feedback'\);/);
+    assert.strictEqual(Function('return ' + /const COMMAND_AREA = (\{[\s\S]*?\});/.exec(app)[1])().report, 'app');
+    assert.match(read('src', 'main', 'generated', 'support-main.js'), /ipcMain\.handle\('support:open-feedback'/);
+    assert.strictEqual(require('../src/main/generated/update-strings.json').bs['menu.check'], 'Provjeri ažuriranja…');
   });
 
   await test('built app (when present): legal files in Resources, Info.plist metadata', () => {

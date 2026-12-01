@@ -10,8 +10,11 @@
 //     extras:   [{ name, version, licence, text, note }]   Electron, Lucide, fonts, ...
 //     appendices: [{ title, text }]                     e.g. esbuild's extracted legal comments
 //   -> { text, entries, counts, warnings }   or throws NoticesError naming every offender
-//   notices.installLegal(appPath, { root, noticesText, sourceText })  copies LICENSE, THIRD-PARTY-NOTICES.txt, SOURCE.txt,
-//     Electron's LICENSE (as LICENSE.electron.txt) and LICENSES.chromium.html into <App>.app/Contents/Resources
+//     platform: 'darwin' (default) | 'win32'   only changes where the header says the legal files are
+//   notices.installLegal(appPath, { root, noticesText, sourceText, electronDir })  copies LICENSE, THIRD-PARTY-NOTICES.txt,
+//     SOURCE.txt, Electron's LICENSE (as LICENSE.electron.txt) and LICENSES.chromium.html into the app's resources folder
+//     (<App>.app/Contents/Resources, or <dir>/resources for a Windows build: see resourcesDir). electronDir: where
+//     Electron's LICENSE + LICENSES.chromium.html come from (default: the electron package in node_modules)
 //   notices.verifyPackaged(appPath, entries, root)  every node_modules package inside the packaged app.asar is listed
 const fs = require('fs');
 const path = require('path');
@@ -190,7 +193,7 @@ function metafilePackages(metafile, root) {
 
 // ---------- generate ----------
 
-function generate({ appName, version, appLicence, root, packages, review = {}, extras = [], appendices = [], publicRelease = false }) {
+function generate({ appName, version, appLicence, root, packages, review = {}, extras = [], appendices = [], publicRelease = false, platform = 'darwin' }) {
   const overrides = review.overrides || {};
   const exceptions = review.exceptions || {};
   const byKey = new Map();
@@ -238,7 +241,7 @@ function generate({ appName, version, appLicence, root, packages, review = {}, e
   }
   const counts = {};
   for (const e of entries) counts[e.licence] = (counts[e.licence] || 0) + 1;
-  return { text: render({ appName, version, appLicence, entries, counts, appendices }), entries, counts, warnings };
+  return { text: render({ appName, version, appLicence, entries, counts, appendices, platform }), entries, counts, warnings };
 }
 
 function repoUrl(pkg) {
@@ -248,7 +251,8 @@ function repoUrl(pkg) {
 }
 
 const RULE = '='.repeat(78);
-function render({ appName, version, appLicence, entries, counts, appendices }) {
+function render({ appName, version, appLicence, entries, counts, appendices, platform = 'darwin' }) {
+  const win = platform === 'win32';
   const head = [
     `THIRD-PARTY SOFTWARE NOTICES — ${appName} ${version}`,
     '',
@@ -256,12 +260,12 @@ function render({ appName, version, appLicence, entries, counts, appendices }) {
     `It contains the third-party software listed below, each under its own licence. This file is generated at build`,
     `time from the packages that actually ship in the app; every licence text is reproduced as found in the package.`,
     '',
-    `Also in this folder (${appName}.app → Contents → Resources):`,
+    win ? `Also in this folder (the "resources" folder next to ${appName}.exe):` : `Also in this folder (${appName}.app → Contents → Resources):`,
     '  LICENSE.electron.txt     Electron\'s licence (MIT)',
     '  LICENSES.chromium.html   licences of Chromium and every library it contains (Electron embeds Chromium and Node.js)',
     '  SOURCE.txt               where to get the source code of this app',
     '',
-    'Fonts: the app bundles no font files; it uses the fonts installed on the Mac.',
+    `Fonts: the app bundles no font files; it uses the fonts installed on the ${win ? 'computer' : 'Mac'}.`,
     '',
     'Licences used:',
     ...Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([l, n]) => `  ${l.padEnd(42)} ${n}`),
@@ -345,14 +349,19 @@ function lucideExtra() {
 
 const LEGAL_FILES = ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt', 'LICENSE.electron.txt', 'LICENSES.chromium.html'];
 
-function installLegal(appPath, { root, noticesText, sourceText: src }) {
-  const res = path.join(appPath, 'Contents', 'Resources');
+// <App>.app -> <App>.app/Contents/Resources; a Windows (or Linux) packager output folder -> <dir>/resources
+function resourcesDir(appPath) {
+  return /\.app$/i.test(appPath) ? path.join(appPath, 'Contents', 'Resources') : path.join(appPath, 'resources');
+}
+
+function installLegal(appPath, { root, noticesText, sourceText: src, electronDir = null }) {
+  const res = resourcesDir(appPath);
   if (!fs.existsSync(res)) throw new NoticesError(`no Resources folder in ${appPath}`);
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(res, 'LICENSE'));
   fs.writeFileSync(path.join(res, 'THIRD-PARTY-NOTICES.txt'), noticesText);
   fs.writeFileSync(path.join(res, 'SOURCE.txt'), src);
   // @electron/packager puts these next to the .app (outside it); ship them inside
-  const dist = electronDist(root);
+  const dist = electronDir || electronDist(root);
   fs.copyFileSync(path.join(dist, 'LICENSE'), path.join(res, 'LICENSE.electron.txt'));
   fs.copyFileSync(path.join(dist, 'LICENSES.chromium.html'), path.join(res, 'LICENSES.chromium.html'));
   for (const f of LEGAL_FILES) if (!fs.statSync(path.join(res, f)).size) throw new NoticesError(`empty ${f} in ${res}`);
@@ -362,7 +371,7 @@ function installLegal(appPath, { root, noticesText, sourceText: src }) {
 // Every package inside the packaged app.asar must be in the notices (catches a dependency the tree walk missed).
 function verifyPackaged(appPath, entries, root) {
   const asar = require(require.resolve('@electron/asar', { paths: [root, require.resolve('@electron/packager', { paths: [root] })] }));
-  const res = path.join(appPath, 'Contents', 'Resources');
+  const res = resourcesDir(appPath);
   const archives = fs.readdirSync(res).filter(f => /^app(-[a-z0-9]+)?\.asar$/.test(f));
   if (!archives.length) throw new NoticesError(`no app.asar in ${res}`);
   const listed = new Set(entries.map(e => `${e.name}@${e.version}`));
@@ -386,7 +395,7 @@ function verifyPackaged(appPath, entries, root) {
 
 module.exports = {
   ALLOWED, COMPANY, NoticesError, declaredLicence, allowedExpression, licenceFiles, productionTree, metafilePackages,
-  generate, sourceInfo, sourceText, electronExtra, lucideExtra, installLegal, verifyPackaged, LEGAL_FILES, TEMPLATES,
+  generate, sourceInfo, sourceText, electronExtra, lucideExtra, installLegal, verifyPackaged, resourcesDir, LEGAL_FILES, TEMPLATES,
 };
 
 // ---------- self-test: node notices.js --self-test ----------
@@ -430,6 +439,11 @@ if (require.main === module && process.argv[2] === '--self-test') {
   // source offer vs URL
   assert.match(sourceText({ appName: 'Fake', version: '1.0.0', licenceName: 'GNU General Public License', pkg: { repository: { url: '' } } }), /available on request from OMNITASK d\.o\.o\. Sarajevo[\s\S]*Written offer/);
   assert.match(sourceText({ appName: 'Fake', version: '1.0.0', licenceName: 'GNU General Public License', pkg: { repository: { url: 'git+https://example.com/x.git' } } }), /\n {2}https:\/\/example\.com\/x\.git\n/);
+  // where the legal files go, and what the header says, per platform
+  assert.equal(resourcesDir('/x/Fake.app'), path.join('/x/Fake.app', 'Contents', 'Resources'));
+  assert.equal(resourcesDir('/x/Fake-win32-x64'), path.join('/x/Fake-win32-x64', 'resources'));
+  assert.match(gen([ok]).text, /Fake\.app → Contents → Resources[\s\S]*installed on the Mac\./);
+  assert.match(gen([ok], { platform: 'win32' }).text, /"resources" folder next to Fake\.exe[\s\S]*installed on the computer\./);
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log('ok   notices: allow-list, fake disallowed licences rejected by name, missing texts, overrides, exceptions, source offer');
+  console.log('ok   notices: allow-list, fake disallowed licences rejected by name, missing texts, overrides, exceptions, source offer, platforms');
 }

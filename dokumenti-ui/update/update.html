@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Dokumenti update window: "Version X is available" (notes as plain text), progress, up to date, errors.
+     Shared; copied into each app's src/renderer/generated/ by its scripts/sync-ui.js, do not edit the copies.
+     ?app=<data-app accent>. Everything shown comes from update-main.js through window.dokumentiUpdate. -->
+<html lang="en" class="dk-root">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title></title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body { background: var(--surface-window); color: var(--ink); }
+    .up { padding: var(--space-5) var(--space-6) var(--space-5); }
+    .up h1 { margin: 0 0 var(--space-2); font-size: 16px; line-height: 22px; font-weight: 700; }
+    .up p { margin: 0 0 var(--space-3); line-height: 18px; }
+    .up .muted { color: var(--ink-muted); font-size: 12px; line-height: 16px; }
+    .up .versions { font-variant-numeric: tabular-nums; }
+    .up h2 { margin: var(--space-4) 0 var(--space-2); font-size: 12px; line-height: 16px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-muted); }
+    .up .notes { margin: 0 0 var(--space-3); max-height: 220px; overflow: auto; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+      background: var(--surface-content); border: 1px solid var(--line-control); white-space: pre-wrap; overflow-wrap: anywhere;
+      font: 12px/17px var(--font-ui); user-select: text; -webkit-user-select: text; }
+    .up .bar { height: 6px; border-radius: 3px; background: var(--line-control); overflow: hidden; margin: var(--space-3) 0; }
+    .up .bar > span { display: block; height: 100%; background: var(--accent); width: 30%; }
+    .up .bar.indeterminate > span { animation: slide 1.4s ease-in-out infinite; }
+    @keyframes slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+    .up .error { color: var(--danger); }
+    .up .buttons { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-5); flex-wrap: wrap; }
+    .up .buttons .spacer { flex: 1; }
+  </style>
+</head>
+<body>
+  <main id="root" class="up"></main>
+  <script src="update.js"></script>
+</body>
+</html>

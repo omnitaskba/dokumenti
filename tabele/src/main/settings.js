@@ -1,11 +1,15 @@
 'use strict';
 // Persistent app settings: <userData>/settings.json, e.g. { "language": "bs" }.
+// "diagnostics": { "asked": true, "enabled": false, "installId": null } is the shared support module's opt-in;
+// "updates": { "auto": true, "skipped": null, "prompted": null } the shared updater's state.
 // SCHEMA lists every setting with its default and validator; add new settings there.
 const fs = require('fs');
 const path = require('path');
 const i18n = require('../i18n');
 const quickbar = require('../core/quickbar');
 const recent = require('../core/recent');
+const { sanitizeState: sanitizeDiagnostics } = require('./generated/diagnostics-core');
+const { sanitizeState: sanitizeUpdates } = require('./generated/update-core');
 
 const SCHEMA = {
   language: {
@@ -31,6 +35,17 @@ const SCHEMA = {
   recentFiles: {
     default: () => [],
     valid: v => recent.valid(v),
+  },
+  // opt-in diagnostics (shared support module, src/main/generated/diagnostics-core.js): default off, asked once
+  diagnostics: {
+    default: () => sanitizeDiagnostics(null),
+    valid: v => JSON.stringify(sanitizeDiagnostics(v)) === JSON.stringify(v),
+  },
+  // in-app updater (shared, src/main/generated/update-core.js): check automatically (default on), skipped version,
+  // last automatic prompt
+  updates: {
+    default: () => sanitizeUpdates(null),
+    valid: v => JSON.stringify(sanitizeUpdates(v)) === JSON.stringify(v),
   },
 };
 

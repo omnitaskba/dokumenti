@@ -468,7 +468,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
 
   await test('i18n: every literal t() key used in src exists in en.json', () => {
     const en = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', 'en.json'), 'utf8'));
-    const files = ['main/main.js', 'renderer/app.js', 'renderer/settings.js', 'renderer/index.html', 'core/book.js', 'core/palette.js', 'core/numfmt.js'];
+    const files = ['main/main.js', 'main/menu.js', 'renderer/app.js', 'renderer/settings.js', 'renderer/index.html', 'core/book.js', 'core/palette.js', 'core/numfmt.js'];
     const missing = [];
     for (const f of files) {
       const code = fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
@@ -476,6 +476,8 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
       for (const m of code.matchAll(re)) {
         const key = m[1] || m[2] || m[3] || m[4];
         if (key.endsWith('.')) continue; // a prefix completed at run time ('fn.' + name)
+        if (code.slice(m.index - 8, m.index) === 'support.') continue; // the shared support module's own strings (support-strings.json)
+        if (code.slice(m.index - 8, m.index) === 'updater.') continue; // the shared updater's own strings (update-strings.json)
         if (!(key in en) && !(key + '.other' in en)) missing.push(f + ': ' + key);
       }
     }
@@ -539,12 +541,23 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     const settings = require('../src/main/settings');
     const dir = fs.mkdtempSync(path.join(tmp, 'ud-'));
     assert.equal(settings.load(dir, { locales: ['hr-HR'] }).language, 'bs');
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { language: 'bs', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { language: 'bs', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [], diagnostics: { asked: false, enabled: false, installId: null }, updates: { auto: true, skipped: null, prompted: null } });
     assert.equal(settings.set('language', 'en'), true);
     assert.equal(settings.load(dir, { locales: ['hr-HR'] }).language, 'en');
     assert.throws(() => settings.set('language', 'xx'));
     fs.writeFileSync(path.join(dir, 'settings.json'), '{"language":"xx","future":1}');
-    assert.deepEqual(settings.load(dir, { locales: ['de'] }), { language: 'en', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [], future: 1 });
+    assert.deepEqual(settings.load(dir, { locales: ['de'] }), { language: 'en', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [], diagnostics: { asked: false, enabled: false, installId: null }, updates: { auto: true, skipped: null, prompted: null }, future: 1 });
+    // diagnostics: only a sanitised state is accepted (shared diagnostics-core.js sanitizeState)
+    assert.equal(settings.set('diagnostics', { asked: true, enabled: true, installId: '1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b' }), true);
+    assert.throws(() => settings.set('diagnostics', { asked: true, enabled: true, installId: 'not-a-uuid', extra: 1 }));
+    fs.writeFileSync(path.join(dir, 'settings.json'), '{"diagnostics":{"enabled":"yes"}}');
+    assert.deepEqual(settings.load(dir, { locales: ['en'] }).diagnostics, { asked: false, enabled: false, installId: null });
+    // updates: only a sanitised state is accepted (shared update-core.js sanitizeState)
+    assert.equal(settings.set('updates', { auto: false, skipped: '1.0.2', prompted: { version: '1.0.2', at: 1764000000000 } }), true);
+    assert.throws(() => settings.set('updates', { auto: 'no' }));
+    assert.throws(() => settings.set('updates', { auto: true, skipped: 'v1', prompted: null }));
+    fs.writeFileSync(path.join(dir, 'settings.json'), '{"updates":{"auto":"off","skipped":"latest"}}');
+    assert.deepEqual(settings.load(dir, { locales: ['en'] }).updates, { auto: true, skipped: null, prompted: null });
   });
 
   await test('shared UI: generated tokens.css / components.css / icons.js / toolbar.js match ../dokumenti-ui byte for byte', () => {
@@ -560,28 +573,123 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.deepEqual([...new Set(shared)].filter(v => own.includes(v + ':')), []);
   });
 
+  // ---------------------------------------------------------------- report form + opt-in diagnostics (shared support module)
+
+  await test('support: shared self-test (validation, fallback URL, allow-list, scrubbing, queue, batches, opt-out, delete, stub integration)', () => {
+    const script = path.join(__dirname, '..', '..', 'dokumenti-ui', 'support', 'test.js');
+    if (!fs.existsSync(script)) return;
+    assert.match(execFileSyncNode(script, []), /support self-test: \d+ passed, 0 failed/);
+  });
+
+  await test('support: integration of the generated copies against a local stub (feedback + diagnostics, no real server)', async () => {
+    const gen = p => require(path.join(__dirname, '..', 'src', 'main', 'generated', p));
+    const server = gen('support-server.js'), fbc = gen('feedback-core.js'), dc = gen('diagnostics-core.js'), stubs = gen('stub-server.js');
+    const stub = await stubs.start();
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const version = require('../package.json').version;
+      const payload = fbc.buildPayload({ app: 'tabele', type: 'problem', title: 'Sort loses formats', description: 'Sorting a range drops the cell colours.', appVersion: version, os: 'macOS 15.1', locale: 'en' });
+      const o = fbc.outcome(await server.request('POST', server.serverBase(env) + '/api/feedback', payload));
+      assert.equal(o.kind, 'ok');
+      assert.ok(server.isAllowedExternal(o.url, env));
+      let st = {};
+      const dir = path.join(tmp, 'diag');
+      const client = dc.createClient({ app: 'tabele', dir, getState: () => st, setState: s => { st = s; },
+        info: () => ({ appVersion: version, build: '', os: 'macOS 15.1', arch: 'arm64', locale: 'bs' }), env, allowNetwork: () => true });
+      client.track('file.save');
+      assert.ok(!fs.existsSync(dir), 'off: nothing written');
+      client.optIn();
+      client.track('format.bold');
+      client.file({ action: 'open', format: path.extname('/Users/ana/Budžet 2026.xlsx').slice(1), ok: true, size: 12345 });
+      client.file({ action: 'save', format: 'csv', ok: false, error: new Error('EACCES: permission denied') });
+      const pending = JSON.stringify(client.pending());
+      assert.ok(!pending.includes('Budžet') && !pending.includes('/Users/ana'), 'no file name or path in the batch');
+      assert.match(pending, /"format":"xlsx"/);
+      assert.deepEqual(await client.flush(), { sent: 1 });
+      const body = stub.requests.find(r => r.path === '/api/diagnostics').body;
+      assert.deepEqual(stubs.checkDiagnostics(body), { accepted: 4, dropped: 0 });
+      assert.deepEqual(await client.deleteData(), { ok: true });
+    } finally { await stub.close(); }
+  });
+
+  await test('support: Tabele wiring (Help menu, About button, usage ids, file events, settings entry, Settings section, smoke, sync lists)', () => {
+    const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
+    const main = read('src', 'main', 'main.js');
+    assert.match(main, /require\('\.\/generated\/support-main'\)\(\{\s*app: 'tabele'/);
+    assert.match(main, /testMode: SMOKE/);
+    assert.match(main, /report: support\.aboutReport\(\)/);
+    assert.match(main, /report: support\.menuItem\(\),/);
+    assert.match(main, /support\.afterLaunch\(/);
+    assert.ok(main.indexOf('support.afterLaunch(') > main.indexOf('if (SMOKE) return runSmoke(files);'), 'no first-run prompt in smoke mode');
+    assert.match(main, /support\.refresh\(\)/);
+    assert.match(main, /support\.track\('file\.new'\)/);
+    assert.match(main, /support\.track\('file\.open'\)/);
+    const events = main.match(/support\.fileEvent\(\{[^}]*\}\)/g) || [];
+    assert.equal(events.filter(e => /action: 'open'/.test(e)).length, 2);
+    assert.equal(events.filter(e => /action: 'save'/.test(e)).length, 2);
+    for (const e of events) assert.doesNotMatch(e, /basename|filePath|name:|target[,}]|file[,}]/, 'file events carry no name or path: ' + e);
+    assert.match(main, /ipcMain\.handle\('settings:fit'/);
+    assert.match(main, /require\('\.\/generated\/support-smoke'\)\(support/);
+    assert.match(main, /getMenuItemById\('reportProblem'\)\.click\(\)/);
+    assert.match(main, /async function diagnosticsSettingsCheck\(/);
+    // renderer usage ids: area + kebab-cased command, valid for the diagnostics client
+    const app = read('src', 'renderer', 'app.js');
+    const area = Function('return ' + /const COMMAND_AREA = (\{[\s\S]*?\});/.exec(app)[1])();
+    const ids = Object.entries(area).map(([cmd, a]) => `${a}.${cmd.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`);
+    const { COMMAND_RE } = require('../src/main/generated/diagnostics-core.js');
+    for (const id of ids) assert.match(id, COMMAND_RE);
+    for (const id of ['file.save', 'file.save-as', 'format.bold', 'data.sort-asc', 'view.autofit-all', 'edit.undo']) assert.ok(ids.includes(id), id);
+    assert.ok(!('new' in area) && !('open' in area) && !('commitEdit' in area), 'new/open are counted in main; commitEdit is internal');
+    // every command the dispatcher handles (but new/open/commitEdit) has an area
+    const body = app.slice(app.indexOf('async function command(cmd, arg) {'), app.indexOf('// ------------------------------------------------------------ Data: sort, filter dropdown'));
+    const cases = [...new Set([...body.matchAll(/case '(\w+)'/g)].map(m => m[1]))].filter(c => !['new', 'open', 'commitEdit'].includes(c));
+    assert.deepEqual(cases.filter(c => !(c in area)), []);
+    assert.match(body, /support\.track\(api\.invoke, usageId\(cmd\)\)/);
+    assert.ok(body.indexOf('support.track(') < body.indexOf('switch (cmd)'), 'tracked at the top of the dispatcher');
+    assert.match(app, /support\.forwardErrors\(api\.invoke\)/);
+    const html = read('src', 'renderer', 'index.html');
+    assert.ok(html.indexOf('generated/support-settings.js') > 0 && html.indexOf('generated/support-settings.js') < html.indexOf('src="app.js"'));
+    const shtml = read('src', 'renderer', 'settings.html');
+    assert.ok(shtml.indexOf('generated/support-settings.js') > 0 && shtml.indexOf('generated/support-settings.js') < shtml.indexOf('src="settings.js"'));
+    assert.match(shtml, /<div id="root"><\/div>\s*<!--[^>]*-->\s*<div id="settings-updates"><\/div>\s*<!--[^>]*-->\s*<div id="settings-diagnostics"><\/div>/, 'Updates and Diagnostics outside the re-rendered #root');
+    const sjs = read('src', 'renderer', 'settings.js');
+    assert.equal((sjs.match(/mountDiagnostics\(/g) || []).length, 1);
+    assert.match(sjs, /diagSection\.refresh\(\)/);
+    assert.match(sjs, /api\.invoke\('settings:fit'/);
+    assert.match(read('src', 'main', 'settings.js'), /diagnostics: \{\s*default: \(\) => sanitizeDiagnostics\(null\)/);
+    // sync lists
+    const { FILES, MAIN_FILES } = require('../scripts/sync-ui');
+    for (const f of ['support/support.html', 'support/support.js', 'support/support-settings.js']) assert.ok(FILES.includes(f), f);
+    for (const f of ['support-main.js', 'support-preload.js', 'support-server.js', 'feedback-core.js', 'diagnostics-core.js', 'support-strings.json', 'stub-server.js', 'support-smoke.js']) assert.ok(MAIN_FILES.includes('support/' + f), f);
+    // i18n: the shared strings in both languages; Help in Bosnian
+    const strings = require('../src/main/generated/support-strings.json');
+    assert.deepEqual(Object.keys(strings.bs).sort(), Object.keys(strings.en).sort());
+    for (const k of ['menu.report', 'about.report', 'diag.heading', 'feedback.title', 'consent.title']) assert.ok(strings.en[k] && strings.bs[k], k);
+    assert.equal(JSON.parse(read('src', 'i18n', 'bs.json'))['menu.help'], 'Pomoć');
+  });
+
   await test('toolbar layout: the mode is decided from ALL groups, so every tab gets the same one', () => {
     const { decide } = require('../src/renderer/generated/toolbar.js');
     const N = { home: 1032, data: 513, view: 939, design: 459 }; // the groups' one-row widths (English)
-    const at = (w, naturals) => decide({ inner: w - 24, gap: 10, primaryOneLine: 328, groupsMin: 560, inset: 0, naturals });
+    const at = (w, naturals) => decide({ inner: w - 24, gap: 10, primaryOneLine: 364, groupsMin: 560, inset: 0, naturals });
     for (const w of [700, 1000, 1130, 1204, 1300, 1440, 1600]) {
       const all = at(w, Object.values(N));
       // the same answer whichever group is shown first (the input order does not matter)
       for (const g of Object.keys(N)) assert.deepStrictEqual(at(w, [N[g], ...Object.values(N).filter(v => v !== N[g])]), all, w + 'px ' + g);
       // two-line as soon as ANY group needs it; one row only when every group fits
-      const besides = w - 24 - 328 - 10;
+      const besides = w - 24 - 364 - 10;
       assert.strictEqual(all.multirow, !all.stacked && Object.values(N).some(n => n > besides + 0.5), w + 'px');
       if (all.stacked) assert.strictEqual(all.multirow, false);
     }
     // a narrow group alone would stay on one row; the widest one decides for all
-    const w = Math.round(24 + 328 + 10 + (Math.min(...Object.values(N).filter(v => v > 560)) + Math.max(...Object.values(N))) / 2);
+    const w = Math.round(24 + 364 + 10 + (Math.min(...Object.values(N).filter(v => v > 560)) + Math.max(...Object.values(N))) / 2);
     assert.strictEqual(at(w, [Math.min(...Object.values(N))]).multirow, false);
     assert.strictEqual(at(w, Object.values(N)).multirow, true);
     // stacked depends only on the primary panel and the groups' basis, never on a group
     assert.strictEqual(at(700, []).stacked, true);
     assert.strictEqual(at(1600, Object.values(N)).multirow, false);
     // the boundary does not oscillate: just above / below the widest group's width
-    const edge = 24 + 328 + 10 + Math.max(...Object.values(N));
+    const edge = 24 + 364 + 10 + Math.max(...Object.values(N));
     assert.strictEqual(at(edge + 1, Object.values(N)).multirow, false);
     assert.strictEqual(at(edge - 1, Object.values(N)).multirow, true);
   });
@@ -1413,6 +1521,12 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     }
     assert.equal(recent.valid(['/a']), true);
     assert.equal(recent.valid([1]), false);
+    // Windows: drive paths, any case, subfolders of %TEMP% (e.g. mail attachments) skipped
+    const win = { tmpDirs: ['C:\\Users\\Ana\\AppData\\Local\\Temp'], platform: 'win32' };
+    assert.deepEqual(recent.add([], 'C:\\Users\\Ana\\Documents\\Budžet.xlsx', win), ['C:\\Users\\Ana\\Documents\\Budžet.xlsx']);
+    for (const bad of ['c:\\users\\ana\\appdata\\local\\temp\\Outlook\\x.xlsx', 'C:\\Users\\Ana\\AppData\\Local\\Temp\\y.csv', 'Budžet.xlsx']) {
+      assert.deepEqual(recent.add([], bad, win), [], bad);
+    }
   });
 
   await test('print: pagination never splits rows, repeats the header rows, goes down then over; HTML of the sample', async () => {
@@ -1480,7 +1594,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
   await test('third-party notices: every package of the production tree (= npm ls --omit=dev) with its licence text', () => {
     const n = require('../scripts/notices').build();
     const listed = new Set(n.entries.map(e => `${e.name}@${e.version}`));
-    const ls = JSON.parse(require('child_process').execFileSync('npm', ['ls', '--omit=dev', '--all', '--json'], { cwd: appRoot, encoding: 'utf8' }));
+    const ls = JSON.parse(require('child_process').execFileSync('npm', ['ls', '--omit=dev', '--all', '--json'], { cwd: appRoot, encoding: 'utf8', shell: process.platform === 'win32' }));
     const want = new Set();
     (function walk(deps) { for (const [name, d] of Object.entries(deps || {})) { if (d.version) want.add(`${name}@${d.version}`); walk(d.dependencies); } })(ls.dependencies);
     assert.ok(want.size > 100, 'npm ls found ' + want.size);
@@ -1523,13 +1637,91 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.equal(en['about.licence'], 'Free software under the GNU General Public License v3');
     assert.equal(en['about.source.offer'], 'Source code: available on request from OMNITASK d.o.o. Sarajevo');
     const main = fs.readFileSync(path.join(appRoot, 'src', 'main', 'main.js'), 'utf8');
-    assert.ok(/id: 'about'.*about\.open\(\)/.test(main) && !/role: 'about'/.test(main), 'menu item replaces the default panel');
+    const menu = fs.readFileSync(path.join(appRoot, 'src', 'main', 'menu.js'), 'utf8');
+    assert.ok(/id: 'about'.*actions\.about\(\)/.test(menu) && /about: \(\) => about\.open\(\)/.test(main) && !/role: 'about'/.test(main + menu), 'menu item replaces the default panel');
   });
 
   await test('release: shared release.js self-test (step order, credentials, universal, build numbers)', () => {
+    if (process.platform !== 'darwin') return; // the signed/notarised release is macOS-only (Apple tools, POSIX paths)
     const args = ['--self-test', ...(fs.existsSync(builtApp) ? [builtApp] : [])];
     const out = execFileSyncNode(path.join(appRoot, '..', 'dokumenti-ui', 'scripts', 'release.js'), args);
     assert.match(out, /ok {3}release order: sign app → zip → notarise app → staple app → DMG/);
+    assert.match(out, /update ZIP \(ditto --sequesterRsrc --keepParent\) of the stapled app before the DMG/);
+  });
+
+  // ---------------------------------------------------------------- in-app updater (shared update module)
+  await test('update: shared self-test (versions, parsing, allow-lists, schedule, prompt policy, state machine, Windows download, stub)', () => {
+    const script = path.join(appRoot, '..', 'dokumenti-ui', 'update', 'test.js');
+    if (!fs.existsSync(script)) return;
+    assert.match(execFileSyncNode(script, []), /update self-test: \d+ passed, 0 failed/);
+  });
+
+  await test('update: generated copies against the local update stub (no real server); only app/version/platform/arch sent', async () => {
+    const gen = p => require(path.join(appRoot, 'src', 'main', 'generated', p));
+    const core = gen('update-core.js'), server = gen('support-server.js'), stubs = gen('update-stub-server.js');
+    const version = require('../package.json').version;
+    const stub = await stubs.start({ latest: '99.0.0' });
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      for (const [platform, arch] of [['darwin', 'arm64'], ['win32', 'x64']]) {
+        const r = core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tabele', version, platform, arch }, env), undefined, { timeoutMs: 5000 }), { app: 'tabele', current: version, platform }, env);
+        assert.equal(r.update, true);
+        assert.equal(r.auto.kind, platform === 'win32' ? 'installer' : 'squirrel-mac');
+        assert.match(r.download, platform === 'win32' ? /Tabele-99\.0\.0-win-x64-setup\.exe$/ : /Tabele-99\.0\.0-universal\.dmg$/);
+      }
+      stub.latest = null;
+      const r = core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tabele', version, platform: 'darwin', arch: 'arm64' }, env)), { app: 'tabele', current: version, platform: 'darwin' }, env);
+      assert.deepEqual(r, { ok: true, update: false, latest: version });
+      for (const q of stub.requests) assert.deepEqual(Object.keys(q.query).sort(), ['arch', 'platform', 'version']);
+      assert.equal(server.networkAllowed({ testMode: true, env: {} }), false, 'smoke runs without DOKUMENTI_SERVER never reach the network');
+    } finally { await stub.close(); }
+  });
+
+  await test('update: Tabele wiring (menu items, save-all reuse, Settings block, smoke, sync lists, toolbar report button)', () => {
+    const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
+    const main = read('src', 'main', 'main.js');
+    assert.match(main, /require\('\.\/generated\/update-main'\)\(\{\s*app: 'tabele', pkg: require\('\.\.\/\.\.\/package\.json'\), testMode: SMOKE/);
+    assert.match(main, /settings: \{ get: \(\) => settings\.get\('updates'\), set: u => settings\.set\('updates', u\) \}/);
+    assert.match(main, /saveAll: \(\) => saveAll\(\),/, 'installs reuse the --save-all-and-quit saving');
+    assert.match(main, /prepareQuit: \(\) => \{ quitting = true; for \(const d of docs\.values\(\)\) d\.forceClose = true; \}/);
+    assert.match(main, /updates: updater\.menuItem\(\),/);
+    assert.match(main, /updater\.refresh\(\)/);
+    assert.ok(main.indexOf('updater.afterLaunch()') > main.indexOf('if (SMOKE) return runSmoke(files);'), 'no update checks in smoke mode');
+    assert.match(main, /require\('\.\/generated\/update-smoke'\)\(updater/);
+    assert.match(main, /async function updateSettingsCheck\(/);
+    assert.match(read('src', 'main', 'settings.js'), /updates: \{\s*default: \(\) => sanitizeUpdates\(null\)/);
+    const shtml = read('src', 'renderer', 'settings.html');
+    assert.match(shtml, /<div id="settings-updates"><\/div>/);
+    assert.ok(shtml.indexOf('generated/update-settings.js') > 0 && shtml.indexOf('generated/update-settings.js') < shtml.indexOf('src="settings.js"'));
+    const sjs = read('src', 'renderer', 'settings.js');
+    assert.equal((sjs.match(/mountUpdates\(/g) || []).length, 1);
+    assert.match(sjs, /updSection\.refresh\(\)/);
+    const { FILES, MAIN_FILES } = require('../scripts/sync-ui');
+    for (const f of ['update.html', 'update.js', 'update-settings.js']) assert.ok(FILES.includes('update/' + f), f);
+    for (const f of ['update-main.js', 'update-preload.js', 'update-core.js', 'win-installer.js', 'update-strings.json', 'update-stub-server.js', 'update-smoke.js']) assert.ok(MAIN_FILES.includes('update/' + f), f);
+    assert.ok(MAIN_FILES.includes('support/support-server.js'), 'the updater needs support-server.js next to it');
+    // menu: macOS app menu under About; Windows Help after About; Bosnian label
+    const upd = { id: 'checkForUpdates', label: 'Check for Updates…', click() {} };
+    const tplFor = (platform, updates) => require('../src/main/menu').menuTemplate({ platform, t: (k, v) => i18n.t(k, v), appName: 'Tabele', recent: [], quickBar: true, report: { id: 'reportProblem', label: 'Report', click() {} }, updates,
+      actions: { send: () => () => {}, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setQuickBar() {} } });
+    assert.deepEqual(tplFor('darwin', upd)[0].submenu.slice(0, 3).map(i => i.id || i.type), ['about', 'checkForUpdates', 'separator']);
+    const help = tplFor('win32', upd).find(m => m.id === 'help').submenu;
+    assert.deepEqual(help.map(i => i.id || i.type), ['about', 'checkForUpdates', 'separator', 'reportProblem']);
+    assert.deepEqual(tplFor('darwin', null)[0].submenu.slice(0, 2).map(i => i.id || i.type), ['about', 'separator']);
+    const strings = require('../src/main/generated/update-strings.json');
+    assert.equal(strings.bs['menu.check'], 'Provjeri ažuriranja…');
+    // toolbar: "Report a problem or request a feature" in the primary panel, same text as the Help item, usage app.report
+    const html = read('src', 'renderer', 'index.html');
+    assert.match(html, /<span class="dk-cluster" data-cluster="file">[\s\S]*?data-cmd="saveAs"[\s\S]*?<button data-cmd="report" data-tip="toolbar\.report" data-i18n-aria="toolbar\.report" data-dk-icon="report"><\/button>\s*<\/span>/);
+    assert.ok(require('../src/renderer/generated/icons.js').has('report'));
+    const sup = require('../src/main/generated/support-strings.json');
+    const en = JSON.parse(read('src', 'i18n', 'en.json')), bs = JSON.parse(read('src', 'i18n', 'bs.json'));
+    assert.equal(en['toolbar.report'], sup.en['menu.report']);
+    assert.equal(bs['toolbar.report'], sup.bs['menu.report']);
+    const app = read('src', 'renderer', 'app.js');
+    assert.match(app, /case 'report':[^\n]*\n\s*await api\.invoke\('support:open-feedback'\);/);
+    assert.equal(Function('return ' + /const COMMAND_AREA = (\{[\s\S]*?\});/.exec(app)[1])().report, 'app');
+    assert.match(read('src', 'main', 'generated', 'support-main.js'), /ipcMain\.handle\('support:open-feedback'/);
   });
 
   await test('built app (when present): legal files in Resources; every package in app.asar is in the notices', () => {
@@ -1548,6 +1740,240 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.equal(key('NSHumanReadableCopyright'), 'Copyright © 2026 OMNITASK d.o.o. Sarajevo');
     assert.equal(key('LSApplicationCategoryType'), 'public.app-category.productivity');
     assert.ok(key('LSMinimumSystemVersion'));
+  });
+
+  // ---------------------------------------------------------------- Windows: platform helpers, menu, package
+  const shortcuts = require('../src/core/shortcuts');
+  const platformLib = require('../src/main/platform');
+  const { menuTemplate } = require('../src/main/menu');
+  const winDir = path.join(appRoot, 'dist', 'Tabele-win32-x64');
+  const winZip = path.join(appRoot, 'dist', `Tabele-${require('../package.json').version}-win-x64.zip`);
+
+  await test('shortcut labels: macOS glyphs unchanged on darwin, Ctrl+… on Windows', () => {
+    for (const k of ['⌘S', '⇧⌘S', '⇧⌘Z', '⌥⌘F', '⌘0', '⌃9', '⌫', '⏎', 'esc', '⌘−']) assert.equal(shortcuts.label(k, 'darwin'), k);
+    const win = k => shortcuts.label(k, 'win32');
+    assert.equal(win('⌘S'), 'Ctrl+S');
+    assert.equal(win('⇧⌘S'), 'Ctrl+Shift+S');
+    assert.equal(win('⇧⌘L'), 'Ctrl+Shift+L');
+    assert.equal(win('⌃9'), 'Ctrl+9');
+    assert.equal(win('⌘−'), 'Ctrl+-');
+    assert.equal(win('⌘='), 'Ctrl+=');
+    assert.equal(win('⇧⏎'), 'Shift+Enter');
+    assert.equal(win('⏎'), 'Enter');
+    assert.equal(win('esc'), 'Esc');
+    assert.equal(win('⌫'), 'Del');
+    assert.equal(win('⇧⌘Z'), 'Ctrl+Y', 'Windows redo');
+    assert.equal(win('⌥⌘F'), 'Ctrl+H', 'Windows replace (Ctrl+Alt+F = AltGr+F)');
+    assert.equal(win('⌘0'), '', 'no actual-size shortcut on Windows (Ctrl+0 hides the column)');
+    assert.equal(shortcuts.label('', 'win32'), '');
+    assert.equal(shortcuts.acceleratorLabel('Shift+CmdOrCtrl+S', 'darwin'), '⇧⌘S');
+    assert.equal(shortcuts.acceleratorLabel('Alt+CmdOrCtrl+F', 'darwin'), '⌥⌘F');
+    assert.equal(shortcuts.acceleratorLabel('Shift+Ctrl+9', 'darwin'), '⌃⇧9');
+    assert.equal(shortcuts.acceleratorLabel('CmdOrCtrl+-', 'darwin'), '⌘−');
+    assert.equal(shortcuts.acceleratorLabel('Shift+CmdOrCtrl+S', 'win32'), 'Ctrl+Shift+S');
+    assert.equal(shortcuts.acceleratorLabel('CmdOrCtrl+Plus', 'win32'), 'Ctrl++');
+    assert.equal(shortcuts.acceleratorLabel(undefined, 'win32'), '');
+  });
+
+  await test('argv files: Windows paths (Explorer "Open with", second instance) and macOS paths', () => {
+    const exists = list => f => list.includes(f);
+    const winFiles = ['C:\\Users\\Ana\\Documents\\Budžet 2026.xlsx', 'D:\\data\\a.csv', 'C:\\Users\\Ana\\out.json'];
+    assert.deepEqual(platformLib.argvFiles(['C:\\Program Files\\Tabele\\Tabele.exe', 'C:\\Users\\Ana\\Documents\\Budžet 2026.xlsx'],
+      { cwd: 'C:\\Windows\\System32', isFile: exists(winFiles), platform: 'win32' }), ['C:\\Users\\Ana\\Documents\\Budžet 2026.xlsx']);
+    // relative to the second instance's cwd, forward slashes, switches and the --result value skipped, folders/missing skipped
+    assert.deepEqual(platformLib.argvFiles(['Tabele.exe', '--allow-file-access-from-files', '../data/a.csv', '--save-all-and-quit', '--result', 'out.json', '.', 'missing.xlsx'],
+      { cwd: 'D:\\work', isFile: exists(winFiles), platform: 'win32' }), ['D:\\data\\a.csv']);
+    assert.deepEqual(platformLib.argvFiles(['Tabele.exe', 'Budžet 2026.xlsx', '--result=C:\\Users\\Ana\\out.json'],
+      { cwd: 'C:\\Users\\Ana\\Documents', isFile: exists(winFiles), platform: 'win32' }), ['C:\\Users\\Ana\\Documents\\Budžet 2026.xlsx']);
+    // dev run: `electron . file.xlsx` (argv[1] is the app folder)
+    assert.deepEqual(platformLib.argvFiles(['/x/Electron', '.', 'b.xlsx', '--smoke-test'], { cwd: '/Users/ana', isFile: exists(['/Users/ana/b.xlsx']), platform: 'darwin' }), ['/Users/ana/b.xlsx']);
+    assert.deepEqual(platformLib.argvFiles(['/x/Tabele', '--result', '/tmp/r.json'], { cwd: '/', isFile: () => true, platform: 'darwin' }), []);
+    assert.equal(platformLib.argValue(['a', '--result', 'x.json'], '--result'), 'x.json');
+    assert.equal(platformLib.argValue(['a', '--result=y.json'], '--result'), 'y.json');
+    assert.equal(platformLib.argValue(['a'], '--result'), null);
+    assert.equal(platformLib.quitWhenAllWindowsClosed('darwin'), false);
+    assert.equal(platformLib.quitWhenAllWindowsClosed('win32'), true);
+    assert.equal(platformLib.menuLabel('Merge & centre', 'win32'), 'Merge && centre');
+    assert.equal(platformLib.menuLabel('Merge & centre', 'darwin'), 'Merge & centre');
+  });
+
+  // menu templates with stub actions; send() returns a click function that remembers its command
+  const reportItem = () => ({ id: 'reportProblem', label: 'Report a problem or request a feature…', click: () => {} }); // support.menuItem()
+  const menuFor = (platform, lang = 'en', report = reportItem()) => {
+    i18n.setLanguage(lang);
+    const send = (cmd, arg) => Object.assign(() => {}, { cmd, arg });
+    const tpl = menuTemplate({ platform, t: (k, v) => i18n.t(k, v), appName: 'Tabele', recent: [{ id: 'recent:0', label: 'R&D.xlsx', click: () => {} }],
+      quickBar: true, report, actions: { send, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setQuickBar() {} } });
+    i18n.setLanguage('en');
+    return tpl;
+  };
+  const walk = (items, out = []) => { for (const it of items) { out.push(it); if (Array.isArray(it.submenu)) walk(it.submenu, out); } return out; };
+  const MAC_ONLY_ROLES = ['services', 'hide', 'hideOthers', 'unhide', 'front', 'zoom', 'window', 'about'];
+
+  await test('menu template per platform: macOS app menu unchanged; Windows: Settings/Exit in File, About in Help, no Mac-only roles', () => {
+    const mac = menuFor('darwin');
+    assert.deepEqual(mac.map(m => m.id || m.label), ['Tabele', 'file', 'edit', 'format', 'data', 'view', 'window', 'help']);
+    assert.deepEqual(mac[0].submenu.map(i => i.id || i.role || i.type), ['about', 'separator', 'settings', 'separator', 'services', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']);
+    assert.ok(!walk(mac).some(i => i.id === 'quit'));
+    // macOS Help: role help (the system search field) with only "Report a problem…"; without a report item no Help menu
+    assert.equal(mac[7].role, 'help');
+    assert.equal(mac[7].label, 'Help');
+    assert.deepEqual(mac[7].submenu.map(i => i.id), ['reportProblem']);
+    assert.deepEqual(menuFor('darwin', 'en', null).map(m => m.id || m.label), ['Tabele', 'file', 'edit', 'format', 'data', 'view', 'window']);
+    assert.equal(menuFor('darwin', 'bs')[7].label, 'Pomoć');
+    const win = menuFor('win32');
+    assert.deepEqual(win.map(m => m.id), ['file', 'edit', 'format', 'data', 'view', 'help']);
+    const file = win[0].submenu;
+    assert.deepEqual(file.slice(-4).map(i => i.id || i.type), ['separator', 'settings', 'separator', 'quit']);
+    assert.equal(file[file.length - 1].role, 'quit');
+    assert.equal(file[file.length - 1].label, 'Exit');
+    assert.equal(file.find(i => i.id === 'settings').accelerator, 'Ctrl+,');
+    assert.deepEqual(win[5].submenu.map(i => i.id || i.type), ['about', 'separator', 'reportProblem']);
+    assert.equal(typeof win[5].submenu[2].click, 'function');
+    assert.deepEqual(menuFor('win32', 'en', null)[5].submenu.map(i => i.id), ['about']);
+    assert.equal(win[5].submenu[0].label, 'About Tabele');
+    const all = walk(win);
+    assert.deepEqual(all.filter(i => MAC_ONLY_ROLES.includes(i.role)).map(i => i.role), []);
+    assert.equal(all.filter(i => i.id === 'about').length, 1);
+    assert.equal(all.filter(i => i.id === 'reportProblem').length, 1);
+    assert.equal(walk(mac).filter(i => i.id === 'reportProblem').length, 1);
+    assert.equal(all.filter(i => i.id === 'settings').length, 1);
+    // "&" is the mnemonic marker on Windows: literal ones are doubled (labels from i18n and Open Recent)
+    assert.equal(all.find(i => i.id === 'mergeCenter').label, 'Merge && centre');
+    assert.equal(all.find(i => i.id === 'recent:0').label, 'R&&D.xlsx');
+    assert.equal(walk(mac).find(i => i.id === 'mergeCenter').label, 'Merge & centre');
+    // Bosnian
+    const bs = menuFor('win32', 'bs');
+    assert.equal(bs[0].submenu[bs[0].submenu.length - 1].label, 'Izlaz');
+    assert.equal(bs[5].label, 'Pomoć');
+    // every item that does something has a click or a role; same commands on both platforms
+    const cmds = tpl => new Set(walk(tpl).filter(i => i.click && i.click.cmd).map(i => i.click.cmd));
+    assert.deepEqual([...cmds(win)].sort(), [...cmds(mac)].sort());
+  });
+
+  await test('menu accelerators: no duplicates per platform (Windows Ctrl+0 = hide column, not actual size)', () => {
+    for (const platform of ['darwin', 'win32']) {
+      const seen = new Map();
+      for (const it of walk(menuFor(platform))) {
+        if (!it.accelerator) continue;
+        const norm = it.accelerator.split('+').map(p => (/^(cmdorctrl|commandorcontrol)$/i.test(p) ? (platform === 'darwin' ? 'Cmd' : 'Ctrl') : p))
+          .map(p => p.toLowerCase()).sort().join('+');
+        assert.ok(!seen.has(norm), `${platform}: ${it.accelerator} used by "${seen.get(norm)}" and "${it.label}"`);
+        seen.set(norm, it.label);
+      }
+    }
+    const win = walk(menuFor('win32'));
+    assert.equal(win.find(i => i.id === 'hideColumn').accelerator, 'Ctrl+0');
+    assert.equal(win.find(i => i.id === 'zoomReset').accelerator, undefined);
+    assert.equal(win.find(i => i.id === 'replace').accelerator, 'Ctrl+H');
+    assert.ok(win.some(i => i.accelerator === 'Shift+Ctrl+Z' && i.visible === false && i.click.cmd === 'redo'), 'Ctrl+Shift+Z still redoes');
+  });
+
+  await test('tooltip shortcuts (index.html, app.js) match the menu accelerators on macOS and Windows', () => {
+    const src = f => fs.readFileSync(path.join(appRoot, 'src', 'renderer', f), 'utf8');
+    const pairs = [];
+    for (const m of src('index.html').matchAll(/<button\b[^>]*>/g)) {
+      const tag = m[0];
+      const kbd = (/data-kbd="([^"]+)"/.exec(tag) || [])[1];
+      const cmd = (/data-cmd="(\w+)"/.exec(tag) || [])[1] || { out: 'zoomOut', in: 'zoomIn', reset: 'zoomReset' }[(/data-zoom="(\w+)"/.exec(tag) || [])[1]];
+      if (kbd && cmd) pairs.push([cmd, kbd]);
+    }
+    const app = src('app.js');
+    for (const m of app.matchAll(/cmd: '(\w+)'[^}\n]*?kbd: '([^']+)'/g)) pairs.push([m[1], m[2]]);
+    for (const m of app.matchAll(/^\s+(\w+): \{ labelKey: '[\w.]+', kbd: '([^']+)'/gm)) pairs.push([m[1], m[2]]);
+    assert.ok(pairs.length >= 25, 'found ' + pairs.length);
+    let checked = 0;
+    for (const platform of ['darwin', 'win32']) {
+      const items = walk(menuFor(platform)).filter(i => i.click && i.click.cmd && i.visible !== false && !i.click.arg);
+      for (const [cmd, kbd] of pairs) {
+        const item = items.find(i => i.click.cmd === cmd);
+        if (!item) continue; // e.g. Clear (⌫) is a key, not a menu item
+        assert.equal(shortcuts.label(kbd, platform), shortcuts.acceleratorLabel(item.accelerator, platform), `${platform} ${cmd}: tooltip ${kbd}`);
+        checked++;
+      }
+    }
+    assert.ok(checked >= 40, 'checked ' + checked);
+  });
+
+  await test('Windows icon: build/icon.ico has 16…256 px entries and is what make-icon.js draws', () => {
+    const ico = fs.readFileSync(path.join(appRoot, 'build', 'icon.ico'));
+    assert.equal(ico.readUInt16LE(2), 1);
+    const n = ico.readUInt16LE(4);
+    const sizes = Array.from({ length: n }, (_, i) => ico[6 + i * 16] || 256);
+    assert.deepEqual(sizes, [16, 24, 32, 48, 64, 128, 256]);
+    const big = ico.readUInt32LE(6 + 6 * 16 + 12);
+    assert.equal(ico.readUInt32BE(big), 0x89504e47, '256 px entry is PNG');
+    assert.ok(Buffer.compare(require('../scripts/make-icon').ico(), ico) === 0, 'npm run icon:win regenerates it byte for byte');
+  });
+
+  await test('Windows installer config: per user, Start menu, "Open with" only (never the default handler)', () => {
+    const { config } = require('../scripts/installer-win');
+    const pkg = require('../package.json');
+    const c = config({ root: appRoot, pkg, outDir: path.join(tmp, 'inst') });
+    assert.equal(c.appId, pkg.bundleId);
+    assert.equal(c.nsis.perMachine, false);
+    assert.equal(c.nsis.allowElevation, false);
+    assert.equal(c.nsis.createStartMenuShortcut, true);
+    assert.equal(c.win.signAndEditExecutable, false);
+    assert.equal(c.nsis.packElevateHelper, false, 'no elevate.exe added to the packaged folder / installer');
+    assert.ok(!c.fileAssociations, 'electron-builder fileAssociations would make Tabele the default handler');
+    const nsh = fs.readFileSync(c.nsis.include, 'utf8');
+    for (const ext of ['xlsx', 'xlsm', 'xls', 'csv', 'tsv']) {
+      assert.match(nsh, new RegExp(`!insertmacro TabeleType "${ext}" `));
+      assert.match(nsh, new RegExp(`!insertmacro TabeleUntype "${ext}"`));
+    }
+    assert.match(nsh, /\.\$\{EXT\}\\OpenWithProgids" "Tabele\.\$\{EXT\}" ""/);
+    assert.ok(!/WriteRegStr SHCTX "Software\\Classes\\\.\$\{EXT\}" ""/.test(nsh), 'never writes the .ext default value');
+    assert.ok(!/DeleteRegKey[^\n]*Classes\\\.\$\{EXT\}/.test(nsh), 'never deletes a .ext key');
+  });
+
+  await test('built Windows app (when present): PE x64 exe with icon + version info, app.asar, legal files, zip', async () => {
+    if (!fs.existsSync(path.join(winDir, 'Tabele.exe'))) return;
+    const exePath = path.join(winDir, 'Tabele.exe');
+    const fd = fs.openSync(exePath, 'r');
+    const head = Buffer.alloc(4096);
+    fs.readSync(fd, head, 0, 4096, 0);
+    fs.closeSync(fd);
+    const pe = head.readUInt32LE(0x3c);
+    assert.equal(head.toString('latin1', 0, 2), 'MZ');
+    assert.equal(head.toString('latin1', pe, pe + 4), 'PE\0\0');
+    assert.equal(head.readUInt16LE(pe + 4), 0x8664, 'x64');
+    assert.equal(head.readUInt16LE(pe + 24), 0x20b, 'PE32+');
+    assert.equal(head.readUInt16LE(pe + 24 + 68), 2, 'GUI subsystem');
+    const res = path.join(winDir, 'resources');
+    for (const f of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt', 'LICENSE.electron.txt', 'LICENSES.chromium.html']) assert.ok(fs.statSync(path.join(res, f)).size > 500, f);
+    assert.ok(!fs.existsSync(path.join(winDir, 'LICENSE')), 'Electron\'s LICENSE moved into resources');
+    assert.ok(!fs.existsSync(path.join(res, 'elevate.exe')), 'the installer build did not add elevate.exe');
+    assert.match(fs.readFileSync(path.join(res, 'THIRD-PARTY-NOTICES.txt'), 'utf8'), /"resources" folder next to Tabele\.exe/);
+    assert.match(fs.readFileSync(path.join(res, 'build-number.txt'), 'utf8'), /^\d{12}\n$/);
+    const notices = require('../../dokumenti-ui/scripts/notices');
+    const text = fs.readFileSync(path.join(res, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+    const entries = [...text.matchAll(/^={78}\n(\S+) (\S+)\nLicence:/gm)].map(m => ({ name: m[1], version: m[2] }));
+    assert.ok(notices.verifyPackaged(winDir, entries, appRoot).shipped > 100);
+    // version resource + icon, read back with resedit (what @electron/packager wrote them with)
+    const R = await import(require.resolve('resedit', { paths: [require.resolve('@electron/packager', { paths: [appRoot] })] }));
+    const exe = R.NtExecutable.from(fs.readFileSync(exePath), { ignoreCert: true });
+    const rsrc = R.NtExecutableResource.from(exe);
+    const vi = R.Resource.VersionInfo.fromEntries(rsrc.entries)[0];
+    const strings = vi.getStringValues(vi.getAllLanguagesForStringValues()[0]);
+    const pkg = require('../package.json');
+    assert.equal(strings.ProductName, 'Tabele');
+    assert.equal(strings.CompanyName, 'OMNITASK d.o.o. Sarajevo');
+    assert.equal(strings.ProductVersion, pkg.version);
+    assert.equal(strings.FileVersion, pkg.version + '.0');
+    assert.equal(strings.LegalCopyright, pkg.copyright);
+    assert.equal(strings.OriginalFilename, 'Tabele.exe');
+    const groups = R.Resource.IconGroupEntry.fromEntries(rsrc.entries);
+    assert.equal(groups.length, 1);
+    assert.deepEqual(groups[0].icons.map(i => i.width || 256), [16, 24, 32, 48, 64, 128, 256]);
+    if (fs.existsSync(winZip)) {
+      const dir = await require('unzipper').Open.file(winZip);
+      const names = dir.files.filter(f => f.type === 'File').map(f => f.path);
+      const count = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? count(path.join(d, e.name)) : 1), 0);
+      assert.equal(names.length, count(winDir));
+      for (const f of ['Tabele/Tabele.exe', 'Tabele/resources/app.asar', 'Tabele/resources/THIRD-PARTY-NOTICES.txt']) assert.ok(names.includes(f), f);
+      assert.equal(dir.files.find(f => f.path === 'Tabele/Tabele.exe').uncompressedSize, fs.statSync(exePath).size);
+    }
   });
 
   console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

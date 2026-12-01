@@ -1,0 +1,303 @@
+'use strict';
+// Dokumenti in-app updater, main-process side. Shared; copied with update-core.js, win-installer.js,
+// update-preload.js, update-strings.json, update-stub-server.js and update-smoke.js into each app's src/main/generated/
+// by its scripts/sync-ui.js (do not edit the copies). Needs support-server.js there too (the support module's).
+// Renderer side: update.html + update.js (the window) and update-settings.js (Settings "Updates" block) in
+// src/renderer/generated/. Strings are shared (update-strings.json, en + bs). Server contract: dokumenti/server/API.md §4, §5.
+//
+//   const updater = require('./generated/update-main')({
+//     app: 'tabele', pkg, lang: () => i18n.language(), dataApp: '', testMode: SMOKE,
+//     settings: { get: () => settings.get('updates'), set: u => settings.set('updates', u) },
+//     saveAll: async () => ({ errors: [] }),   // the app's --save-all-and-quit saving, WITHOUT quitting
+//     prepareQuit: () => { … },                // let every window close without a prompt (forceClose, quitting = true)
+//   });
+//   updater.menuItem()        { id: 'checkForUpdates', label, click }: macOS app menu under About; Windows Help menu
+//   updater.afterLaunch()     once, after the first window: automatic checks (20 s, then every 6 h) unless switched off
+//                             in Settings; never in test mode
+//   updater.checkNow()        a manual check: the window shows the result (also "up to date" and errors)
+//   updater.refresh()         after a language change
+// The app's Settings window talks to it through its own invoke bridge (channels update:settings:*, see update-settings.js).
+// Network: main-process fetch with only app, version, platform and arch in the URL; never in test mode unless
+// DOKUMENTI_SERVER points at a local stub. macOS installs through Electron's autoUpdater (Squirrel.Mac), which only works
+// in a packaged app signed with a Developer ID; anything else gets "Download…" only. Windows downloads the setup .exe
+// (sha256 required) and runs it after saving and quitting.
+const { app: electronApp, autoUpdater, BrowserWindow, ipcMain, shell } = require('electron');
+const path = require('path');
+const server = require('./support-server');
+const core = require('./update-core');
+const winInstaller = require('./win-installer');
+const STRINGS = require('./update-strings.json');
+
+const WIDTH = 480;
+const TEAM_ID = process.env.DOKUMENTI_TEAM_ID || '22FX9VSZ3M';
+
+function translate(lang, key, vars) {
+  const dict = STRINGS[lang] || STRINGS.en;
+  let s = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : STRINGS.en[key];
+  if (s == null) s = key;
+  return vars ? s.replace(/\{(\w+)\}/g, (m, n) => (vars[n] != null ? String(vars[n]) : m)) : s;
+}
+
+module.exports = function createUpdater(opts) {
+  const { app: appId, pkg = {}, dataApp = '', testMode = false, env = process.env } = opts;
+  const lang = () => (opts.lang && opts.lang() === 'bs' ? 'bs' : 'en');
+  const name = pkg.productName || electronApp.getName();
+  const t = (key, vars) => translate(lang(), key, { app: name, ...(vars || {}) });
+  const platform = opts.platform || process.platform;
+  const current = () => electronApp.getVersion();
+  const allowNet = () => server.networkAllowed({ testMode, env });
+  const rendererDir = path.join(__dirname, '..', '..', 'renderer', 'generated');
+  const preload = path.join(__dirname, 'update-preload.js');
+  const windows = { update: null };
+  const opened = []; // test mode: links that would have opened in the browser
+  const requests = []; // test mode: check URLs asked (for the smoke run)
+  let state = { view: 'idle' };
+  let busy = null; // a running install (download, save, restart)
+
+  const getState = () => core.sanitizeState(opts.settings.get());
+  const setState = patch => { const s = core.sanitizeState({ ...getState(), ...patch }); opts.settings.set(s); return s; };
+
+  // ---- macOS: can Squirrel.Mac update this copy? Packaged + Developer ID signature (codesign; cached).
+  let sigPromise = null;
+  function signature() {
+    if (sigPromise) return sigPromise;
+    sigPromise = new Promise(resolve => {
+      if (platform !== 'darwin' || !electronApp.isPackaged) return resolve('unpackaged');
+      const bundle = path.resolve(process.execPath, '..', '..', '..');
+      require('child_process').execFile('/usr/bin/codesign', ['-dv', '--verbose=2', bundle], { timeout: 10000 }, (err, stdout, stderr) => {
+        resolve(core.signatureKind(String(stderr || '') + String(stdout || ''), TEAM_ID));
+      });
+    });
+    return sigPromise;
+  }
+  async function canAuto(res) {
+    if (!res || !res.auto || !electronApp.isPackaged) return false;
+    if (res.auto.kind === 'squirrel-mac') return platform === 'darwin' && (await signature()) === 'developer-id';
+    if (res.auto.kind === 'installer') return platform === 'win32' && !!res.auto.sha256 && !!res.auto.size;
+    return false;
+  }
+
+  // ---- links
+  function openExternal(url) {
+    if (!server.isReleaseUrl(url, 'download') && !server.isReleaseUrl(url, 'page')) return false;
+    if (testMode) { opened.push(String(url)); return true; }
+    shell.openExternal(String(url));
+    return true;
+  }
+
+  // ---- the check
+  async function fetchCheck() {
+    if (!allowNet()) return { ok: false, reason: 'unavailable' };
+    let url;
+    try { url = core.checkUrl({ app: appId, version: current(), platform, arch: process.arch }, env); } catch (e) { return { ok: false, reason: 'invalid' }; }
+    requests.push(url);
+    const r = await server.request('GET', url, undefined, { timeoutMs: 15000 });
+    return core.parseResponse(r, { app: appId, current: current(), platform }, env);
+  }
+
+  function dispatch(ev) {
+    const next = core.transition(state, ev);
+    if (next === state) return state;
+    state = next;
+    const w = windows.update;
+    if (w && !w.isDestroyed()) w.webContents.send('update:state', view());
+    return state;
+  }
+  function view() {
+    return { state, buttons: core.buttons(state), platform };
+  }
+
+  let manualSeq = 0;
+  async function checkNow() {
+    if (busy) { openWindow(true); return state; }
+    const seq = ++manualSeq;
+    state = { view: 'idle' };
+    dispatch({ type: 'check' });
+    openWindow(true);
+    const res = await fetchCheck();
+    if (seq !== manualSeq) return state;
+    dispatch({ type: 'result', res, current: current(), canAuto: await canAuto(res) });
+    return state;
+  }
+
+  // An automatic check: silent unless there is an update the user has not skipped or seen today.
+  let autoRunning = false;
+  async function autoCheck({ now = Date.now() } = {}) {
+    if (!getState().auto || !allowNet() || autoRunning || busy) return { shown: false, reason: 'off' };
+    autoRunning = true;
+    try {
+      const res = await fetchCheck();
+      if (!res.ok || !res.update) return { shown: false, reason: res.ok ? 'uptodate' : res.reason };
+      if (!core.shouldPrompt(getState(), res.latest, now)) return { shown: false, reason: 'policy' };
+      const w = windows.update;
+      if (w && !w.isDestroyed() && state.view !== 'idle') return { shown: false, reason: 'window' }; // the user is looking at it
+      setState({ prompted: { version: res.latest, at: now } });
+      state = { view: 'idle' };
+      dispatch({ type: 'result', res, current: current(), canAuto: await canAuto(res) });
+      openWindow(false);
+      return { shown: true };
+    } finally { autoRunning = false; }
+  }
+
+  // ---- install
+  async function install() {
+    if (busy || state.view !== 'available' || !state.canAuto) return false;
+    if (testMode) { opened.push('install:' + state.latest); return true; } // never installs in a test run
+    const st = state;
+    dispatch({ type: 'install' });
+    busy = st.auto.kind === 'squirrel-mac' ? installMac(st) : installWin(st);
+    try { await busy; } finally { busy = null; }
+    return true;
+  }
+
+  let macWired = false;
+  let macDone = () => {};
+  function installMac(st) {
+    return new Promise(resolve => {
+      macDone = () => { macDone = () => {}; resolve(); };
+      if (!macWired) {
+        macWired = true;
+        autoUpdater.on('error', err => {
+          if (['downloading', 'ready'].includes(state.view)) dispatch({ type: 'failed', message: err && err.message });
+          macDone();
+        });
+        autoUpdater.on('update-not-available', () => { dispatch({ type: 'failed', message: 'no update in the feed' }); macDone(); });
+        autoUpdater.on('update-downloaded', () => { saveAndRestart(() => autoUpdater.quitAndInstall()).then(() => macDone()); });
+      }
+      try {
+        autoUpdater.setFeedURL({ url: st.auto.feed });
+        autoUpdater.checkForUpdates();
+      } catch (e) {
+        dispatch({ type: 'failed', message: e && e.message });
+        macDone();
+      }
+    });
+  }
+
+  async function installWin(st) {
+    let file;
+    try {
+      ({ file } = await winInstaller.download(st.auto.url, { size: st.auto.size, sha256: st.auto.sha256 }, {
+        onProgress: p => dispatch({ type: 'progress', percent: p }),
+      }));
+    } catch (e) {
+      dispatch({ type: 'failed', message: e && (e.code || e.message) });
+      return;
+    }
+    await saveAndRestart(() => {
+      electronApp.once('will-quit', () => { try { winInstaller.launch(file); } catch (e) { console.error('[update] could not start the installer', e.message); } });
+      electronApp.quit();
+    });
+  }
+
+  // update-downloaded / installer ready: save every document like --save-all-and-quit, then restart; if a save fails,
+  // stay open (macOS: Squirrel installs the downloaded update at the next quit).
+  async function saveAndRestart(restart) {
+    dispatch({ type: 'downloaded' });
+    dispatch({ type: 'saving' });
+    let result;
+    try { result = await opts.saveAll(); } catch (e) { result = { errors: [String(e && e.message || e)] }; }
+    const errors = result && Array.isArray(result.errors) ? result.errors : ['save failed'];
+    if (errors.length) { dispatch({ type: 'saveFailed', errors }); openWindow(true); return; }
+    try { if (opts.prepareQuit) opts.prepareQuit(); } catch (e) { /* ignore */ }
+    restart();
+  }
+
+  // ---- window
+  const ours = wc => { const w = windows.update; return !!w && !w.isDestroyed() && w.webContents === wc; };
+  const guard = fn => (e, ...args) => { if (!ours(e.sender)) throw new Error('not the update window'); return fn(e, ...args); };
+
+  function strings(prefixes) {
+    const out = {};
+    for (const k of Object.keys(STRINGS.en)) if (prefixes.some(p => k.startsWith(p))) out[k] = t(k);
+    return out;
+  }
+
+  function openWindow(focus) {
+    const existing = windows.update;
+    if (existing && !existing.isDestroyed()) {
+      existing.webContents.send('update:state', view());
+      if (testMode || !focus) existing.showInactive(); else { existing.show(); existing.focus(); }
+      return existing;
+    }
+    const w = new BrowserWindow({
+      width: WIDTH, height: 220, useContentSize: true,
+      resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      show: false, title: t('window.title'),
+      backgroundColor: '#cfd8e6', // first paint only; matches --surface-window
+      webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+        backgroundThrottling: !testMode }, // test runs: keep painting while covered by the user's windows
+    });
+    windows.update = w;
+    if (process.platform !== 'darwin') w.removeMenu();
+    w.loadFile(path.join(rendererDir, 'update.html'), { query: { app: dataApp } });
+    // an automatic prompt never takes the focus from the document the user may be typing in
+    w.once('ready-to-show', () => (testMode || !focus ? w.showInactive() : w.show()));
+    w.on('closed', () => {
+      if (windows.update === w) windows.update = null;
+      if (!busy && !['downloading', 'ready', 'installing'].includes(state.view)) state = { view: 'idle' };
+    });
+    return w;
+  }
+
+  function closeWindow() { const w = windows.update; if (w && !w.isDestroyed()) w.close(); }
+
+  async function action(name) {
+    switch (name) {
+      case 'install': return install();
+      case 'download': {
+        const ok = state.download ? openExternal(state.download) : false;
+        closeWindow();
+        return ok;
+      }
+      case 'skip':
+        if (state.latest) setState({ skipped: state.latest });
+        closeWindow();
+        return true;
+      case 'later': case 'ok': case 'close': case 'hide':
+        closeWindow();
+        return true;
+      default: return false;
+    }
+  }
+
+  ipcMain.handle('update:info', guard(() => ({ lang: lang(), name, s: strings(['window.', 'checking.', 'uptodate.', 'error.', 'available.', 'downloading.', 'ready.', 'installing.', 'deferred.', 'failed.', 'button.']), ...view() })));
+  ipcMain.handle('update:fit', guard((e, height) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (w && Number.isFinite(height)) w.setContentSize(WIDTH, Math.max(140, Math.min(640, Math.round(height))));
+    return true;
+  }));
+  ipcMain.handle('update:action', guard((_e, a) => action(String(a))));
+  // from the app's Settings window
+  ipcMain.handle('update:settings:get', () => settingsInfo());
+  ipcMain.handle('update:settings:set', (_e, on) => { setState({ auto: !!on }); return settingsInfo(); });
+  ipcMain.handle('update:check-now', () => { checkNow(); return true; });
+
+  function settingsInfo() {
+    return { lang: lang(), s: strings(['settings.']), auto: getState().auto, version: current(), name };
+  }
+
+  // ---- schedule
+  const scheduler = core.createScheduler({ check: () => autoCheck(), enabled: () => getState().auto && allowNet() });
+  let launched = false;
+  function afterLaunch() {
+    if (launched || testMode) return; // test and smoke runs never check by themselves
+    launched = true;
+    scheduler.start();
+  }
+
+  function refresh() {
+    const w = windows.update;
+    if (w && !w.isDestroyed()) { w.setTitle(t('window.title')); w.webContents.send('update:changed'); }
+  }
+
+  return {
+    t,
+    menuItem: () => ({ id: 'checkForUpdates', label: t('menu.check'), click: () => { checkNow(); } }),
+    afterLaunch, checkNow, autoCheck, refresh, install,
+    state: () => state, settingsState: getState, setSettings: setState, settingsInfo,
+    windows, opened, requests, scheduler, signature,
+  };
+};
+module.exports.STRINGS = STRINGS;
+module.exports.translate = translate;

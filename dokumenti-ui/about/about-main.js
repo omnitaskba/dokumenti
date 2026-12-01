@@ -3,7 +3,8 @@
 // THIRD-PARTY-NOTICES.txt. Shared; copied into each app's src/main/generated/ by its scripts/sync-ui.js (do not
 // edit the copies). The renderer side is about.html/about.js in src/renderer/generated/.
 //
-//   const about = require('./generated/about-main')({ t, pkg, root, dataApp, smoke });
+//   const about = require('./generated/about-main')({ t, pkg, root, dataApp, smoke, report });
+//   report (optional): { label: () => string, open: () => void } adds a "Report a problem…" button (support/support-main.js aboutReport())
 //   about.open()           show the About window (the menu item's click)
 //   about.refresh()        re-render open windows after a language change
 //   about.smokeCheck()     open About + both text views through the app's own webContents, -> { ok, report }
@@ -17,7 +18,7 @@ const path = require('path');
 const WIDTH = 440;
 const TEXTS = { licence: 'LICENSE', notices: 'THIRD-PARTY-NOTICES.txt' };
 
-module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = false }) {
+module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = false, report = null }) {
   const name = pkg.productName || app.getName();
   const windows = { about: null, licence: null, notices: null };
   const rendererDir = path.join(__dirname, '..', '..', 'renderer', 'generated');
@@ -27,16 +28,19 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
   const legalFile = file => (app.isPackaged ? path.join(process.resourcesPath, file)
     : file === 'LICENSE' ? path.join(root, 'LICENSE') : path.join(root, 'dist', 'legal', file));
 
-  // CFBundleVersion (the build number) from the bundle's Info.plist; null when not packaged
+  // the build number: CFBundleVersion from the bundle's Info.plist on macOS; on Windows resources/build-number.txt
+  // (written by the app's Windows build); null when not packaged
   let build;
   const buildNumber = () => {
     if (build !== undefined) return build;
     build = null;
-    if (app.isPackaged) {
+    if (app.isPackaged && process.platform === 'darwin') {
       try {
         const m = /<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/.exec(fs.readFileSync(path.join(process.resourcesPath, '..', 'Info.plist'), 'utf8'));
         if (m) build = m[1];
       } catch (e) { /* binary plist: no build number shown */ }
+    } else if (app.isPackaged) {
+      try { build = fs.readFileSync(path.join(process.resourcesPath, 'build-number.txt'), 'utf8').trim() || null; } catch (e) { /* none */ }
     }
     return build;
   };
@@ -59,6 +63,7 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
         source: v.url ? t('about.source.url', v) : t('about.source.offer', v),
         licenceButton: t('about.button.licence', v),
         noticesButton: t('about.button.notices', v),
+        reportButton: report ? report.label() : null,
       },
     };
   }
@@ -76,6 +81,7 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
   ipcMain.handle('about:info', guard(() => info()));
   ipcMain.handle('about:text', guard((_e, kind) => text(kind)));
   ipcMain.handle('about:open', guard((_e, kind) => { if (TEXTS[kind]) openWindow(kind); return true; }));
+  ipcMain.handle('about:report', guard(() => { if (report) report.open(); return true; }));
   ipcMain.handle('about:fit', guard((e, height) => {
     const w = BrowserWindow.fromWebContents(e.sender);
     if (w && w === windows.about && Number.isFinite(height)) w.setContentSize(WIDTH, Math.max(200, Math.min(900, Math.round(height))));
@@ -102,6 +108,7 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
       webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
     });
     windows[view] = w;
+    if (process.platform !== 'darwin') w.removeMenu(); // Windows/Linux: no copy of the app's menu bar in these windows
     w.loadFile(path.join(rendererDir, 'about.html'), { query: { view, app: dataApp } });
     w.once('ready-to-show', () => (smoke ? w.showInactive() : w.show()));
     w.on('closed', () => { if (windows[view] === w) windows[view] = null; });
@@ -148,7 +155,7 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
     if (!pkg.copyright || dom.copyright !== pkg.copyright) fails.push('copyright "' + dom.copyright + '"');
     if (!/GNU/.test(dom.licence)) fails.push('licence line "' + dom.licence + '"');
     if (dom.source !== (sourceUrl() ? t('about.source.url', { url: sourceUrl(), app: name }) : t('about.source.offer', { app: name }))) fails.push('source line "' + dom.source + '"');
-    if (dom.buttons.length !== 2) fails.push('buttons ' + JSON.stringify(dom.buttons));
+    if (dom.buttons.length !== (report ? 3 : 2)) fails.push('buttons ' + JSON.stringify(dom.buttons));
     const views = {};
     for (const [kind, expect] of [['licence', /^\s*GNU (AFFERO )?GENERAL PUBLIC LICENSE\s+Version 3/], ['notices', /^THIRD-PARTY SOFTWARE NOTICES/]]) {
       await click(w, '#about-open-' + kind);
@@ -162,10 +169,10 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
       v.close();
     }
     w.close();
-    const report = `About "${dom.title}": ${dom.version}; ${dom.copyright}; ${dom.licence}; ${dom.source}; accent ${dom.accent}; ` +
+    const summary = `About "${dom.title}": ${dom.version}; ${dom.copyright}; ${dom.licence}; ${dom.source}; accent ${dom.accent}; ` +
       Object.entries(views).map(([k, r]) => `${k} view "${r.title}" ${r.len} chars${r.scrolls ? ', scrolls' : ''}`).join('; ') +
       (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok');
-    return { ok: !fails.length, report };
+    return { ok: !fails.length, report: summary };
   }
 
   return { open: () => openWindow('about'), refresh, smokeCheck, info, text, windows };

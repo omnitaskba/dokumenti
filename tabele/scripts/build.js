@@ -1,6 +1,10 @@
 'use strict';
 // Packages Tabele.app for darwin-arm64 and ad-hoc signs it.
-// Usage: node scripts/build.js [--install] | --release [--skip-notarize] [--dry-run] [--universal]
+// Usage: node scripts/build.js [--install] | --release [--skip-notarize] [--dry-run] [--universal] | --win [--installer]
+//   --win (npm run build:win): UNSIGNED Windows x64 build, cross-packaged from macOS (or built on Windows):
+//   dist/Tabele-win32-x64/ and the portable dist/Tabele-<version>-win-x64.zip (see packageWin below).
+//   --win --installer (npm run installer:win): also the per-user NSIS installer dist/Tabele-<version>-win-x64-setup.exe
+//   (scripts/installer-win.js).
 //   --release (npm run release): Developer ID signature + hardened runtime, signed DMG, notarised and stapled,
 //   via ../dokumenti-ui/scripts/release.js (see the README). No ad-hoc signature, never installs.
 //   --install copies the build to /Applications/Tabele.app. If Tabele is running it is first asked to
@@ -54,7 +58,7 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
     icon: icns,
     ...meta,
     extendInfo: { ...meta.extendInfo, CFBundleDocumentTypes: docTypes, NSHighResolutionCapable: true },
-    ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build\/icon\.png$/, /^\/build\/entitlements\.mac\.plist$/, /^\/sample\.xlsx$/, /^\/README\.md$/, /^\/\.DS_Store$/, /^\/--allow-file-access-from-files$/],
+    ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build\/icon\.png$/, /^\/build\/icon\.ico$/, /^\/build\/entitlements\.mac\.plist$/, /^\/ci-windows\.draft\.yml$/, /^\/sample\.xlsx$/, /^\/README\.md$/, /^\/\.DS_Store$/, /^\/--allow-file-access-from-files$/],
   });
   const app = path.join(outDir, 'Tabele.app');
   // LICENSE, THIRD-PARTY-NOTICES.txt, SOURCE.txt, Electron's LICENSE + LICENSES.chromium.html -> Contents/Resources
@@ -64,7 +68,87 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
   return app;
 }
 
+// ---------------------------------------------------------------- Windows (x64, unsigned)
+
+const WIN_ARCH = 'x64';
+const winDir = () => path.join(root, 'dist', `Tabele-win32-${WIN_ARCH}`);
+const winZip = () => path.join(root, 'dist', `Tabele-${pkg.version}-win-${WIN_ARCH}.zip`);
+
+/**
+ * dist/Tabele-win32-x64/Tabele.exe + resources/app.asar, then the portable zip. @electron/packager 20 writes the exe's
+ * icon and version resource itself with `resedit` (pure JS: no wine, works from macOS); the Windows Electron is
+ * downloaded by @electron/get (cached). Legal files go into resources/ (where the About window reads them, as
+ * Contents/Resources on the Mac); Electron's own LICENSE + LICENSES.chromium.html, which packager leaves next to the
+ * exe, are moved there too (LICENSE.electron.txt).
+ */
+async function packageWin() {
+  require('./sync-ui').sync();
+  const legal = require('./notices').build({ platform: 'win32' });
+  for (const w of legal.warnings) console.warn('notices: WARNING ' + w);
+  const ico = path.join(root, 'build', 'icon.ico');
+  if (!fs.existsSync(ico)) execFileSync(process.execPath, [path.join(__dirname, 'make-icon.js'), '--ico'], { stdio: 'inherit' });
+  const buildNumber = release().buildNumber(root); // YYYYMMDDHHmm, shown in About (resources/build-number.txt)
+  const [outDir] = await packager({
+    dir: root,
+    name: 'Tabele',
+    executableName: 'Tabele',
+    platform: 'win32',
+    arch: WIN_ARCH,
+    out: path.join(root, 'dist'),
+    overwrite: true,
+    asar: true,
+    prune: true,
+    icon: ico,
+    appVersion: pkg.version,
+    buildVersion: `${pkg.version}.0`, // FileVersion must be a.b.c.d with 16-bit parts (the Mac build number does not fit)
+    appCopyright: pkg.copyright,
+    win32metadata: {
+      CompanyName: pkg.author, // OMNITASK d.o.o. Sarajevo
+      ProductName: pkg.productName,
+      FileDescription: pkg.productName,
+      InternalName: pkg.productName,
+      OriginalFilename: 'Tabele.exe',
+    },
+    ignore: [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/sample\.xlsx$/, /^\/README\.md$/,
+      /^\/ci-windows\.draft\.yml$/, /^\/\.DS_Store$/, /^\/--allow-file-access-from-files$/],
+  });
+  const tmpLegal = fs.mkdtempSync(path.join(os.tmpdir(), 'tabele-win-legal-'));
+  for (const f of ['LICENSE', 'LICENSES.chromium.html']) {
+    fs.copyFileSync(path.join(outDir, f), path.join(tmpLegal, f));
+    fs.rmSync(path.join(outDir, f));
+  }
+  notices().installLegal(outDir, { root, noticesText: legal.text, sourceText: legal.source, electronDir: tmpLegal });
+  fs.rmSync(tmpLegal, { recursive: true, force: true });
+  fs.writeFileSync(path.join(outDir, 'resources', 'build-number.txt'), buildNumber + '\n');
+  const v = notices().verifyPackaged(outDir, legal.entries, root);
+  console.log(`packaged ${outDir} (win32-${WIN_ARCH}, ${pkg.version} build ${buildNumber}, unsigned); legal files in resources, ${v.shipped} packages in app.asar all listed in the notices`);
+  return outDir;
+}
+
+/** Zips dist/Tabele-win32-x64 as Tabele/… (unzip anywhere and run Tabele\Tabele.exe). archiver comes with exceljs. */
+function zipDir(dir, zipFile, top) {
+  const archiver = require('archiver');
+  return new Promise((resolve, reject) => {
+    fs.rmSync(zipFile, { force: true });
+    const out = fs.createWriteStream(zipFile);
+    const zip = archiver('zip', { zlib: { level: 9 } });
+    out.on('close', () => resolve(zipFile));
+    zip.on('error', reject);
+    zip.on('warning', reject);
+    zip.pipe(out);
+    zip.directory(dir, top);
+    zip.finalize();
+  });
+}
+
 (async () => {
+  if (process.argv.includes('--win')) {
+    const dir = await packageWin();
+    const zip = await zipDir(dir, winZip(), 'Tabele');
+    console.log(`portable zip ${zip} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB): unzip, run Tabele\\Tabele.exe`);
+    if (process.argv.includes('--installer')) await require('./installer-win').build({ root, pkg, appDir: dir });
+    return;
+  }
   if (process.argv.includes('--release')) {
     process.exitCode = await release().run({
       appName: 'Tabele', version: pkg.version, root,

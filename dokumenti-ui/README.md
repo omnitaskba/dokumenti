@@ -35,8 +35,10 @@ Full guide, one-time credential setup and the pre-flight checklist: **`docs/RELE
 Application: … (22FX9VSZ3M)` identity; working notary credentials: the keychain profile `dokumenti-notary`, stored
 with an Apple ID or an App Store Connect API key, or `DOKUMENTI_NOTARY_KEY`/`_KEY_ID`/`_ISSUER`), package without the
 ad-hoc signature, sign inside-out with the hardened runtime, verify (signature, runtime flag, `lipo -archs`), zip the
-app → notarise → staple the app, build `dist/<App>-<version>-<arm64|universal>.dmg` from the stapled app, sign,
-notarise and staple the DMG, Gatekeeper checks, print path + size + sha256 + submission IDs.
+app → notarise → staple the app, `dist/<App>-<version>-<arm64|universal>.zip` of the stapled app for the in-app updater
+(`ditto -c -k --sequesterRsrc --keepParent`), build `dist/<App>-<version>-<arm64|universal>.dmg` from the stapled app, sign,
+notarise and staple the DMG, Gatekeeper checks, print paths + sizes + sha256 of the DMG and the ZIP + submission IDs.
+Publishing (tag `<app>-v<semver>`, upload `.dmg` + `.zip`, Windows `.exe` + its `sha256(...)=` line): RELEASING.md.
 
 - `--skip-notarize` signs and builds the DMG only; `--dry-run` packages nothing and prints every command against the
   bundle already in `dist/`; `--universal` builds an arm64 + x86_64 app (@electron/packager `arch: 'universal'`).
@@ -47,7 +49,8 @@ notarise and staple the DMG, Gatekeeper checks, print path + size + sha256 + sub
 
 `scripts/notices.js` builds THIRD-PARTY-NOTICES.txt and SOURCE.txt from the packages an app ships (each app's
 `scripts/notices.js` says which), fails on a licence outside the allow-list or without a licence text, and copies
-LICENSE, the notices, SOURCE.txt and Electron's `LICENSE` / `LICENSES.chromium.html` into `Contents/Resources`.
+LICENSE, the notices, SOURCE.txt and Electron's `LICENSE` / `LICENSES.chromium.html` into `Contents/Resources` (a Windows
+packager folder: `resources\`; `generate({ platform: 'win32' })` words the header for it).
 Self-test: `node scripts/notices.js --self-test`.
 
 ## About window (`about/`)
@@ -81,3 +84,80 @@ Unknown names throw in Node; in the browser they render a dashed placeholder box
 - Names are the API: kebab-case, describing the action or object (`insert-row`, `align-left`), not the drawing (`plus-box`). Never rename or remove one; add a new name instead. Variants put the qualifier last (`insert-row-below`, `more-vertical`).
 
 **Adding an icon.** Look for a Lucide icon first (`npm install lucide-static` in a scratch directory, not here; browse lucide.dev). Copy the inner elements of `icons/<name>.svg` into `icons.json` without the `<svg>` wrapper or any stroke/fill attributes, with `"source": "lucide:<lucide name>"` and a few tags. If nothing fits, draw it on the 24 grid in the same style: content within about 2–22, Lucide's corner radii (2 on frames, 1 on small bars), round ends, dots as zero-length segments (`M12 12h.01`), and `"source": "custom"`. Keep the names sorted, run `node scripts/build-icons.js` and `node icons/test.js`, then look at it in `icons/preview.html` next to its neighbours at 19px.
+
+## Report a problem, opt-in diagnostics (`support/`)
+
+Help ▸ "Report a problem or request a feature…" (also a button in the About window) opens a small shared window that
+posts to dokumenti-server's `POST /api/feedback` from the main process (15 s timeout; on 429 "try again later"; on a
+network error / 5xx "Open in browser instead" opens a pre-filled GitHub "new issue" URL; the text is never lost). Opt-in
+diagnostics (default off; a one-time prompt a few seconds after launch, never in test mode) queue `start`, `error`,
+`usage` and `file` events in `<userData>/diagnostics-queue.json` (max 200 events / 256 KB) and send them per
+`dokumenti/server/API.md`; while off the module is inert. Server: `https://dokumenti.omnitask.ba`, or `DOKUMENTI_SERVER`
+(a local stub in tests; test runs never touch the network without it).
+
+- Main process (→ `src/main/generated/`): `support-main.js` (entry point; usage at its top), `support-preload.js`,
+  `support-server.js`, `feedback-core.js`, `diagnostics-core.js`, `support-strings.json` (en + bs, shared),
+  `stub-server.js` and `support-smoke.js` (used by the apps' smoke runs).
+- Renderer (→ `src/renderer/generated/`): `support.html` + `support.js` (the two windows), `support-settings.js`
+  (global `DokumentiSupport`: the Settings "Diagnostics" section, renderer error forwarding, usage counters).
+- File events: `support.fileEvent({ action: 'open', format: file, ok: true, size })`, where `format` is the extension
+  with or without its dot (`'xlsx'`, `'.xlsx'`, e.g. `path.extname(file)`) or the file's path; only the lower-case
+  extension is kept (`formatOf`), anything else becomes `'none'`.
+- Settings: the app keeps `diagnostics: { asked, enabled, installId }` in its settings.json (sanitise it with
+  `diagnostics-core.js` `sanitizeState`).
+- Self-test (plain Node, includes a run against the local stub): `node support/test.js`.
+
+## In-app updater (`update/`)
+
+"Check for Updates…" (macOS: app menu under About; Windows: Help menu), automatic checks 20 s after launch and every
+6 hours (Settings switch "Check for updates automatically", default on; never in test/smoke mode), and a small shared
+window: "Version X is available" (current → new, release notes as plain text, scrollable), "Install and Restart" (only
+when the app can update itself), "Download…" (the release's installer in the browser; only
+`https://github.com/omnitaskba/dokumenti/releases/…`), "Later", "Skip This Version" (stored; a manual check still shows
+it). An automatic prompt appears at most once per version per day; network errors, 5xx, 429 and malformed answers of an
+automatic check are silent. Server: `GET /api/updates/<app>?version&platform&arch` (`dokumenti/server/API.md` §4, §5);
+only those four values are sent, nothing is stored.
+
+- macOS (`auto.kind: 'squirrel-mac'`): Electron's built-in `autoUpdater` (Squirrel.Mac) with the server's feed; only in
+  a packaged app signed with the team's Developer ID (`codesign -dv` → `Authority=Developer ID Application: … (22FX9VSZ3M)`),
+  otherwise "Download…" only. When the update is downloaded, every document is saved like `--save-all-and-quit`; if a
+  save fails nothing restarts (Squirrel installs the update at the next quit), else `quitAndInstall()`. Any
+  `autoUpdater` error shows a message with "Download…".
+- Windows (`auto.kind: 'installer'`, needs `sha256` and `size`): `win-installer.js` downloads the `.exe` to a temp
+  folder (every redirect checked, https only), checks size and sha256 (refuses and deletes on a mismatch), saves every
+  document, quits and starts the installer detached. Unit-tested with injected fetch/fs/spawn; not yet run on Windows.
+- Main process (→ `src/main/generated/`): `update-main.js` (entry point; usage at its top), `update-preload.js`,
+  `update-core.js` (pure: parsing, allow-lists, schedule, prompt policy, state machine), `win-installer.js`,
+  `update-strings.json` (en + bs), `update-stub-server.js` and `update-smoke.js` (smoke runs). Needs the support
+  module's `support-server.js` in the same folder (base URL, request, release URL allow-list).
+- Renderer (→ `src/renderer/generated/`): `update.html` + `update.js` (the window), `update-settings.js` (global
+  `DokumentiUpdate.mountUpdates(el, invoke)`: the Settings "Updates" block with the version, the switch, "Check Now").
+- Settings: the app keeps `updates: { auto, skipped, prompted }` in its settings.json (sanitise with `update-core.js`
+  `sanitizeState`).
+- Self-test (plain Node, includes a run against the local stub): `node update/test.js`.
+
+### Adding it to an app
+
+1. `scripts/sync-ui.js`: renderer files `update/update.html`, `update/update.js`, `update/update-settings.js`; main
+   files `update/update-main.js`, `update/update-preload.js`, `update/update-core.js`, `update/win-installer.js`,
+   `update/update-strings.json`, `update/update-stub-server.js`, `update/update-smoke.js` (and keep
+   `support/support-server.js`).
+2. Settings: `updates: sanitizeState(stored.updates)` from `./generated/update-core`.
+3. Main process, next to the support module:
+   ```js
+   const updater = require('./generated/update-main')({
+     app: '<app>', pkg: require('../../package.json'), dataApp: '<accent>', testMode: TEST_MODE, lang: () => <'en'|'bs'>,
+     settings: { get: () => <settings>.updates, set: u => <store { updates: u }> },
+     saveAll: () => <the --save-all-and-quit saving, WITHOUT quitting; resolves { errors: [] }>,
+     prepareQuit: () => { quitting = true; for (const d of docs.values()) d.forceClose = true; },
+   });
+   ```
+   Menu: `updater.menuItem()` after About (macOS app menu) / after About in Help (Windows). After a language change:
+   `updater.refresh()`. After the first window (not in test mode): `updater.afterLaunch()`.
+4. Settings UI: `<div id="settings-updates"></div>` above the Diagnostics section, `<script src="generated/update-settings.js">`,
+   and `DokumentiUpdate.mountUpdates(el, invoke)` once (`.refresh()` after a language change).
+5. Smoke: `const upd = await require('./generated/update-smoke')(updater, { setLanguage, shot })`, then the app's own
+   Settings check (it may use `upd.stub`), then `await upd.restore()`.
+
+The toolbar's "Report a problem or request a feature" button (icon `report`) invokes `support:open-feedback` (handled by
+`support-main.js`); count it in the renderer as usage `app.report`.

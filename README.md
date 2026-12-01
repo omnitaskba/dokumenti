@@ -16,8 +16,8 @@ The apps are in English and Bosnian.
 Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 
 1. Download the app you want:
-   - [Tabele 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.1/Tabele-1.0.1-universal.dmg)
-   - [Tekst 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.1/Tekst-1.0.1-universal.dmg)
+   - [Tabele 1.0.2](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.2/Tabele-1.0.2-universal.dmg)
+   - [Tekst 1.0.2](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.2/Tekst-1.0.2-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.

@@ -9,6 +9,7 @@ const { app, Menu } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const settings = require('./settings');
 
 const MARKER = 'Tekst smoke marker čćžšđ ČĆŽŠĐ.';
 const { featureChecks, paintedTextPoint } = require('./smoke-features');
@@ -141,7 +142,7 @@ const aligned = r => Math.abs(r.filebar.t - r.options.t) <= 1 && Math.abs(r.file
 const consistent = r => r.primaryLines.length === (r.multirow ? 2 : 1) &&
   (r.multirow ? aligned(r) && r.primarySlack <= 1 && r.options.l >= r.filebar.r : r.optionRows === 1 || r.stacked);
 const twoLineHome = r => r.multirow && r.optionRows <= 2 && consistent(r) &&
-  JSON.stringify(r.primaryLines) === JSON.stringify(['new,open,save,saveAs', 'print,exportPdf,settings']);
+  JSON.stringify(r.primaryLines) === JSON.stringify(['new,open,save,saveAs', 'print,exportPdf,settings,report']);
 const twoRowHome = r => twoLineHome(r) && r.optionRows === 2;
 // The user's usual window width: never stacked, every group on one row or beside the two-line panel, and the
 // SAME layout on every tab (mode, primary panel, tabs, card and the page below do not move when switching;
@@ -365,7 +366,7 @@ async function layoutChecks(win, js, wc) {
   return out;
 }
 
-async function runSmoke({ files, openPath, docs, applySettings, about }) {
+async function runSmoke({ files, openPath, docs, applySettings, about, support, updater }) {
   const errors = [];
   const t0 = Date.now();
   let finished = false;
@@ -375,7 +376,7 @@ async function runSmoke({ files, openPath, docs, applySettings, about }) {
     console.log((ok ? 'SMOKE OK: ' : 'SMOKE FAIL: ') + msg);
     app.exit(ok ? 0 : 1);
   };
-  setTimeout(() => finish(false, 'timeout after 240s; errors: ' + JSON.stringify(errors)), 240000);
+  setTimeout(() => finish(false, 'timeout after 300s; errors: ' + JSON.stringify(errors)), 300000);
   try {
     const input = files[0];
     if (!input) return finish(false, 'no input file given');
@@ -451,7 +452,7 @@ async function runSmoke({ files, openPath, docs, applySettings, about }) {
     const chromeOk = chrome.app === 'tekst' && /\bdk-root\b/.test(chrome.rootClass) && /\bdk-window\b/.test(chrome.rootClass) &&
       chrome.accent === chrome.indigo && chrome.accent === 'rgb(79, 70, 229)' &&
       /dk-panel/.test(chrome.filebarPanel) && /dk-toolbar__primary/.test(chrome.filebarPanel) && /dk-panel/.test(chrome.toolbarPanel) &&
-      chrome.buttons.length === 7 && chrome.buttons.every(b => /dk-iconbtn/.test(b.cls) && b.aria && !b.title && b.text === '' && b.svg && b.tip);
+      chrome.buttons.length === 8 && chrome.buttons.every(b => /dk-iconbtn/.test(b.cls) && b.aria && !b.title && b.text === '' && b.svg && b.tip);
     if (!chromeOk) return fail('Dokumenti chrome check failed: ' + JSON.stringify(chrome));
     const tipEn = await tooltipOf(wc, js, 'save');
     if (!(tipEn.name === 'Save' && tipEn.key === '⌘S' && Number(tipEn.opacity) === 1)) return fail('tooltip check (en) failed: ' + JSON.stringify(tipEn));
@@ -597,12 +598,42 @@ async function runSmoke({ files, openPath, docs, applySettings, about }) {
     const { Menu } = require('electron');
     const aboutRes = await about.smokeCheck({ viaMenu: () => Menu.getApplicationMenu().getMenuItemById('about').click() });
     if (!aboutRes.ok) return fail('about: ' + aboutRes.report);
+    // Report form + opt-in diagnostics (shared support module) against a local stub server: the form in en/bs
+    // (inline validation, 503 -> open in browser, 429, draft kept, success with the issue link), the first-run
+    // prompt in en/bs and "Send diagnostics", one batch to the stub; then Settings ▸ Diagnostics in bs/en.
+    const supShotsDir = process.env.TEKST_SUPPORT_SHOTS || process.env.TEKST_SMOKE_SHOTS;
+    const supShot = async (webContents, name) => {
+      if (!supShotsDir) return;
+      fs.mkdirSync(supShotsDir, { recursive: true });
+      fs.writeFileSync(path.join(supShotsDir, name + '.png'), (await webContents.capturePage()).toPNG());
+    };
+    const sup = await require('./generated/support-smoke')(support, {
+      viaMenu: () => Menu.getApplicationMenu().getMenuItemById('reportProblem').click(), setLanguage: switchTo, parent: doc.win, shot: supShot,
+    });
+    let diagSettings;
+    try {
+      diagSettings = sup.ok ? await diagnosticsSettingsCheck({ wc, js, support, switchTo, shot: supShot }) : null;
+    } finally { await sup.restore(); }
+    if (!sup.ok) return fail('support: ' + sup.report);
+    if (!diagSettings.ok) return fail('diagnostics settings: ' + diagSettings.report);
+    // In-app updater (shared update module) against a local update stub: the update window in en/bs, Download… /
+    // Later / Skip This Version (no Install in an ad-hoc build), automatic prompt once per day, skip persisted, up to
+    // date, 503; then Settings ▸ Updates in en/bs (switch off -> no request, Check Now). The toolbar's report button.
+    const upd = await require('./generated/update-smoke')(updater, { setLanguage: switchTo, shot: supShot });
+    let updSettings;
+    try {
+      updSettings = upd.ok ? await updateSettingsCheck({ wc, js, updater, switchTo, shot: supShot, stub: upd.stub }) : null;
+    } finally { await upd.restore(); }
+    if (!upd.ok) return fail('update: ' + upd.report);
+    if (!updSettings.ok) return fail('updates settings: ' + updSettings.report);
+    const reportBtn = await reportButtonCheck({ wc, js, support });
+    if (!reportBtn.ok) return fail('report button: ' + reportBtn.report);
     // 5. close prompt on a dirty window (dialog stubbed: first Cancel, then Don't Save)
     const closePrompt = await closePromptCheck(doc, js, key);
     if (!closePrompt.ok) return fail('close prompt check failed: ' + JSON.stringify(closePrompt));
     await wait(300); // let late console errors arrive
     const size = fs.statSync(out).size;
-    const look = `look: data-app=${chrome.app}, --accent ${chrome.accent} (= --tekst), 7 icon-only buttons with aria-labels; ` +
+    const look = `look: data-app=${chrome.app}, --accent ${chrome.accent} (= --tekst), 8 icon-only buttons with aria-labels (Report a problem next to Settings); ` +
       `tooltip "${tipEn.name} ${tipEn.key}" -> "${tipBs.name} ${tipBs.key}" (opacity ${tipEn.opacity}/${tipBs.opacity}); ` +
       (layout ? `panels at 1300px: primary ${JSON.stringify(layout.wide.filebar)} / groups card ${JSON.stringify(layout.wide.toolbar)} (right of it); ` +
       `at 700px: primary ${JSON.stringify(layout.narrow.filebar)} / groups card ${JSON.stringify(layout.narrow.toolbar)} (below, overflow ${layout.narrow.sdOverflow}px, every group fits); ` +
@@ -615,12 +646,142 @@ async function runSmoke({ files, openPath, docs, applySettings, about }) {
     const summary = look + `opened ${path.basename(input)}, editor ready in ${tReady}ms; ${EXPECT.length} text probes visible (incl. header/footer); ` +
       `pages ${facts.pages}, images drawn ${facts.imgs}; typed "${MARKER}" via input events; title while dirty "${titleDirty}"; ` +
       `bs UI: menu ${bs.menu.file}/${bs.menu.edit}/${bs.menu.saveAs}, toolbar "${bs.ui.saveAs}" + SuperDoc tooltips ${bs.ui.superdoc.join('/')}; back to en: ${en.menu.file}/${en.menu.edit}, "${en.ui.saveAs}"; ` +
+      `support: ${sup.report}; settings: ${diagSettings.report}; update: ${upd.report}; updates settings: ${updSettings.report}; report button: ${reportBtn.report}; ` +
       `settings in temp profile; close prompt "${closePrompt.message}" (Cancel keeps window, Don't Save closes); saved ${size} bytes to ${out}; about: ${aboutRes.report}; blocked network requests ${doc.blocked.length}; renderer errors ${errors.length}`;
     const ok = errors.length === 0 && doc.blocked.length === 0 && !interactive.includes('FAIL') && features.ok;
     finish(ok, featureFailure + summary + interactive + (errors.length ? ' ' + JSON.stringify(errors) : '') + (doc.blocked.length ? ' ' + JSON.stringify(doc.blocked) : ''));
   } catch (e) {
     finish(false, 'exception: ' + (e && e.stack || e) + '; errors: ' + JSON.stringify(errors));
   }
+}
+
+// Settings ▸ Diagnostics (shared section) with diagnostics on: switch, the pending batch as JSON, in Bosnian and
+// English (screenshots settings-diagnostics-<lang>), then "Delete my diagnostics data" (stub: 200 -> new installId)
+// and switching off (queue file removed, nothing pending). Clicks go to the document window's webContents only.
+async function diagnosticsSettingsCheck({ wc, js, support, switchTo, shot }) {
+  const fails = [];
+  const notes = [];
+  const click = async sel => {
+    const p = await js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; el.scrollIntoView({ block: 'center' });
+      const b = el.getBoundingClientRect(); return [Math.round(b.left + Math.min(b.width / 2, 12)), Math.round(b.top + b.height / 2)]; })()`);
+    if (!p) throw new Error('no ' + sel);
+    wc.sendInputEvent({ type: 'mouseMove', x: p[0], y: p[1] });
+    wc.sendInputEvent({ type: 'mouseDown', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+  };
+  const until = async (fn, n = 80) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await wait(100); } return null; };
+  for (const lang of ['bs', 'en']) {
+    await switchTo(lang);
+    await js('window.__tekst.openSettings()');
+    const ready = await until(() => js(`(() => { const h = document.getElementById('dk-diag-heading'); return !!h && h.textContent === ${JSON.stringify(support.t('diag.heading'))}; })()`));
+    if (!ready) { fails.push('section not rendered ' + lang); continue; }
+    if (!(await js("!!document.getElementById('dk-diag-details').open"))) await click('#dk-diag-details summary');
+    const pending = await until(() => js("(() => { const t = document.getElementById('dk-diag-pending').textContent; return t.includes('\"schema\": 1') && t; })()"));
+    let batch = null;
+    try { batch = JSON.parse(pending); } catch (e) { fails.push('pending is not JSON ' + lang); }
+    const on = await js("document.getElementById('dk-diag-switch').checked");
+    if (!on) fails.push('switch off while diagnostics are on');
+    if (batch && !(batch.app === 'tekst' && /^[0-9a-f-]{36}$/.test(batch.installId) && batch.events.some(e => e.kind === 'usage' && e.counts['smoke.pending']))) fails.push('pending batch ' + pending.slice(0, 200));
+    await js("document.getElementById('dk-diag-pending').scrollTop = 0");
+    await wait(200);
+    await shot(wc, 'settings-diagnostics-' + lang);
+    notes.push(`${lang}: "${await js("document.getElementById('dk-diag-heading').textContent")}", pending ${batch ? batch.events.length : 0} events`);
+    await js("document.getElementById('dk-diag-details').open = false");
+    await js('window.__tekst.closeSettings()');
+    await wait(100);
+  }
+  await js('window.__tekst.openSettings()');
+  await until(() => js("!!document.getElementById('dk-diag-delete')"));
+  const id1 = support.client.state().installId;
+  await click('#dk-diag-delete');
+  const status = await until(() => js("(() => { const s = document.getElementById('dk-diag-status'); return s && s.textContent; })()"));
+  const id2 = support.client.state().installId;
+  if (status !== support.t('diag.deleted') || !id2 || id2 === id1) fails.push(`delete: "${status}" ${id1} -> ${id2}`);
+  await click('#dk-diag-switch');
+  const off = await until(() => js("(() => { const s = document.getElementById('dk-diag-switch'); return s && !s.checked && document.getElementById('dk-diag-delete').disabled; })()"));
+  const st = support.client.state();
+  if (!off || st.enabled || st.installId || fs.existsSync(support.client.queueFile)) fails.push('switch off: ' + JSON.stringify(st));
+  await shot(wc, 'settings-diagnostics-off-en');
+  support.track('file.save');
+  support.client.persistNow();
+  if (fs.existsSync(support.client.queueFile) || support.client.batches().length) fails.push('not inert after switching off');
+  await js('window.__tekst.closeSettings()');
+  notes.push(`delete -> "${status}" (new installId), switched off -> no installId, no queue file, inert`);
+  return { ok: !fails.length, report: notes.join('; ') + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
+}
+
+// Settings ▸ Updates (shared block in the Settings sheet): heading, switch (on), installed version, in en and bs
+// (screenshots settings-updates-<lang>); switching off is stored and stops automatic requests; Check Now opens the window.
+async function updateSettingsCheck({ wc, js, updater, switchTo, shot, stub }) {
+  const fails = [];
+  const notes = [];
+  const click = async sel => {
+    const p = await js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return null; el.scrollIntoView({ block: 'center' });
+      const b = el.getBoundingClientRect(); return [Math.round(b.left + Math.min(b.width / 2, 12)), Math.round(b.top + b.height / 2)]; })()`);
+    if (!p) throw new Error('no ' + sel);
+    wc.sendInputEvent({ type: 'mouseMove', x: p[0], y: p[1] });
+    wc.sendInputEvent({ type: 'mouseDown', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+  };
+  const until = async (fn, n = 80) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await wait(100); } return null; };
+  // Bosnian first: the run continues in English (the close prompt check expects it)
+  for (const lang of ['bs', 'en']) {
+    await switchTo(lang);
+    await js('window.__tekst.openSettings()');
+    const ready = await until(() => js(`(() => { const h = document.getElementById('dk-upd-heading'); return !!h && h.textContent === ${JSON.stringify(updater.t('settings.heading'))}; })()`));
+    if (!ready) { fails.push('updates block not rendered ' + lang); await js('window.__tekst.closeSettings()'); continue; }
+    const d = await js(`({ on: document.getElementById('dk-upd-switch').checked, version: document.getElementById('dk-upd-version').textContent,
+      check: document.getElementById('dk-upd-check').textContent, label: document.querySelector('.dk-upd__switch span').textContent,
+      fits: (() => { const p = document.querySelector('#settings .dk-panel'); return p.scrollHeight <= p.clientHeight + 1 && p.getBoundingClientRect().bottom <= innerHeight; })() })`);
+    if (!d.on || d.version !== updater.t('settings.version', { version: app.getVersion() }) || d.check !== updater.t('settings.check') || d.label !== updater.t('settings.switch')) fails.push(`${lang}: ${JSON.stringify(d)}`);
+    if (!d.fits) fails.push('settings sheet cut off ' + lang);
+    await js("document.getElementById('settings-updates').scrollIntoView({ block: 'center' })");
+    await wait(200);
+    await shot(wc, 'settings-updates-' + lang);
+    notes.push(`${lang}: "${d.label}", "${d.version}", [${d.check}]`);
+    await js('window.__tekst.closeSettings()');
+    await wait(100);
+  }
+  await js('window.__tekst.openSettings()');
+  await until(() => js("!!document.getElementById('dk-upd-switch')"));
+  await click('#dk-upd-switch');
+  const off = await until(async () => settings.load().updates.auto === false && !(await js("document.getElementById('dk-upd-switch').checked")));
+  if (!off) fails.push('switch off not stored ' + JSON.stringify(settings.load().updates));
+  const n = stub.requests.length;
+  const r = await updater.autoCheck();
+  if (r.shown || stub.requests.length !== n) fails.push('automatic check while switched off ' + JSON.stringify(r));
+  await click('#dk-upd-check');
+  const w = await until(async () => { const u = updater.windows.update; return u && !u.isDestroyed() && !u.webContents.isLoading() &&
+    (await u.webContents.executeJavaScript("document.body.dataset.ready === '1' && document.getElementById('root').dataset.view")) === 'available' && u; });
+  if (!w) fails.push('Check Now did not show the update window ' + JSON.stringify(updater.state()));
+  else { w.close(); await until(() => !updater.windows.update, 30); }
+  if (stub.requests.length !== n + 1) fails.push(`Check Now: ${stub.requests.length - n} requests`);
+  await click('#dk-upd-switch');
+  if (!(await until(() => settings.load().updates.auto === true))) fails.push('switch on again not stored');
+  await js('window.__tekst.closeSettings()');
+  notes.push('switched off -> stored, automatic check sends nothing; Check Now -> one request, window shows the update; switched on again');
+  return { ok: !fails.length, report: notes.join('; ') + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
+}
+
+// The primary panel's "Report a problem or request a feature" button (next to Settings): tooltip text = the Help item,
+// a click opens the shared report window (counted as usage app.report).
+async function reportButtonCheck({ wc, js, support }) {
+  const fails = [];
+  const pos = await js(`(() => { const b = document.querySelector('#filebar [data-cmd=report]'); if (!b) return null; const r = b.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), aria: b.getAttribute('aria-label'),
+      tip: document.querySelector('#tip-report span').textContent, cluster: [...b.closest('.dk-cluster').querySelectorAll('button')].map(x => x.dataset.cmd).join(',') }; })()`);
+  if (!pos) return { ok: false, report: 'no button' };
+  const want = support.t('menu.report');
+  if (pos.aria !== want || pos.tip !== want) fails.push(`label ${JSON.stringify(pos)} != ${want}`);
+  if (pos.cluster !== 'settings,report') fails.push('cluster ' + pos.cluster);
+  wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
+  wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+  wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+  let w = null;
+  for (let i = 0; i < 80 && !w; i++) { await wait(100); w = support.windows.feedback; }
+  if (!w) fails.push('report window not opened');
+  else { w.close(); for (let i = 0; i < 30 && support.windows.feedback; i++) await wait(100); }
+  return { ok: !fails.length, report: `"${pos.tip}" in [${pos.cluster}] opens the report window` + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
 }
 
 async function closePromptCheck(doc, js, key) {

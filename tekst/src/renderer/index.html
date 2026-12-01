@@ -48,6 +48,10 @@
           <button type="button" class="dk-iconbtn" data-cmd="settings" data-dk-icon="settings" data-i18n-label="toolbar.settings" aria-describedby="tip-settings"></button>
           <span class="dk-tooltip" role="tooltip" id="tip-settings"><span data-i18n="toolbar.settings">Settings</span><kbd>⌘,</kbd></span>
         </span>
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="report" data-dk-icon="report" data-i18n-label="toolbar.report" aria-describedby="tip-report"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-report"><span data-i18n="toolbar.report">Report a problem or request a feature…</span></span>
+        </span>
       </span>
     </div>
     <div id="groups" class="dk-toolbar__groups">
@@ -110,6 +114,10 @@
         <select id="set-language" class="dk-input"></select>
       </div>
       <p class="hint"></p>
+      <!-- Updates block: shared, rendered by generated/update-settings.js -->
+      <div id="settings-updates"></div>
+      <!-- Diagnostics section: shared, rendered by generated/support-settings.js -->
+      <div id="settings-diagnostics"></div>
       <div class="actions"><button type="button" class="dk-btn dk-btn--primary done">Done</button></div>
     </div>
   </div>
@@ -123,6 +131,8 @@
   <input type="file" id="image-file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" hidden>
   <script src="generated/icons.js"></script>
   <script src="generated/toolbar.js"></script>
+  <script src="generated/support-settings.js"></script>
+  <script src="generated/update-settings.js"></script>
   <script type="module" src="build/app.js"></script>
 </body>
 </html>

@@ -2,6 +2,9 @@
 /* Tabele renderer: virtualised grid. All workbook logic lives in the main process (src/core). */
 (() => {
   const api = window.tabele;
+  // shortcuts are written with macOS glyphs (data-kbd="⇧⌘S"); Windows shows "Ctrl+Shift+S" (src/core/shortcuts.js)
+  const kbdLabel = mac => window.TabeleShortcuts.label(mac, api.platform);
+  const cmdKey = e => (api.platform === 'darwin' ? e.metaKey : e.ctrlKey); // ⌘ on the Mac, Ctrl elsewhere
   const $ = id => document.getElementById(id);
   const scroller = $('scroller');
   const spacer = $('spacer');
@@ -27,6 +30,10 @@
   const rowhdrFrz = $('rowhdr-frz');
   const gridEl = $('grid');
   const RH = window.TabeleRowHeight;
+  // shared Dokumenti support (generated/support-settings.js): renderer errors go to the opt-in diagnostics (dropped in
+  // main while they are off), and each command counts once by its id (area + kebab-cased command, never its argument)
+  const support = window.DokumentiSupport;
+  if (support) support.forwardErrors(api.invoke);
 
   const BR = 64; // block rows
   const BC = 16; // block cols
@@ -579,7 +586,7 @@
 
   // ------------------------------------------------------------ styled tooltips
   // Any element with data-tip (an i18n key) gets the #tip bubble after 0.4 s of hover or keyboard focus,
-  // showing the translated name plus data-kbd (shortcut), e.g. "Sačuvaj ⌘S".
+  // showing the translated name plus data-kbd (shortcut), e.g. "Sačuvaj ⌘S" ("Sačuvaj Ctrl+S" on Windows).
 
   const TIP_DELAY = 400;
   const tip = { el: null, pending: null, timer: 0 };
@@ -589,7 +596,7 @@
     tip.pending = null;
     if (!el.isConnected) { hideTip(); return; }
     tip.el = el;
-    tipEl.innerHTML = `<span>${esc(t(el.dataset.tip))}</span>` + (el.dataset.kbd ? `<span class="kbd">${esc(el.dataset.kbd)}</span>` : '');
+    tipEl.innerHTML = `<span>${esc(t(el.dataset.tip))}</span>` + (el.dataset.kbd && kbdLabel(el.dataset.kbd) ? `<span class="kbd">${esc(kbdLabel(el.dataset.kbd))}</span>` : '');
     tipEl.hidden = false;
     const r = el.getBoundingClientRect();
     const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
@@ -1791,7 +1798,7 @@
       if (k === 'Escape') { e.preventDefault(); acDismissed = editor.value; hideAc(); updateFormulaUI(); return true; }
     }
     // point mode with the arrow keys (cell editor only; the formula bar keeps normal caret movement)
-    if (ARROWS[k] && textInput() === editor && !e.metaKey && !e.altKey && pointable()) {
+    if (ARROWS[k] && textInput() === editor && !cmdKey(e) && !e.altKey && pointable()) {
       e.preventDefault();
       const [dr, dc] = ARROWS[k];
       const from = pt && pt.sheet === si ? pt.focus : { r: editing.r, c: editing.c };
@@ -2201,11 +2208,37 @@
     if (res !== null) afterChange();
   }
 
+  // usage ids: COMMAND_AREA[cmd] + '.' + kebab-cased cmd, e.g. file.save, format.bold, data.sort-asc, view.autofit-all.
+  // Not counted here: new/open (main counts them, menu and toolbar alike) and internal commands (commitEdit).
+  const COMMAND_AREA = {
+    save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file', report: 'app',
+    undo: 'edit', redo: 'edit', cut: 'edit', copy: 'edit', paste: 'edit', selectAll: 'edit', clear: 'edit',
+    find: 'edit', replace: 'edit', findNext: 'edit', findPrev: 'edit',
+    insertRow: 'edit', insertColumn: 'edit', deleteRow: 'edit', deleteColumn: 'edit',
+    bold: 'format', italic: 'format', underline: 'format', strike: 'format',
+    alignLeft: 'format', alignCenter: 'format', alignRight: 'format', alignTop: 'format', alignMiddle: 'format', alignBottom: 'format',
+    wrap: 'format', fontName: 'format', fontSize: 'format', mergeCenter: 'format', merge: 'format', unmerge: 'format',
+    numFmt: 'format', numFmtCurrency: 'format', numFmtPercent: 'format', decimalsUp: 'format', decimalsDown: 'format', thousands: 'format',
+    borders: 'format', autoSum: 'format', textColor: 'format', fillColor: 'format', textColorPalette: 'format', fillColorPalette: 'format',
+    rowHeight: 'format', rowAuto: 'format', hideRow: 'format', hideColumn: 'format', unhideRows: 'format', unhideColumns: 'format',
+    sortAsc: 'data', sortDesc: 'data', filter: 'data', clearFilter: 'data', removeFilter: 'data',
+    autofitSelected: 'view', autofitAll: 'view', freeze: 'view', freezeTopRow: 'view',
+    zoomIn: 'view', zoomOut: 'view', zoomReset: 'view', zoom: 'view',
+  };
+  const usageId = cmd => (Object.prototype.hasOwnProperty.call(COMMAND_AREA, cmd) ? `${COMMAND_AREA[cmd]}.${cmd.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}` : null);
+  let coalesceTracked = null; // a live "More colours…" session applies many times but counts once
+
   async function command(cmd, arg) {
+    const co = arg && arg.coalesce;
+    if (support && usageId(cmd) && (!co || co !== coalesceTracked)) support.track(api.invoke, usageId(cmd));
+    if (co) coalesceTracked = co;
     switch (cmd) {
       case 'new': case 'open': case 'save': case 'saveAs':
         if (editing) await commitEdit();
         await api.invoke('file', cmd, si); // Save As CSV writes the active sheet
+        break;
+      case 'report': // the shared "Report a problem or request a feature" window (support-main.js); usage app.report
+        await api.invoke('support:open-feedback');
         break;
       case 'sortAsc': case 'sortDesc':
         noteUse(cmd);

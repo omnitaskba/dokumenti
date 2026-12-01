@@ -12,13 +12,15 @@ const root = path.join(__dirname, '..');
 const pkg = require('../package.json');
 const review = require('./licence-review.json');
 
-function build({ publicRelease = false, packages = null, reviewData = review } = {}) {
+// platform: 'darwin' (default) | 'win32': only where the notices header says the legal files are
+function build({ publicRelease = false, packages = null, reviewData = review, platform = 'darwin' } = {}) {
   const n = notices.generate({
     appName: pkg.productName, version: pkg.version, appLicence: 'the GNU General Public License v3 (GPL-3.0-only)', root,
     packages: packages || notices.productionTree(root),
     review: reviewData,
     extras: [notices.electronExtra(root), notices.lucideExtra()],
     publicRelease,
+    platform,
   });
   n.source = notices.sourceText({ appName: pkg.productName, version: pkg.version, licenceName: 'GNU General Public License', pkg });
   return n;

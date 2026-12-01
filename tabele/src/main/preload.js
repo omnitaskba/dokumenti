@@ -11,4 +11,6 @@ contextBridge.exposeInMainWorld('tabele', {
   },
   // {lang, strings, fallback} for the current language, fetched synchronously so the first paint is translated
   i18n: ipcRenderer.sendSync('i18n:sync'),
+  // 'darwin' | 'win32' | 'linux': shortcut labels in tooltips (src/core/shortcuts.js)
+  platform: process.platform,
 });

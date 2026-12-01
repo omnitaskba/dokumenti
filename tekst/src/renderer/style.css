@@ -331,6 +331,8 @@ body.ready #loading { display: none; }
 .modal h2 { margin: 0 0 var(--space-4); font-size: 15px; line-height: 20px; font-weight: 600; }
 .modal .hint { color: var(--ink-muted); font-size: 12px; line-height: 16px; margin: var(--space-3) 0 var(--space-5); }
 .modal .actions { display: flex; justify-content: flex-end; }
+#settings [role=dialog] { width: 420px; max-height: calc(100vh - 110px); overflow: auto; }
+#settings .actions { margin-top: var(--space-4); }
 #wordcount dl { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-5); }
 #wordcount dt { color: var(--ink-muted); }
 #wordcount dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }

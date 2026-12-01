@@ -24,8 +24,16 @@
   </style>
 </head>
 <body class="dk-root">
-  <main id="root"></main>
+  <main>
+    <div id="root"></div>
+    <!-- Updates block: shared, rendered by generated/update-settings.js -->
+    <div id="settings-updates"></div>
+    <!-- Diagnostics section: shared, rendered by generated/support-settings.js -->
+    <div id="settings-diagnostics"></div>
+  </main>
   <script src="../i18n/t.js"></script>
+  <script src="generated/support-settings.js"></script>
+  <script src="generated/update-settings.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

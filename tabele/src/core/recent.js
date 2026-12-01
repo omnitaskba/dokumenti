@@ -5,13 +5,18 @@ const path = require('path');
 
 const MAX = 10;
 
-/** True for files that should not be remembered (temp dirs, smoke runs, hidden save temp files). */
-function isTransient(file, { tmpDirs = [] } = {}) {
-  if (!file || typeof file !== 'string' || !path.isAbsolute(file)) return true;
-  const base = path.basename(file);
+/** True for files that should not be remembered (temp dirs, smoke runs, hidden save temp files).
+ *  platform 'win32': C:\ paths, compared case-insensitively with either slash (default: process.platform). */
+function isTransient(file, { tmpDirs = [], platform = process.platform } = {}) {
+  const win = platform === 'win32';
+  const P = win ? path.win32 : path.posix;
+  if (!file || typeof file !== 'string' || !P.isAbsolute(file)) return true;
+  const base = P.basename(file);
   if (base.startsWith('.') || /tabele-(smoke|test)/i.test(file)) return true;
-  const norm = p => p.replace(/^\/private(?=\/)/, '').replace(/\/+$/, '') + '/';
-  const f = norm(path.dirname(file));
+  const norm = win
+    ? p => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() + '/'
+    : p => p.replace(/^\/private(?=\/)/, '').replace(/\/+$/, '') + '/';
+  const f = norm(P.dirname(file));
   return tmpDirs.filter(Boolean).some(d => f.startsWith(norm(d)));
 }
 

@@ -38,10 +38,25 @@ let appReady = false;
 let quitting = false;
 let untitledCounter = 0;
 let secondary = false; // this process only forwarded its request to the running instance
+// Report a problem / request a feature, and opt-in diagnostics (shared Dokumenti code, copied by scripts/sync-ui.js).
+// Never reaches the network in test runs unless DOKUMENTI_SERVER points at a local stub.
+const support = require('./generated/support-main')({
+  app: 'tekst', pkg: require('../../package.json'), dataApp: 'tekst', testMode: TEST_MODE, lang: () => i18n.getLanguage(),
+  settings: { get: () => settings.load().diagnostics, set: d => settings.update({ diagnostics: d }) },
+});
+// In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
+// Settings "Updates" block; installs by saving every document like --save-all-and-quit (saveAllDocs), then restarting.
+const updater = require('./generated/update-main')({
+  app: 'tekst', pkg: require('../../package.json'), dataApp: 'tekst', testMode: TEST_MODE, lang: () => i18n.getLanguage(),
+  settings: { get: () => settings.load().updates, set: u => settings.update({ updates: u }) },
+  saveAll: () => saveAllDocs(),
+  prepareQuit: () => { quitting = true; for (const d of docs.values()) d.forceClose = true; },
+});
 // About window + licence / third-party notices viewer (shared Dokumenti code, copied by scripts/sync-ui.js)
 const about = require('./generated/about-main')({
   t: Object.assign((key, vars) => t(key, vars), { lang: () => i18n.getLanguage() }),
   pkg: require('../../package.json'), root: path.join(__dirname, '..', '..'), dataApp: 'tekst', smoke: TEST_MODE,
+  report: support.aboutReport(),
 });
 
 // macOS may deliver files before 'ready' (Finder "Open With", `open -a`)
@@ -149,7 +164,11 @@ async function loadFile(file) {
     fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
     return { bytes, format, canSaveInPlace: false };
   }
-  throw new Error(t('dialog.unsupported', { ext: format }));
+  throw Object.assign(new Error(t('dialog.unsupported', { ext: format })), { unsupported: true });
+}
+
+function fileSize(file) {
+  try { return fs.statSync(file).size; } catch (e) { return undefined; }
 }
 
 function displayName(doc) {
@@ -265,7 +284,9 @@ async function openPath(file) {
   let loaded;
   try {
     loaded = await loadFile(file);
+    support.fileEvent({ action: 'open', format: ext(file), ok: true, size: loaded.bytes.length });
   } catch (e) {
+    support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file) });
     if (SMOKE) console.error('[tekst] open failed', e.message);
     else await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail: e.message });
     return null;
@@ -318,7 +339,9 @@ async function saveDoc(doc, bytes, saveAs) {
   }
   try {
     writeAtomic(target, Buffer.from(bytes));
+    support.fileEvent({ action: 'save', format: 'docx', ok: true, size: bytes.byteLength || bytes.length });
   } catch (e) {
+    support.fileEvent({ action: 'save', format: 'docx', ok: false, error: e, size: bytes.byteLength || bytes.length });
     if (doc.silent) doc.silentError = e.message;
     else await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail: e.message });
     return false;
@@ -357,12 +380,9 @@ const SAVE_TIMEOUT = Number(process.env.TEKST_SAVE_TIMEOUT_MS) || 60000;
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_r, reject) => setTimeout(() => reject(new Error(what + ' timed out')), ms))]);
 let savingAll = false;
 
-// Saves every document with unsaved changes without any dialog (target from saveTarget()),
-// writes { saved: [{from, to}], open: [paths], errors: [] } to resultPath and quits.
-// If anything fails it writes the errors and stays open.
-async function saveAllAndQuit(resultPath) {
-  if (savingAll) return;
-  savingAll = true;
+// Saves every document with unsaved changes without any dialog (target from saveTarget()) and returns
+// { saved: [{from, to}], open: [paths], errors: [] }. Used by --save-all-and-quit and by the updater before it restarts.
+async function saveAllDocs() {
   const result = { saved: [], open: [], errors: [] };
   try {
     for (const doc of [...docs.values()]) {
@@ -405,6 +425,15 @@ async function saveAllAndQuit(resultPath) {
     result.errors.push(String(e && e.message || e));
   }
   result.open = [...docs.values()].filter(d => !d.win.isDestroyed() && d.filePath).map(d => d.filePath);
+  return result;
+}
+
+// --save-all-and-quit: saveAllDocs(), writes the result to resultPath and quits. If anything fails it writes the errors
+// and stays open.
+async function saveAllAndQuit(resultPath) {
+  if (savingAll) return;
+  savingAll = true;
+  const result = await saveAllDocs();
   try {
     if (resultPath) writeJsonAtomic(resultPath, result);
   } catch (e) {
@@ -584,6 +613,7 @@ function buildMenu() {
       label: 'Tekst',
       submenu: [
         { id: 'about', label: t('menu.app.about'), click: () => about.open() },
+        updater.menuItem(),
         { type: 'separator' },
         { id: 'settings', label: t('menu.app.settings'), accelerator: 'CmdOrCtrl+,', click: openSettings },
         { type: 'separator' },
@@ -600,8 +630,8 @@ function buildMenu() {
       id: 'file',
       label: t('menu.file'),
       submenu: [
-        { id: 'new', label: t('menu.file.new'), accelerator: 'CmdOrCtrl+N', click: () => createWindow() },
-        { id: 'open', label: t('menu.file.open'), accelerator: 'CmdOrCtrl+O', click: () => openDialog(BrowserWindow.getFocusedWindow()) },
+        { id: 'new', label: t('menu.file.new'), accelerator: 'CmdOrCtrl+N', click: () => { support.track('file.new'); createWindow(); } },
+        { id: 'open', label: t('menu.file.open'), accelerator: 'CmdOrCtrl+O', click: () => { support.track('file.open'); openDialog(BrowserWindow.getFocusedWindow()); } },
         { id: 'openRecent', label: t('menu.file.openRecent'), submenu: recentSubmenu() },
         { type: 'separator' },
         { id: 'close', label: t('menu.file.close'), accelerator: 'CmdOrCtrl+W', click: () => { const w = BrowserWindow.getFocusedWindow(); if (w) w.close(); } },
@@ -682,6 +712,12 @@ function buildMenu() {
         { role: 'front', label: t('menu.window.front') },
       ],
     },
+    {
+      id: 'help',
+      role: 'help',
+      label: t('menu.help'),
+      submenu: [support.menuItem()],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -693,6 +729,8 @@ function applySettings(patch) {
   try { session.defaultSession.setSpellCheckerEnabled(s.spelling); } catch (e) { /* not fatal */ }
   buildMenu();
   about.refresh();
+  support.refresh();
+  updater.refresh();
   for (const d of docs.values()) {
     updateTitle(d);
     if (!d.win.isDestroyed()) d.win.webContents.send('settings:changed', s);
@@ -755,6 +793,7 @@ function registerIpc() {
   handle('doc:saveStage', (doc, stage) => { doc.saveStage = String(stage); return true; });
   handle('doc:keepAwake', (doc, on) => { keepAwake(doc, !!on); return true; });
   handle('file', async (doc, cmd) => {
+    if (cmd === 'new' || cmd === 'open') support.track('file.' + cmd);
     if (cmd === 'new') createWindow();
     else if (cmd === 'open') await openDialog(doc.win);
     return true;
@@ -802,8 +841,12 @@ app.whenReady().then(async () => {
   appReady = true;
   const files = [...pendingOpen, ...argvFiles(process.argv)];
   pendingOpen = [];
-  if (SMOKE) return require('./smoke').runSmoke({ files, openPath, docs, applySettings, about });
+  if (SMOKE) return require('./smoke').runSmoke({ files, openPath, docs, applySettings, about, support, updater });
   if (SMOKE_HOST) return require('./smoke').runSaveAllHost({ files, openPath, docs, createWindow, applySettings });
   for (const f of files) await openPath(f);
   if (docs.size === 0) createWindow();
+  // diagnostics: `start` event and send timer when opted in; otherwise, once, the opt-in prompt a few seconds later
+  support.afterLaunch(() => { const d = focusedDoc() || [...docs.values()][0]; return d ? d.win : null; });
+  // update checks: 20 s after launch, then every 6 h, unless switched off in Settings
+  updater.afterLaunch();
 });

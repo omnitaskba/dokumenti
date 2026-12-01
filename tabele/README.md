@@ -1,6 +1,7 @@
 # Tabele
 
-A very simple macOS (Apple Silicon) spreadsheet app whose one job is to open, edit and save Excel files.
+A very simple macOS (Apple Silicon) spreadsheet app whose one job is to open, edit and save Excel files. Unsigned
+Windows x64 test builds are made from the same source (see *Windows* below).
 
 - **Electron** app; the workbook logic (`src/core/book.js`) runs in plain Node in the main process.
 - **ExcelJS** workbook is the source of truth and is mutated in place, so anything you don't touch
@@ -180,6 +181,38 @@ reports the error. With nothing running it exits 0 with empty lists.
 it with the documents that were open and prints what was saved where. It refuses to touch a running
 build that predates the flag. Note: `npm start` shares the userData dir with the installed app, so
 it forwards to an installed Tabele that is already running.
+
+## Windows (x64, unsigned test builds)
+
+```sh
+npm run build:win       # dist/Tabele-win32-x64/ + portable dist/Tabele-<version>-win-x64.zip (unzip, run Tabele\Tabele.exe)
+npm run installer:win   # the same + per-user installer dist/Tabele-<version>-win-x64-setup.exe
+npm run icon:win        # regenerate build/icon.ico (plain Node)
+```
+
+Both work on macOS (cross-build) and on Windows (`ci-windows.draft.yml`: a GitHub Actions draft for the monorepo, not
+enabled). Nothing is signed: Windows SmartScreen warns on first start (More info → Run anyway).
+
+- **Package**: `@electron/packager` (`platform: 'win32'`) downloads the Windows Electron and writes Tabele.exe's icon
+  and version resource itself with `resedit` (pure JS, no wine): ProductName Tabele, CompanyName OMNITASK d.o.o.
+  Sarajevo, ProductVersion = package.json version, FileVersion `<version>.0`, copyright. `build/icon.ico` (16–256 px) is
+  drawn by `scripts/make-icon.js --ico` from the same shapes as the Mac icon, with less margin. LICENSE,
+  THIRD-PARTY-NOTICES.txt, SOURCE.txt, LICENSE.electron.txt, LICENSES.chromium.html and `build-number.txt` (shown in
+  About) go into `resources\`.
+- **Installer** (`scripts/installer-win.js`): electron-builder's NSIS target on the already packaged folder
+  (`prepackaged`; it does not touch Tabele.exe). It downloads its own NSIS + 7-Zip into its cache on first use (on Apple
+  Silicon its makensis runs under Rosetta 2). One click, per user (`%LOCALAPPDATA%\Programs\Tabele`, no admin), Start
+  menu + desktop shortcut, uninstaller in Settings → Apps, settings kept on uninstall. `scripts/installer-win.nsh`
+  registers Tabele for .xlsx/.xlsm/.xls/.csv/.tsv as an **Open with** candidate (ProgIDs, OpenWithProgids,
+  Applications\Tabele.exe, RegisteredApplications) and never as the default app; the uninstaller removes exactly that.
+- **Platform differences** (all `process.platform` checks; macOS behaviour unchanged): no app menu on Windows — Settings…
+  (Ctrl+,) and Exit are at the end of File, About in a Help menu, no Window menu, no Mac-only roles, `&` doubled in
+  labels (`src/main/menu.js`, a pure function of the platform). Files arrive in `process.argv` (Explorer) or via
+  `second-instance` (already running) instead of macOS's `open-file` (`src/main/platform.js`). Closing the last window
+  quits. Tooltips show `Ctrl+Shift+S` instead of `⇧⌘S` (`src/core/shortcuts.js`); Windows uses Ctrl+Y for Redo
+  (Ctrl+Shift+Z still works), Ctrl+H for Replace (Ctrl+Alt+F is AltGr+F, "[" on Bosnian keyboards) and has no
+  shortcut for Actual size (Ctrl+0 hides the column, as in Excel). Copy puts CRLF between rows. Settings live in
+  `%APPDATA%\Tabele\settings.json`; untitled documents saved by save-all go to Documents.
 
 ## Release builds (`npm run release`)
 

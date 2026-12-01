@@ -1,0 +1,50 @@
+<!doctype html>
+<!-- Dokumenti support windows: the report form (?view=feedback) and the one-time diagnostics prompt (?view=consent).
+     Shared; copied into each app's src/renderer/generated/ by its scripts/sync-ui.js, do not edit the copies.
+     ?app=<data-app accent>. Everything shown comes from support-main.js through window.dokumentiSupport. -->
+<html lang="en" class="dk-root">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title></title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body { background: var(--surface-window); color: var(--ink); }
+    .sp { padding: var(--space-5) var(--space-6) var(--space-5); }
+    .sp h1 { margin: 0 0 var(--space-4); font-size: 16px; line-height: 22px; font-weight: 700; }
+    .sp p { margin: 0 0 var(--space-3); line-height: 18px; }
+    .sp .muted { color: var(--ink-muted); }
+    .sp .dk-panel { padding: var(--space-4) var(--space-5); }
+    .sp .dk-field { margin-bottom: var(--space-4); }
+    .sp .dk-field:last-child { margin-bottom: 0; }
+    .sp .dk-input { width: 100%; font: inherit; }
+    .sp textarea.dk-input { height: auto; min-height: 150px; padding: 8px 10px; resize: vertical; line-height: 18px; }
+    .sp .dk-input[aria-invalid=true] { border-color: var(--danger); }
+    .sp .row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); }
+    .sp .count { font-size: 11px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+    .sp .count.over { color: var(--danger); }
+    .sp .msg { min-height: 16px; font-size: 12px; line-height: 16px; color: var(--danger); }
+    .sp .seg { display: inline-flex; gap: var(--space-2); }
+    .sp .seg .dk-btn[aria-checked=true] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .sp .attached { font-size: 12px; line-height: 16px; color: var(--ink-muted); margin: var(--space-4) 0 var(--space-3); user-select: text; -webkit-user-select: text; }
+    .sp .public { font-size: 12px; line-height: 16px; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md);
+      border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, var(--surface-content)); }
+    .sp .status { margin: var(--space-3) 0 0; font-size: 12px; line-height: 16px; }
+    .sp .status.error { color: var(--danger); }
+    .sp .status:empty { display: none; }
+    .sp .buttons { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-5); flex-wrap: wrap; }
+    .sp .buttons .spacer { flex: 1; }
+    .sp a { color: var(--accent); }
+    .sp .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+    .sp .done { text-align: center; padding: var(--space-4) 0 0; }
+    .sp .done h1 { font-size: 18px; }
+  </style>
+</head>
+<body>
+  <main id="root" class="sp"></main>
+  <script src="support.js"></script>
+</body>
+</html>

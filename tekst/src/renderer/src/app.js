@@ -12,6 +12,11 @@ import { createSpellingProvider } from './spelling.js';
 
 const { t } = i18n;
 const api = window.tekst;
+// shared Dokumenti support (generated/support-settings.js): renderer errors go to the opt-in diagnostics (dropped in
+// the main process while they are off), usage counters by command id, the Settings "Diagnostics" section
+const support = window.DokumentiSupport;
+if (support) support.forwardErrors(api.invoke);
+const track = id => { if (support) support.track(api.invoke, id); };
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const $ = id => document.getElementById(id);
 
@@ -196,6 +201,7 @@ function makeButton({ id, iconName, label, tip, kbd, option, onClick, pressed, m
   b.addEventListener('click', (e) => {
     if (menu) { togglePopover(b, menu); return; }
     closePopover();
+    track('toolbar.' + id.replace(/^btn-/, ''));
     Promise.resolve(onClick(e)).catch(err => console.error('[tekst] action failed: ' + describe(err))).finally(focusEditor);
   });
   return wrap;
@@ -1213,6 +1219,8 @@ async function applySettings(s) {
 // ------------------------------------------------------------------ settings modal
 
 const settingsEl = $('settings');
+let diagSection = null; // the shared Diagnostics section, mounted on first open
+let updSection = null; // the shared Updates block (generated/update-settings.js), mounted on first open
 
 function renderSettings() {
   if (!settingsEl) return;
@@ -1225,6 +1233,10 @@ function renderSettings() {
     for (const l of i18n.LANGUAGES) sel.add(new Option(l.name, l.code));
   }
   sel.value = i18n.getLanguage();
+  const upd = $('settings-updates');
+  if (window.DokumentiUpdate && upd) { if (updSection) updSection.refresh(); else updSection = window.DokumentiUpdate.mountUpdates(upd, api.invoke); }
+  const diag = $('settings-diagnostics');
+  if (support && diag) { if (diagSection) diagSection.refresh(); else diagSection = support.mountDiagnostics(diag, api.invoke); }
 }
 
 function openSettings() {
@@ -1249,13 +1261,25 @@ settingsEl.addEventListener('mousedown', e => { if (e.target === settingsEl) clo
 
 const ALIGN = { alignLeft: 'left', alignCenter: 'center', alignRight: 'right', justify: 'justify' };
 
+// Usage ids for the diagnostics counters (never arguments or text): 'saveAs' -> 'file.save-as', 'bold' -> 'format.bold'.
+const COMMAND_AREA = {
+  save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file', settings: 'app', report: 'app', undo: 'edit', redo: 'edit',
+  find: 'edit', findReplace: 'edit', findNext: 'edit', findPrevious: 'edit', bold: 'format', italic: 'format',
+  underline: 'format', strikethrough: 'format', alignLeft: 'format', alignCenter: 'format', alignRight: 'format',
+  justify: 'format', bulletList: 'format', numberedList: 'format', subscript: 'format', superscript: 'format',
+  pageBreak: 'insert', link: 'insert', zoomIn: 'view', zoomOut: 'view', zoomReset: 'view', wordCount: 'review',
+};
+const usageId = cmd => COMMAND_AREA[cmd] && `${COMMAND_AREA[cmd]}.${cmd.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`;
+
 async function command(cmd) {
+  if (usageId(cmd)) track(usageId(cmd));
   switch (cmd) {
     case 'save': return save(false);
     case 'saveAs': return save(true);
     case 'print': return printDoc('print');
     case 'exportPdf': return printDoc('pdf');
     case 'settings': return openSettings();
+    case 'report': return api.invoke('support:open-feedback'); // the shared report window (support-main.js)
     case 'undo': case 'redo':
       return run(cmd);
     case 'bold': case 'italic': case 'underline': case 'strikethrough':
@@ -1329,7 +1353,7 @@ for (const btn of document.querySelectorAll('#filebar button[data-cmd]')) {
   btn.addEventListener('click', () => {
     const cmd = btn.dataset.cmd;
     if (cmd === 'new' || cmd === 'open') api.invoke('file', cmd);
-    else Promise.resolve(command(cmd)).finally(() => { if (cmd !== 'settings') focusEditor(); });
+    else Promise.resolve(command(cmd)).finally(() => { if (cmd !== 'settings' && cmd !== 'report') focusEditor(); });
   });
 }
 

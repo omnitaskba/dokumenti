@@ -64,6 +64,12 @@ function pickIdentity(output, teamId = DEFAULT_TEAM_ID, wanted = '') {
 }
 
 const dmgName = (appName, version, arch = 'arm64') => `${appName}-${version}-${arch}.dmg`;
+// The in-app updater's payload (Squirrel.Mac only installs ZIP updates; dokumenti-server's feed picks `*.zip` with the
+// arch token): the stapled .app itself at the top level of the archive.
+const zipName = (appName, version, arch = 'arm64') => `${appName}-${version}-${arch}.zip`;
+// ditto keeps symlinks (Frameworks/*/Versions/Current), modes and extended attributes, so the signature still verifies
+// after unpacking; --sequesterRsrc puts resource forks/xattrs in __MACOSX like the Finder; --keepParent stores App.app/.
+const updateZipArgs = (app, zip) => ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip];
 
 // Mach-O header: { filetype } for thin or fat (first slice) binaries, else null.
 const MH_EXECUTE = 2;
@@ -307,8 +313,9 @@ function notarise(sh, { file, auth, dryRun, label }) {
 // ---------- main flow ----------
 
 // Steps (each prints its command): preflight → package → sign the app inside-out → verify (codesign, hardened
-// runtime, architectures) → [zip with ditto → notarise the app → staple + validate the app] → DMG from the (stapled)
-// app → sign + verify the DMG → [notarise the DMG → staple + validate the DMG] → Gatekeeper checks → path, size, sha256.
+// runtime, architectures) → [zip with ditto → notarise the app → staple + validate the app] → update ZIP of the (stapled)
+// app for the in-app updater → DMG from the (stapled) app → sign + verify the DMG → [notarise the DMG → staple + validate
+// the DMG] → Gatekeeper checks → paths, sizes, sha256 of the DMG and the ZIP.
 async function run({ appName, version, root, entitlements, packageApp, argv = process.argv, exec = null, spawn = spawnSync, env = process.env }) {
   const dryRun = argv.includes('--dry-run');
   const skipNotarize = argv.includes('--skip-notarize');
@@ -373,7 +380,12 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
       sh('xcrun', ['stapler', 'validate', app], 'validating the app ticket');
     }
 
-    // 5. DMG from the (stapled) app
+    // 5. the in-app updater's ZIP (Squirrel.Mac) from the same signed, notarised and stapled app as the DMG
+    const updZip = path.join(dist, zipName(appName, version, arch));
+    sh('rm', ['-f', updZip], 'removing an old update ZIP');
+    sh('ditto', updateZipArgs(app, updZip), 'zipping the app for the in-app updater (Squirrel.Mac)');
+
+    // 6. DMG from the (stapled) app
     const dmg = path.join(dist, dmgName(appName, version, arch));
     const stage = path.join(dist, `.dmg-${appName}`);
     sh('rm', ['-rf', stage, dmg], 'cleaning the DMG staging folder');
@@ -385,7 +397,7 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
     sh('codesign', ['--force', '--sign', identity.hash, '--timestamp', dmg], 'signing the DMG');
     sh('codesign', ['--verify', '--strict', '--verbose=2', dmg], 'codesign verification of the DMG');
 
-    // 6. notarise + staple the DMG, Gatekeeper checks
+    // 7. notarise + staple the DMG, Gatekeeper checks
     if (skipNotarize) {
       console.log('release: --skip-notarize: not notarised. Gatekeeper check below is informational (expect "Unnotarized Developer ID").');
       sh('spctl', ['-a', '-t', 'exec', '-vv', app], 'Gatekeeper assessment of the app', { allowFail: true });
@@ -397,13 +409,16 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
       sh('spctl', ['-a', '-t', 'open', '--context', 'context:primary-signature', '-vv', dmg], 'Gatekeeper assessment of the DMG');
     }
 
-    // 7. result
-    if (dryRun) console.log(`[dry-run] would print ${dmg}, its size and sha256`);
+    // 8. result
+    if (dryRun) console.log(`[dry-run] would print ${dmg} and ${updZip}, their sizes and sha256`);
     else {
-      const bytes = fs.readFileSync(dmg);
-      const sha = crypto.createHash('sha256').update(bytes).digest('hex');
-      console.log(`\nrelease: ${skipNotarize ? 'signed (NOT notarised)' : 'signed + notarised + stapled (app and DMG)'}\n  ${dmg}\n  ${(bytes.length / 1048576).toFixed(1)} MB (${bytes.length} bytes)\n  sha256 ${sha}` +
+      const describe = f => {
+        const bytes = fs.readFileSync(f);
+        return `  ${f}\n    ${(bytes.length / 1048576).toFixed(1)} MB (${bytes.length} bytes)\n    sha256 ${crypto.createHash('sha256').update(bytes).digest('hex')}`;
+      };
+      console.log(`\nrelease: ${skipNotarize ? 'signed (NOT notarised)' : 'signed + notarised + stapled (app and DMG)'}\n${describe(dmg)}\n${describe(updZip)}  (update ZIP for the in-app updater)` +
         notarisations.map(n => `\n  notarisation ${n.what}: ${n.id} ${n.status}`).join(''));
+      console.log(`  publish: tag ${appName.toLowerCase()}-v${version}, upload both files (docs/RELEASING.md "Publishing")`);
     }
     return 0;
   } catch (e) {
@@ -413,7 +428,7 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
 }
 
 module.exports = {
-  run, preflight, notaryAuth, profileFix, parseIdentities, pickIdentity, signTargets, codesignArgs, dmgName, machO, archTargets,
+  run, preflight, notaryAuth, profileFix, parseIdentities, pickIdentity, signTargets, codesignArgs, dmgName, zipName, updateZipArgs, machO, archTargets,
   bundleMetadata, buildNumber, electronMinimumSystemVersion, DEFAULT_TEAM_ID, DEFAULT_PROFILE,
 };
 
@@ -446,6 +461,7 @@ async function selfTestFlow(assert) {
       if (cmd === 'lipo') return { status: 0, stdout: archs + '\n', stderr: '' };
       if (cmd === 'xcrun' && args[1] === 'submit') return { status: 0, stdout: JSON.stringify({ id: `id-${path.extname(args[2])}`, status: notary }), stderr: '' };
       if (cmd === 'hdiutil') fs.writeFileSync(args[args.length - 1], 'dmg');
+      if (cmd === 'ditto' && args.includes('--sequesterRsrc')) fs.writeFileSync(args[args.length - 1], 'zip');
       return { status: 0, stdout: '', stderr: '' };
     };
     const spawn = (cmd, args) => {
@@ -480,6 +496,7 @@ async function selfTestFlow(assert) {
     at(c, /^xcrun notarytool submit \S*notarize\.zip --keychain-profile dokumenti-notary --wait/),
     at(c, /^xcrun stapler staple \S*Fake\.app$/),
     at(c, /^xcrun stapler validate \S*Fake\.app$/),
+    at(c, /^ditto -c -k --sequesterRsrc --keepParent \S*Fake\.app \S*\/dist\/Fake-9\.9\.9-arm64\.zip$/),
     at(c, /^ditto \S*Fake\.app \S*\.dmg-Fake\/Fake\.app$/),
     at(c, /^hdiutil create/),
     at(c, /^codesign --force --sign B{40} --timestamp \S*Fake-9\.9\.9-arm64\.dmg$/),
@@ -495,28 +512,33 @@ async function selfTestFlow(assert) {
   assert.equal(c.filter(x => /notarytool submit/.test(x)).length, 2);
   assert.match(r.out, /notarisation app id-\.zip: Accepted/);
   assert.match(r.out, /sha256 [0-9a-f]{64}/);
+  assert.match(r.out, /Fake-9\.9\.9-arm64\.dmg\n.*\n    sha256 [0-9a-f]{64}\n.*Fake-9\.9\.9-arm64\.zip\n.*\n    sha256 [0-9a-f]{64}/);
+  assert.equal(c.filter(x => /--sequesterRsrc/.test(x)).length, 1);
+  assert.ok(!c.some(x => /notarytool submit \S*Fake-9\.9\.9-arm64\.zip/.test(x)), 'the update ZIP holds the stapled app; it is not submitted itself');
   assert.equal(r.packaged, 'arm64');
-  console.log('ok   release order: sign app → zip → notarise app → staple app → DMG → sign DMG → notarise DMG → staple DMG → spctl');
+  console.log('ok   release order: sign app → zip → notarise app → staple app → DMG → sign DMG → notarise DMG → staple DMG → spctl; update ZIP (ditto --sequesterRsrc --keepParent) of the stapled app before the DMG');
 
   // --skip-notarize: no notarytool / stapler at all, DMG still signed
   r = await scenario({ argv: ['--skip-notarize'] });
   assert.equal(r.code, 0, r.out);
   assert.ok(!r.calls.some(x => /notarytool|stapler|-notarize\.zip/.test(x)), r.calls.join('\n'));
   at(r.calls, /^codesign --force --sign B{40} --timestamp \S*\.dmg$/);
-  console.log('ok   --skip-notarize signs app + DMG without notarytool/stapler');
+  at(r.calls, /^ditto -c -k --sequesterRsrc --keepParent \S*Fake\.app \S*Fake-9\.9\.9-arm64\.zip$/);
+  console.log('ok   --skip-notarize signs app + DMG without notarytool/stapler (update ZIP still made)');
 
   // a rejected app notarisation stops before any DMG is made, and fetches the log
   r = await scenario({ argv: [], notary: 'Invalid' });
   assert.equal(r.code, 1);
   assert.ok(r.calls.some(x => /^xcrun notarytool log id-\.zip/.test(x)));
-  assert.ok(!r.calls.some(x => /^hdiutil/.test(x)));
-  console.log('ok   rejected notarisation: log fetched, no DMG');
+  assert.ok(!r.calls.some(x => /^hdiutil|--sequesterRsrc/.test(x)));
+  console.log('ok   rejected notarisation: log fetched, no update ZIP, no DMG');
 
   // --universal: packager arch universal, DMG named -universal, lipo must report both slices
   r = await scenario({ argv: ['--universal', '--skip-notarize'], archs: 'x86_64 arm64' });
   assert.equal(r.code, 0, r.out);
   assert.equal(r.packaged, 'universal');
   at(r.calls, /Fake-9\.9\.9-universal\.dmg$/);
+  at(r.calls, /--keepParent \S*Fake\.app \S*Fake-9\.9\.9-universal\.zip$/);
   r = await scenario({ argv: ['--universal', '--skip-notarize'], archs: 'arm64' });
   assert.equal(r.code, 1);
   assert.match(r.out, /expected arm64 x86_64/);
@@ -580,6 +602,8 @@ if (require.main === module && process.argv[2] === '--self-test') (async () => {
   // DMG naming
   assert.equal(dmgName('Tekst', '1.0.0'), 'Tekst-1.0.0-arm64.dmg');
   assert.equal(dmgName('Tabele', '2.1.3', 'x64'), 'Tabele-2.1.3-x64.dmg');
+  assert.equal(zipName('Tabele', '1.0.2', 'universal'), 'Tabele-1.0.2-universal.zip');
+  assert.deepEqual(updateZipArgs('/d/Tabele.app', '/d/T.zip'), ['-c', '-k', '--sequesterRsrc', '--keepParent', '/d/Tabele.app', '/d/T.zip']);
   // codesign arguments
   assert.deepEqual(codesignArgs({ path: '/a.dylib', entitlements: false }, 'ID', '/e.plist'), ['--force', '--sign', 'ID', '--timestamp', '--options', 'runtime', '/a.dylib']);
   assert.deepEqual(codesignArgs({ path: '/A.app', entitlements: true }, 'ID', '/e.plist').slice(-3), ['--entitlements', '/e.plist', '/A.app']);

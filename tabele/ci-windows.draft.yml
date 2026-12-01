@@ -1,0 +1,83 @@
+# DRAFT, not enabled. Tabele on a GitHub-hosted Windows runner: install, npm test, build the UNSIGNED Windows
+# package (portable zip) and the per-user NSIS installer, upload both as one artifact.
+#
+# Written for the monorepo layout, where the app is in tabele/ and the shared package in dokumenti-ui/ (Tabele's
+# scripts read ../dokumenti-ui). To enable: move this file to .github/workflows/tabele-windows.yml at the repository
+# root (GitHub only reads workflows from there) and push.
+#
+# The same build runs on a Mac (`npm run installer:win`); CI is the route that does not depend on the Mac.
+name: Tabele (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tabele/**'
+      - 'dokumenti-ui/**'
+      - '.github/workflows/tabele-windows.yml'
+  pull_request:
+    paths:
+      - 'tabele/**'
+      - 'dokumenti-ui/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tabele-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: tabele
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tabele/package-lock.json
+
+      # Electron's and electron-builder's downloads (Electron zip, NSIS, 7-Zip) between runs
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: electron-win-${{ hashFiles('tabele/package-lock.json') }}
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      # dist/Tabele-win32-x64/, dist/Tabele-<version>-win-x64.zip, dist/Tabele-<version>-win-x64-setup.exe
+      - name: Build the Windows package and installer (unsigned)
+        run: npm run installer:win
+
+      # The structural checks of the package (PE x64, icon, version info, app.asar, legal files, zip) are in npm test
+      # and run once the package exists.
+      - name: Check the package
+        run: npm test
+
+      # Experimental: the smoke test was written on macOS; it runs the packaged app on the runner's desktop.
+      - name: Smoke test (packaged app, experimental)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: .\dist\Tabele-win32-x64\Tabele.exe --smoke-test sample.xlsx | Out-Host
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tabele-windows-${{ github.sha }}
+          path: |
+            tabele/dist/Tabele-*-win-x64.zip
+            tabele/dist/Tabele-*-win-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 14

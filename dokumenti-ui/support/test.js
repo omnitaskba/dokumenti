@@ -1,0 +1,421 @@
+'use strict';
+// Self-test of the shared support module (plain Node, no Electron): `node support/test.js`.
+// Feedback validation and fallback URL, link allow-list, scrubbing, the diagnostics queue and batches (checked against
+// the stub's copy of the server rules), opt-out inertness, delete flow, strings parity, and one integration run of
+// both endpoints against the local stub server (127.0.0.1). Apps run it from their own tests too.
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const server = require('./support-server');
+const fb = require('./feedback-core');
+const diag = require('./diagnostics-core');
+const stubServer = require('./stub-server');
+const STRINGS = require('./support-strings.json');
+
+let passed = 0, failed = 0;
+const results = [];
+async function test(name, fn) {
+  try { await fn(); passed++; results.push('ok   ' + name); } catch (e) { failed++; results.push('FAIL ' + name + '\n     ' + (e && e.stack || e)); }
+}
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-support-test-'));
+let dirN = 0;
+function makeClient(extra = {}) {
+  const dir = path.join(tmpRoot, 'p' + (++dirN));
+  let st = extra.state || {};
+  const writes = [];
+  let clock = extra.now || Date.parse('2026-12-01T10:00:00Z');
+  const client = diag.createClient({
+    app: 'tekst', dir,
+    getState: () => st, setState: s => { st = s; writes.push(s); },
+    info: () => ({ appVersion: '1.0.1', build: '202612011000', os: 'macOS 15.1', arch: 'arm64', locale: 'bs' }),
+    allowNetwork: extra.allowNetwork !== undefined ? extra.allowNetwork : true,
+    env: extra.env || { DOKUMENTI_SERVER: 'http://127.0.0.1:9' },
+    fetchImpl: extra.fetchImpl,
+    now: () => clock,
+    scrub: { home: '/Users/jane', user: 'jane', appPaths: ['/Applications/Tekst.app/Contents/Resources/app.asar'] },
+  });
+  return { client, dir, state: () => st, writes, tick: ms => { clock += ms; } };
+}
+const fakeFetch = (answers, calls = []) => async (url, init) => {
+  calls.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+  const a = answers.length > 1 ? answers.shift() : answers[0];
+  if (a === 'network') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+  return { status: a.status, json: async () => a.body || { ok: a.status === 200 } };
+};
+
+(async () => {
+  // ------------------------------------------------------------------ strings
+  await test('strings: en and bs have identical key sets, non-empty values, same placeholders', () => {
+    assert.deepStrictEqual(Object.keys(STRINGS.bs).sort(), Object.keys(STRINGS.en).sort());
+    const ph = s => (s.match(/\{\w+\}/g) || []).sort().join();
+    for (const k of Object.keys(STRINGS.en)) {
+      assert.ok(STRINGS.en[k] && STRINGS.bs[k], 'empty ' + k);
+      assert.strictEqual(ph(STRINGS.bs[k]), ph(STRINGS.en[k]), k);
+    }
+    assert.strictEqual(STRINGS.en['menu.report'], 'Report a problem or request a feature…');
+    assert.match(STRINGS.bs['feedback.public'], /javna/);
+    assert.match(STRINGS.en['feedback.public'], /public issue on GitHub/);
+  });
+
+  // ------------------------------------------------------------------ feedback
+  await test('feedback: validation counts code points after the server normalisation', () => {
+    assert.ok(fb.validate({ type: 'problem', title: 'Abc', description: '0123456789' }).ok);
+    assert.deepStrictEqual(fb.validate({ type: 'problem', title: '  a\n\t b', description: '0123456789' }).ok, true); // "a b" = 3
+    assert.deepStrictEqual(fb.validate({ type: 'problem', title: ' a\u0000 ', description: '0123456789' }).errors.title, { code: 'short', min: 3 });
+    assert.ok(fb.validate({ type: 'request', title: '😀😀😀', description: 'čćžšđ'.repeat(2) }).ok); // 3 and 10 code points
+    assert.deepStrictEqual(fb.validate({ type: 'problem', title: 'x'.repeat(121), description: 'y'.repeat(10) }).errors.title, { code: 'long', max: 120 });
+    assert.deepStrictEqual(fb.validate({ type: 'problem', title: 'Abc', description: '  short  ' }).errors.description, { code: 'short', min: 10 });
+    assert.deepStrictEqual(fb.validate({ type: 'problem', title: 'Abc', description: 'y'.repeat(5001) }).errors.description, { code: 'long', max: 5000 });
+    assert.ok(fb.validate({ type: 'bug', title: 'Abc', description: 'y'.repeat(10) }).errors.type);
+  });
+
+  await test('feedback: payload per API.md, honeypot always empty, accepted by the server rules', () => {
+    const p = fb.buildPayload({ app: 'tekst', type: 'problem', title: ' Crash\u0007 when  saving ', description: '\r\nLine 1\r\nLine 2 long enough\n', appVersion: '1.0.1', os: 'macOS 15.1', locale: 'bs' });
+    assert.deepStrictEqual(Object.keys(p).sort(), ['app', 'appVersion', 'description', 'locale', 'os', 'title', 'type', 'website']);
+    assert.strictEqual(p.website, '');
+    assert.strictEqual(p.title, 'Crash when saving');
+    assert.strictEqual(p.description, 'Line 1\nLine 2 long enough');
+    assert.strictEqual(stubServer.checkFeedback(p), null);
+    assert.strictEqual(fb.buildPayload({ app: 'tabele', type: 'request', title: 'abc', description: 'x'.repeat(10), os: 'o'.repeat(200), locale: 'de' }).os.length, 80);
+    assert.throws(() => fb.buildPayload({ app: 'word', type: 'problem', title: 'abc', description: 'x'.repeat(10) }));
+    // every Dokumenti app is known, Skripta included
+    for (const app of ['tabele', 'tekst', 'prezentacije', 'skripta']) assert.ok(fb.APPS.includes(app), app);
+    assert.strictEqual(fb.buildPayload({ app: 'skripta', type: 'problem', title: 'abc', description: 'x'.repeat(10), appVersion: '1.0.0', os: 'macOS 15.1', locale: 'bs' }).app, 'skripta');
+    assert.ok(fb.fallbackUrl({ ...fb.buildPayload({ app: 'skripta', type: 'request', title: 'abc', description: 'x'.repeat(10) }), appName: 'Skripta' }).includes('Skripta'));
+  });
+
+  await test('feedback: outcome of the server answers', () => {
+    assert.deepStrictEqual(fb.outcome({ status: 200, json: { ok: true, number: 12, url: 'https://github.com/omnitaskba/dokumenti/issues/12' } }), { kind: 'ok', number: 12, url: 'https://github.com/omnitaskba/dokumenti/issues/12' });
+    assert.strictEqual(fb.outcome({ status: 200, json: { ok: true, number: 1, url: 'https://evil.example/x' } }).url, null);
+    assert.deepStrictEqual(fb.outcome({ status: 400, json: { ok: false, error: 'invalid', field: 'title' } }), { kind: 'invalid', field: 'title' });
+    assert.strictEqual(fb.outcome({ status: 429, json: null }).kind, 'rate_limited');
+    assert.strictEqual(fb.outcome({ status: 413, json: null }).kind, 'too_large');
+    for (const s of [0, 500, 502, 503]) assert.strictEqual(fb.outcome({ status: s, json: null }).kind, 'unavailable');
+  });
+
+  await test('feedback: browser fallback URL (encoding, labels, footer, length cap)', () => {
+    const p = { app: 'tekst', appName: 'Tekst', type: 'problem', title: 'Save & close #1 fails?', description: 'Ćevapi čćžšđ\nline 2 with = and & and 😀', appVersion: '1.0.1', os: 'macOS 15.1', locale: 'bs' };
+    const url = fb.fallbackUrl(p);
+    assert.ok(url.startsWith('https://github.com/omnitaskba/dokumenti/issues/new?title='));
+    const u = new URL(url);
+    assert.strictEqual(u.searchParams.get('title'), '[Tekst] Save & close #1 fails?');
+    assert.strictEqual(u.searchParams.get('labels'), 'problem,tekst');
+    const body = u.searchParams.get('body');
+    assert.ok(body.startsWith('Ćevapi čćžšđ\nline 2 with = and & and 😀'));
+    assert.match(body, /App: Tekst 1\.0\.1\nOS: macOS 15\.1\nLanguage: bs/);
+    assert.ok(!/[#&= ]/.test(url.split('?')[1].replace(/(^|&)(title|body|labels)=/g, '')), 'query values encoded');
+    const long = fb.fallbackUrl({ ...p, description: 'ž😀 '.repeat(1700) }); // ~5100 code points, much longer encoded
+    assert.ok(long.length <= 6000 && long.length > 5000, 'length ' + long.length);
+    const lb = new URL(long).searchParams.get('body'); // decodes: no broken surrogate pairs or escapes
+    assert.match(lb, /\[…shortened\]/);
+    assert.ok(!/\uFFFD/.test(lb));
+    assert.match(lb, /Language: bs/);
+  });
+
+  await test('feedback: OS description', () => {
+    assert.strictEqual(fb.osDescription('darwin', '15.1', '24.1.0'), 'macOS 15.1');
+    assert.strictEqual(fb.osDescription('win32', '10.0.22631', '10.0.22631'), 'Windows 11 (build 22631)');
+    assert.strictEqual(fb.osDescription('win32', '10.0.19045', '10.0.19045'), 'Windows 10 (build 19045)');
+    assert.strictEqual(fb.osDescription('linux', '', '6.8.0'), 'Linux 6.8.0');
+  });
+
+  // ------------------------------------------------------------------ links
+  await test('openExternal allow-list: https://github.com/ and the server privacy page only', () => {
+    const env = { DOKUMENTI_SERVER: '' };
+    const ok = ['https://github.com/omnitaskba/dokumenti/issues/12', 'https://github.com/omnitaskba/dokumenti/issues/new?title=a', 'https://dokumenti.omnitask.ba/privacy?lang=bs'];
+    const bad = ['http://github.com/x', 'https://github.com.evil.com/x', 'https://evil.com/https://github.com/', 'https://user@github.com/x', 'https://github.com:444/x',
+      'javascript:alert(1)', 'file:///etc/passwd', 'https://gist.github.com/x', 'https://dokumenti.omnitask.ba/admin', 'not a url', '', null];
+    for (const u of ok) assert.ok(server.isAllowedExternal(u, env), u);
+    for (const u of bad) assert.ok(!server.isAllowedExternal(u, env), String(u));
+    assert.ok(server.isAllowedExternal('http://127.0.0.1:8123/privacy?lang=en', { DOKUMENTI_SERVER: 'http://127.0.0.1:8123' }));
+    assert.strictEqual(server.privacyUrl('bs', env), 'https://dokumenti.omnitask.ba/privacy?lang=bs');
+    assert.strictEqual(server.privacyUrl('de', env), 'https://dokumenti.omnitask.ba/privacy?lang=en');
+    assert.strictEqual(server.serverBase({ DOKUMENTI_SERVER: 'http://127.0.0.1:8123/' }), 'http://127.0.0.1:8123');
+    assert.strictEqual(server.serverBase({ DOKUMENTI_SERVER: 'garbage' }), 'https://dokumenti.omnitask.ba');
+    assert.strictEqual(server.networkAllowed({ testMode: true, env: {} }), false);
+    assert.strictEqual(server.networkAllowed({ testMode: true, env: { DOKUMENTI_SERVER: 'http://127.0.0.1:1' } }), true);
+    assert.strictEqual(server.networkAllowed({ testMode: false, env: {} }), true);
+  });
+
+  // ------------------------------------------------------------------ scrubbing
+  await test('scrub: macOS and Windows paths, e-mails, user names, document names; code frames kept', () => {
+    const ctx = { home: '/Users/jane', user: 'jane', fullName: 'Jane Doe', appPaths: ['/Applications/Tekst.app/Contents/Resources/app.asar', 'C:\\Program Files\\Tabele\\resources\\app.asar'] };
+    const s = m => diag.scrub(m, ctx);
+    assert.strictEqual(s("ENOENT: no such file or directory, open '/Users/jane/Documents/Tajni plan.docx'"), "ENOENT: no such file or directory, open '<path>'");
+    assert.strictEqual(s('EACCES: permission denied, open /Users/jane/Desktop/report.xlsx'), 'EACCES: permission denied, open <path>');
+    assert.strictEqual(s('failed for /Volumes/Data/Klijenti/ugovor.pdf now'), 'failed for <path> now');
+    assert.strictEqual(s('open "C:\\Users\\Jane\\My Documents\\Budget 2026.xlsx" failed'), 'open "<path>" failed');
+    assert.strictEqual(s('open C:/Users/jane/Desktop/a.csv failed'), 'open <path> failed');
+    assert.strictEqual(s('at D:\\Work\\x.docx'), 'at <path>');
+    assert.strictEqual(s('mail jane.doe@example.com or x+y@firma.ba'), 'mail <email> or <email>');
+    assert.strictEqual(s('Cannot parse Ponuda.docx (line 3)'), 'Cannot parse <file> (line 3)');
+    assert.strictEqual(s('user jane cannot write; owner Jane Doe'), 'user <user> cannot write; owner <user>');
+    assert.ok(!/jane/i.test(s('/home/jane/x and /Users/bob/y and C:\\Users\\bob\\z')));
+    const stack = 'TypeError: Cannot read properties of undefined (reading \'cells\')\n' +
+      '    at Grid.render (/Applications/Tekst.app/Contents/Resources/app.asar/src/renderer/build/app.js:120:17)\n' +
+      '    at file:///Applications/Tekst.app/Contents/Resources/app.asar/src/main/main.js:44:3\n' +
+      '    at C:\\Program Files\\Tabele\\resources\\app.asar\\src\\main\\menu.js:9:1\n' +
+      '    at load (/Users/jane/dev/tekst/src/main/main.js:1:1)\n' +
+      '    at node:internal/process/task_queues:95:5';
+    const out = s(stack);
+    assert.strictEqual(out.split('\n')[0], "TypeError: Cannot read properties of undefined (reading 'cells')");
+    assert.match(out, /at Grid\.render \(src\/renderer\/build\/app\.js:120:17\)/);
+    assert.match(out, /at src\/main\/main\.js:44:3/);
+    assert.match(out, /at src\\main\\menu\.js:9:1/);
+    assert.match(out, /at load \(~\/dev\/tekst\/src\/main\/main\.js:1:1\)/);
+    assert.match(out, /node:internal\/process\/task_queues:95:5/);
+    assert.ok(!/jane|Applications|Program Files/i.test(out));
+  });
+
+  await test('scrub: error events are capped (name 100, message 500, stack 4000)', () => {
+    const e = diag.errorEvent('renderer', { name: 'N'.repeat(300), message: 'm'.repeat(2000), stack: 'x\n'.repeat(5000) }, {}, '2026-12-01T10:00:00.000Z');
+    assert.strictEqual(e.name.length, 100);
+    assert.strictEqual(e.message.length, 500);
+    assert.strictEqual(e.stack.length, 4000);
+    assert.strictEqual(e.process, 'renderer');
+    assert.ok(stubServer.eventOk(e));
+  });
+
+  await test('helpers: size buckets, error classes, formats, settings entry', () => {
+    assert.strictEqual(diag.sizeBucket(10), '<1MB');
+    assert.strictEqual(diag.sizeBucket(5 * 1024 * 1024), '1-10MB');
+    assert.strictEqual(diag.sizeBucket(11 * 1024 * 1024), '>10MB');
+    assert.strictEqual(diag.sizeBucket(undefined), undefined);
+    assert.strictEqual(diag.errorClassOf(Object.assign(new Error('open /Users/jane/a.docx'), { code: 'EACCES' })), 'EACCES');
+    assert.strictEqual(diag.errorClassOf(new TypeError('x')), 'TypeError');
+    assert.strictEqual(diag.errorClassOf('CorruptFile'), 'CorruptFile');
+    assert.strictEqual(diag.errorClassOf('has spaces and /paths'), 'Error');
+    assert.strictEqual(diag.formatOf('/Users/jane/Plan.DOCX'), 'docx');
+    assert.strictEqual(diag.formatOf('rtf'), 'rtf');
+    assert.strictEqual(diag.formatOf('.xlsx'), 'xlsx');
+    assert.strictEqual(diag.formatOf('.XLSX'), 'xlsx');
+    assert.strictEqual(diag.formatOf('xlsx'), 'xlsx');
+    assert.strictEqual(diag.formatOf('C:\\Users\\jane\\Budget.xlsx'), 'xlsx');
+    assert.strictEqual(diag.formatOf('.'), 'none');
+    assert.strictEqual(diag.formatOf(''), 'none');
+    assert.strictEqual(diag.formatOf('/x/noext'), 'none');
+    assert.deepStrictEqual(diag.sanitizeState(undefined), { asked: false, enabled: false, installId: null });
+    assert.deepStrictEqual(diag.sanitizeState({ asked: true, enabled: false, installId: '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b' }), { asked: true, enabled: false, installId: null });
+    for (let i = 0; i < 20; i++) assert.match(diag.newInstallId(), diag.UUID_RE);
+  });
+
+  // ------------------------------------------------------------------ the client
+  await test('diagnostics off: inert (no installId, no file, no queue, no network)', async () => {
+    const calls = [];
+    const { client, dir, state, writes } = makeClient({ fetchImpl: fakeFetch([{ status: 200 }], calls) });
+    client.start();
+    client.error('main', new Error('boom /Users/jane/a.docx'));
+    client.track('file.save');
+    client.file({ action: 'save', format: 'docx', ok: true, size: 10 });
+    client.persistNow();
+    assert.strictEqual(client.enabled(), false);
+    assert.deepStrictEqual(client.batches(), []);
+    assert.strictEqual(client.pending(), null);
+    assert.deepStrictEqual(await client.flush(), { skipped: 'off' });
+    assert.deepStrictEqual(await client.deleteData(), { ok: false, reason: 'off' });
+    assert.strictEqual(client._queue(), null);
+    assert.ok(!fs.existsSync(dir), 'nothing written');
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(writes.length, 0);
+    assert.strictEqual(state().installId, undefined);
+  });
+
+  await test('diagnostics: init() repairs a hand-edited entry and removes a stale queue', () => {
+    const c = makeClient({ state: { asked: true, enabled: true } });
+    c.client.init();
+    assert.match(c.state().installId, diag.UUID_RE);
+    const d = makeClient({ state: { asked: true, enabled: false } });
+    fs.mkdirSync(d.dir, { recursive: true });
+    fs.writeFileSync(path.join(d.dir, diag.QUEUE_FILE), '{}');
+    d.client.init();
+    assert.ok(!fs.existsSync(path.join(d.dir, diag.QUEUE_FILE)));
+  });
+
+  await test('diagnostics: opt-in creates a UUID v4; batches conform to API.md; usage summed into one event', async () => {
+    const { client, state } = makeClient();
+    client.optIn();
+    assert.match(state().installId, diag.UUID_RE);
+    assert.deepStrictEqual({ asked: state().asked, enabled: state().enabled }, { asked: true, enabled: true });
+    for (let i = 0; i < 3; i++) client.track('file.save');
+    client.track('format.bold');
+    client.track('Not Valid!');
+    client.track('x'.repeat(61));
+    client.file({ action: 'open', format: '/Users/jane/Ugovor.DOCX', ok: true, size: 2 * 1024 * 1024 });
+    client.file({ action: 'save', format: 'docx', ok: false, error: Object.assign(new Error('EACCES: /Users/jane/a.docx'), { code: 'EACCES' }), size: 100 });
+    client.error('renderer', { name: 'TypeError', message: 'x of /Users/jane/Plan.docx', stack: 'TypeError: x\n    at f (src/a.js:1:2)' });
+    const b = client.batches();
+    assert.strictEqual(b.length, 1);
+    const env = b[0].body;
+    assert.deepStrictEqual(Object.keys(env), ['schema', 'installId', 'app', 'appVersion', 'build', 'os', 'arch', 'locale', 'events']);
+    assert.deepStrictEqual([env.schema, env.app, env.appVersion, env.os, env.arch, env.locale], [1, 'tekst', '1.0.1', 'macOS 15.1', 'arm64', 'bs']);
+    const r = stubServer.checkDiagnostics(env);
+    assert.deepStrictEqual(r, { accepted: 5, dropped: 0 });
+    assert.deepStrictEqual(env.events.map(e => e.kind), ['usage', 'start', 'file', 'file', 'error']);
+    assert.deepStrictEqual(env.events[0].counts, { 'file.save': 3, 'format.bold': 1 });
+    assert.deepStrictEqual(env.events[2], { kind: 'file', t: '2026-12-01T10:00:00.000Z', action: 'open', format: 'docx', ok: true, sizeBucket: '1-10MB' });
+    assert.deepStrictEqual(env.events[3], { kind: 'file', t: '2026-12-01T10:00:00.000Z', action: 'save', format: 'docx', ok: false, errorClass: 'EACCES', sizeBucket: '<1MB' });
+    assert.strictEqual(env.events[4].message, 'x of <path>');
+    for (const e of env.events) assert.ok(!('_q' in e));
+    assert.ok(!/jane|Ugovor|Plan/.test(JSON.stringify(env)));
+    const p = client.pending();
+    assert.deepStrictEqual(p.batch, env);
+  });
+
+  await test('diagnostics: errors deduplicated and at most 20 per session; batches ≤ 50 events and ≤ 64 KB', () => {
+    const { client } = makeClient();
+    client.optIn();
+    for (let i = 0; i < 3; i++) client.error('main', { name: 'E', message: 'same', stack: 'E: same\n    at a (src/x.js:1:1)' });
+    for (let i = 0; i < 40; i++) client.error('main', { name: 'E', message: 'different ' + i, stack: ('E\n' + '    at f (src/very/long/path.js:1:1)\n'.repeat(200)) });
+    assert.strictEqual(client._queue().events.filter(e => e.kind === 'error').length, 20);
+    for (let i = 0; i < 120; i++) client.file({ action: 'open', format: 'docx', ok: true });
+    const bs = client.batches();
+    let total = 0;
+    for (const b of bs) {
+      assert.ok(b.body.events.length <= 50);
+      assert.ok(Buffer.byteLength(JSON.stringify(b.body)) <= 64 * 1024, 'bytes');
+      assert.ok(!stubServer.checkDiagnostics(b.body).field);
+      total += b.body.events.length;
+    }
+    assert.strictEqual(total, 141); // start + 20 errors + 120 file
+  });
+
+  await test('diagnostics: queue bounded (200 events, 256 KB, 30 days), persisted and reloaded', () => {
+    const { client, dir, tick } = makeClient();
+    client.optIn();
+    for (let i = 0; i < 250; i++) client.file({ action: 'save', format: 'docx', ok: true });
+    assert.strictEqual(client._queue().events.length, 200);
+    client.persistNow();
+    const file = path.join(dir, diag.QUEUE_FILE);
+    assert.ok(fs.statSync(file).size <= 256 * 1024);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.strictEqual(saved.events.length, 200);
+    assert.ok(saved.events.every(e => !('_q' in e)));
+    // bytes: 20 large errors (≈4.6 KB each) cannot exceed 256 KB with the rest; oldest dropped first
+    const big = makeClient();
+    big.client.optIn();
+    for (let i = 0; i < 200; i++) big.client.file({ action: 'save', format: 'docx', ok: true });
+    for (let i = 0; i < 20; i++) big.client.error('main', { name: 'E' + i, message: 'm'.repeat(500), stack: 's'.repeat(4000) });
+    big.client.persistNow();
+    assert.ok(fs.statSync(path.join(big.dir, diag.QUEUE_FILE)).size <= 256 * 1024);
+    assert.strictEqual(big.client._queue().events.filter(e => e.kind === 'error').length, 20, 'newest kept');
+    tick(31 * 24 * 3600 * 1000);
+    assert.strictEqual(client.batches().length, 0, 'older than 30 days dropped');
+  });
+
+  await test('diagnostics: flush — 200 removes, 429/5xx/network keep with backoff, 413 splits, 400 drops', async () => {
+    const calls = [];
+    const answers = [{ status: 503 }];
+    const c = makeClient({ fetchImpl: fakeFetch(answers, calls) });
+    c.client.optIn();
+    for (let i = 0; i < 60; i++) c.client.file({ action: 'open', format: 'docx', ok: true });
+    let r = await c.client.flush();
+    assert.strictEqual(r.sent, 0);
+    assert.strictEqual(c.client._queue().events.length, 61);
+    assert.deepStrictEqual(await c.client.flush(), { skipped: 'backoff' });
+    assert.strictEqual(calls.length, 1);
+    c.tick(10 * 60 * 1000 + 1);
+    answers.splice(0, answers.length, 'network');
+    await c.client.flush();
+    assert.strictEqual(c.client._backoff().failures, 2);
+    assert.ok(c.client._backoff().backoffUntil - Date.parse('2026-12-01T10:10:00.001Z') === 20 * 60 * 1000);
+    c.tick(20 * 60 * 1000 + 1);
+    answers.splice(0, answers.length, { status: 413 }, { status: 200 });
+    r = await c.client.flush({ maxBatches: 3 });
+    assert.strictEqual(calls[3].body.events.length, 25, 'split after 413'); // 50 -> 25
+    assert.ok(r.sent >= 2);
+    answers.splice(0, answers.length, { status: 400, body: { ok: false, error: 'invalid', field: 'os' } });
+    await c.client.flush({ maxBatches: 10 });
+    assert.strictEqual(c.client.batches().length, 0, 'queue empty');
+    assert.strictEqual(c.client._backoff().failures, 0);
+    assert.ok(calls.every(x => x.url === 'http://127.0.0.1:9/api/diagnostics' && x.method === 'POST'));
+  });
+
+  await test('diagnostics: opt-out stops everything and deletes the queue; delete flow regenerates the id', async () => {
+    const calls = [];
+    const answers = [{ status: 503 }];
+    const c = makeClient({ fetchImpl: fakeFetch(answers, calls) });
+    c.client.optIn();
+    const id1 = c.state().installId;
+    c.client.track('file.save');
+    c.client.persistNow();
+    const file = path.join(c.dir, diag.QUEUE_FILE);
+    assert.ok(fs.existsSync(file));
+    let r = await c.client.deleteData();
+    assert.deepStrictEqual(r, { ok: false, reason: 'unavailable', status: 503 });
+    assert.strictEqual(c.state().installId, id1, 'kept on failure');
+    answers.splice(0, answers.length, { status: 200 });
+    r = await c.client.deleteData();
+    assert.deepStrictEqual(r, { ok: true });
+    assert.strictEqual(calls[1].method, 'DELETE');
+    assert.strictEqual(calls[1].url, 'http://127.0.0.1:9/api/diagnostics/' + id1);
+    assert.match(c.state().installId, diag.UUID_RE);
+    assert.notStrictEqual(c.state().installId, id1);
+    assert.ok(!fs.existsSync(file), 'queue cleared');
+    assert.strictEqual(c.client.batches().length, 0);
+    c.client.track('file.save');
+    c.client.persistNow();
+    c.client.optOut();
+    assert.deepStrictEqual(c.state(), { asked: true, enabled: false, installId: null });
+    assert.ok(!fs.existsSync(file));
+    c.client.track('file.save');
+    c.client.persistNow();
+    assert.ok(!fs.existsSync(file), 'nothing written after opt-out');
+    // no network allowed (test mode without DOKUMENTI_SERVER): nothing sent
+    const n = makeClient({ allowNetwork: false, fetchImpl: fakeFetch([{ status: 200 }], calls) });
+    n.client.optIn();
+    assert.deepStrictEqual(await n.client.flush(), { skipped: 'network' });
+    assert.deepStrictEqual(await n.client.deleteData(), { ok: false, reason: 'network' });
+  });
+
+  // ------------------------------------------------------------------ integration: real fetch against the stub
+  await test('integration: feedback and diagnostics against the local stub server', async () => {
+    const stub = await stubServer.start();
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const base = server.serverBase(env);
+      const payload = fb.buildPayload({ app: 'tekst', type: 'request', title: 'Dark mode', description: 'Please add a dark mode, čćž.', appVersion: '1.0.1', os: 'macOS 15.1', locale: 'bs' });
+      let o = fb.outcome(await server.request('POST', base + '/api/feedback', payload));
+      assert.deepStrictEqual(o, { kind: 'ok', number: 101, url: 'https://github.com/omnitaskba/dokumenti/issues/101' });
+      assert.strictEqual(stub.requests[0].contentType, 'application/json');
+      assert.deepStrictEqual(stub.requests[0].body, payload);
+      stub.next.feedback = 429;
+      assert.strictEqual(fb.outcome(await server.request('POST', base + '/api/feedback', payload)).kind, 'rate_limited');
+      stub.next.feedback = 502;
+      assert.strictEqual(fb.outcome(await server.request('POST', base + '/api/feedback', payload)).kind, 'unavailable');
+      assert.strictEqual(fb.outcome(await server.request('POST', base + '/api/feedback', { ...payload, title: 'x' })).field, 'title');
+      // the stub (like the server) accepts Skripta and still rejects an unknown app
+      assert.strictEqual(fb.outcome(await server.request('POST', base + '/api/feedback', { ...payload, app: 'skripta' })).kind, 'ok');
+      assert.strictEqual(fb.outcome(await server.request('POST', base + '/api/feedback', { ...payload, app: 'word' })).kind, 'invalid');
+      // timeout and refused connection
+      o = fb.outcome(await server.request('POST', 'http://127.0.0.1:9/api/feedback', payload, { timeoutMs: 2000 }));
+      assert.strictEqual(o.kind, 'unavailable');
+
+      const c = makeClient({ env, fetchImpl: undefined });
+      c.client.optIn();
+      c.client.track('file.save');
+      c.client.file({ action: 'save', format: 'docx', ok: true, size: 5 });
+      c.client.error('main', new RangeError('bad /Users/jane/x.docx'));
+      const before = stub.requests.length;
+      const r = await c.client.flush();
+      assert.deepStrictEqual(r, { sent: 1 });
+      const req = stub.requests[before];
+      assert.strictEqual(req.path, '/api/diagnostics');
+      assert.deepStrictEqual(stubServer.checkDiagnostics(req.body), { accepted: 4, dropped: 0 });
+      assert.ok(!/jane/.test(JSON.stringify(req.body)));
+      assert.strictEqual(c.client.batches().length, 0);
+      const id = c.state().installId;
+      assert.deepStrictEqual(await c.client.deleteData(), { ok: true });
+      assert.strictEqual(stub.requests[stub.requests.length - 1].path, '/api/diagnostics/' + id);
+      assert.strictEqual(stub.requests[stub.requests.length - 1].method, 'DELETE');
+      assert.notStrictEqual(c.state().installId, id);
+    } finally { await stub.close(); }
+  });
+
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  console.log(results.join('\n'));
+  console.log(`support self-test: ${passed} passed, ${failed} failed`);
+  if (require.main === module) process.exit(failed ? 1 : 0);
+  module.exports.result = { passed, failed };
+})();

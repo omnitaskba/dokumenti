@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld('dokumentiAbout', {
   text: kind => ipcRenderer.invoke('about:text', kind),
   open: kind => ipcRenderer.invoke('about:open', kind),
   fit: height => ipcRenderer.invoke('about:fit', height),
+  report: () => ipcRenderer.invoke('about:report'),
   onChanged: fn => ipcRenderer.on('about:changed', () => fn()),
 });

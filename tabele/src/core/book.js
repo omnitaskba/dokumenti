@@ -566,8 +566,9 @@ class Book {
     return skipped ? rows : null;
   }
 
-  /** Tab-separated display text of a range, for the clipboard (`rows`: only these rows, see copyRows). */
-  getRangeTSV(si, r0, c0, r1, c1, rows = null) {
+  /** Tab-separated display text of a range, for the clipboard (`rows`: only these rows, see copyRows).
+   *  `eol`: row separator ('\r\n' on Windows, where Excel and Notepad expect it). */
+  getRangeTSV(si, r0, c0, r1, c1, rows = null, eol = '\n') {
     const ws = this._ws(si);
     const lines = [];
     const list = rows || Array.from({ length: r1 - r0 + 1 }, (_, i) => r0 + i);
@@ -581,7 +582,7 @@ class Book {
       }
       lines.push(parts.join('\t'));
     }
-    return lines.join('\n');
+    return lines.join(eol);
   }
 
   // ------------------------------------------------------------ writing

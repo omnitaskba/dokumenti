@@ -1,0 +1,220 @@
+'use strict';
+// Dokumenti in-app updater, the pure parts (plain Node, no Electron; shared, copied into each app's src/main/generated/
+// by its scripts/sync-ui.js): the server answer (dokumenti/server/API.md §4) parsed and validated, URL rules, semver
+// comparison, the check schedule, the prompt policy (skipped version, once per version per day), the settings state,
+// the macOS signature check, and the state machine of the update window. Unit-tested by update/test.js.
+// support-server.js sits next to this file in the apps' generated/ folders, and in ../support/ in dokumenti-ui
+const server = (() => { try { return require('./support-server'); } catch (e) { return require('../support/support-server'); } })();
+
+const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta'];
+const FIRST_CHECK_MS = 20 * 1000;
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+const PROMPT_AGAIN_MS = 24 * 60 * 60 * 1000;
+const NOTES_MAX = 4000;
+const SEMVER_RE = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+// ---------------------------------------------------------------- versions
+
+function parseSemver(v) {
+  const m = SEMVER_RE.exec(String(v == null ? '' : v));
+  if (!m) return null;
+  return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ? m[4].split('.') : [] };
+}
+
+// -1 / 0 / 1 by semver precedence (build metadata ignored); null when either is not a version
+function compareSemver(a, b) {
+  const x = parseSemver(a), y = parseSemver(b);
+  if (!x || !y) return null;
+  for (const k of ['major', 'minor', 'patch']) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1;
+  if (!x.pre.length || !y.pre.length) return x.pre.length === y.pre.length ? 0 : x.pre.length ? -1 : 1;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i], q = y.pre[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    const pn = /^\d+$/.test(p), qn = /^\d+$/.test(q);
+    if (pn && qn) { if (+p !== +q) return +p < +q ? -1 : 1; continue; }
+    if (pn !== qn) return pn ? -1 : 1;
+    if (p !== q) return p < q ? -1 : 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- URLs
+
+// The check request: only app, version, platform and arch (API.md §4); nothing else is sent.
+function checkUrl({ app, version, platform, arch }, env = process.env) {
+  if (!APPS.includes(app)) throw new Error('unknown app ' + app);
+  if (!parseSemver(version)) throw new Error('not a version: ' + version);
+  const q = new URLSearchParams({ version: String(version), platform: platform === 'win32' ? 'win32' : 'darwin', arch: arch === 'x64' ? 'x64' : 'arm64' });
+  return `${server.serverBase(env)}/api/updates/${app}?${q}`;
+}
+
+// The Squirrel feed must be the configured server's own endpoint 5 for this app (never a URL from elsewhere).
+function isAllowedFeed(url, app, env = process.env) {
+  let u, base;
+  try { u = new URL(String(url)); base = new URL(server.serverBase(env)); } catch (e) { return false; }
+  if (u.username || u.password || u.origin !== base.origin) return false;
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname))) return false;
+  return u.pathname === `/api/updates/${app}/squirrel`;
+}
+
+// ---------------------------------------------------------------- the server answer
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+function cleanNotes(s) {
+  if (typeof s !== 'string') return '';
+  const t = s.replace(/\r\n?/g, '\n').replace(CONTROL, '').trim();
+  const cps = [...t];
+  return cps.length > NOTES_MAX ? cps.slice(0, NOTES_MAX - 1).join('') + '…' : t;
+}
+
+// -> { ok: true, update: false, latest } | { ok: true, update: true, latest, notes, published, page, download, auto }
+//    | { ok: false, reason: 'network' | 'rate_limited' | 'server' | 'invalid' }.
+// `r` is support-server.request()'s { status, json }. Anything malformed is 'invalid' (ignored by the caller); URLs
+// outside the release prefixes are dropped (null) rather than trusted; an update that is not newer than `current` is no
+// update.
+function parseResponse(r, { app, current, platform }, env = process.env) {
+  if (!r || typeof r !== 'object') return { ok: false, reason: 'invalid' };
+  if (r.status === 0) return { ok: false, reason: 'network' };
+  if (r.status === 429) return { ok: false, reason: 'rate_limited' };
+  if (r.status >= 500) return { ok: false, reason: 'server' };
+  const j = r.json;
+  if (r.status !== 200 || !j || typeof j !== 'object' || Array.isArray(j) || j.ok !== true || typeof j.update !== 'boolean') return { ok: false, reason: 'invalid' };
+  const latest = typeof j.latest === 'string' && parseSemver(j.latest) ? j.latest : null;
+  if (!j.update) return { ok: true, update: false, latest };
+  if (!latest || compareSemver(latest, current) === null) return { ok: false, reason: 'invalid' };
+  if (compareSemver(latest, current) !== 1) return { ok: true, update: false, latest };
+  const page = server.isReleaseUrl(j.page, 'page') ? String(j.page) : null;
+  const download = server.isReleaseUrl(j.download, 'download') ? String(j.download) : null;
+  let auto = null;
+  const a = j.auto;
+  if (a && typeof a === 'object' && !Array.isArray(a)) {
+    if (a.kind === 'squirrel-mac' && platform === 'darwin' && isAllowedFeed(a.feed, app, env)) auto = { kind: 'squirrel-mac', feed: String(a.feed) };
+    else if (a.kind === 'installer' && platform === 'win32' && server.isReleaseUrl(a.url, 'download') && /\.exe$/i.test(new URL(a.url).pathname)) {
+      auto = {
+        kind: 'installer', url: String(a.url),
+        sha256: typeof a.sha256 === 'string' && /^[0-9a-f]{64}$/.test(a.sha256) ? a.sha256 : null,
+        size: Number.isSafeInteger(a.size) && a.size > 0 ? a.size : null,
+      };
+    }
+  }
+  const published = typeof j.published === 'string' && Number.isFinite(Date.parse(j.published)) ? j.published : null;
+  if (!download && !page && !auto) return { ok: false, reason: 'invalid' }; // nothing the user could do with it
+  return { ok: true, update: true, latest, notes: cleanNotes(j.notes), published, page, download, auto };
+}
+
+// ---------------------------------------------------------------- settings state
+
+// settings.json "updates": { auto: boolean (check automatically, default on), skipped: version | null,
+// prompted: { version, at } | null (last automatic prompt) }
+function sanitizeState(s) {
+  const o = s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  const p = o.prompted && typeof o.prompted === 'object' ? o.prompted : null;
+  return {
+    auto: typeof o.auto === 'boolean' ? o.auto : true,
+    skipped: typeof o.skipped === 'string' && parseSemver(o.skipped) ? o.skipped : null,
+    prompted: p && typeof p.version === 'string' && parseSemver(p.version) && Number.isFinite(p.at) && p.at > 0 ? { version: p.version, at: p.at } : null,
+  };
+}
+
+// Automatic checks only: not for a skipped version, and at most once per version per day. A manual check always shows.
+function shouldPrompt(state, latest, now) {
+  const s = sanitizeState(state);
+  if (s.skipped && s.skipped === latest) return false;
+  if (s.prompted && s.prompted.version === latest && now - s.prompted.at < PROMPT_AGAIN_MS && now >= s.prompted.at) return false;
+  return true;
+}
+
+// ---------------------------------------------------------------- schedule
+
+// First check FIRST_CHECK_MS after start(), then every CHECK_EVERY_MS. `enabled()` is read at each tick (the Settings
+// switch), `check()` may be async; timers are injected for tests. stop() cancels.
+function createScheduler({ check, enabled, setTimer = setTimeout, clearTimer = clearTimeout, first = FIRST_CHECK_MS, every = CHECK_EVERY_MS }) {
+  let timer = null, running = false, stopped = true;
+  const arm = ms => {
+    timer = setTimer(tick, ms);
+    if (timer && timer.unref) timer.unref();
+  };
+  async function tick() {
+    timer = null;
+    if (stopped) return;
+    if (enabled() && !running) {
+      running = true;
+      try { await check(); } catch (e) { /* the next tick tries again */ } finally { running = false; }
+    }
+    if (!stopped) arm(every);
+  }
+  return {
+    start() { if (!stopped) return; stopped = false; arm(first); },
+    stop() { stopped = true; if (timer) clearTimer(timer); timer = null; },
+    active: () => !stopped,
+  };
+}
+
+// ---------------------------------------------------------------- macOS signature
+
+// `codesign -dv --verbose=2 <App.app>` (stderr) -> 'developer-id' | 'adhoc' | 'other' | 'unsigned'.
+// Squirrel.Mac checks the update against the running app's designated requirement, so only a Developer ID app updates.
+function signatureKind(output, teamId) {
+  const s = String(output || '');
+  if (/not signed at all/i.test(s)) return 'unsigned';
+  if (/Signature=adhoc/.test(s)) return 'adhoc';
+  const m = /^Authority=Developer ID Application: .*\(([A-Z0-9]{10})\)\s*$/m.exec(s);
+  if (m && (!teamId || m[1] === teamId) && /^TeamIdentifier=[A-Z0-9]{10}\s*$/m.test(s)) return 'developer-id';
+  return 'other';
+}
+
+// ---------------------------------------------------------------- the update window
+
+// state: { view, ... }. Views: checking | uptodate | error | available | downloading | ready | installing | deferred | failed.
+// Events: { type: 'check' } | { type: 'result', res, current, canAuto } | { type: 'install' } | { type: 'progress', percent }
+//   | { type: 'downloaded' } | { type: 'saving' } | { type: 'saveFailed', errors } | { type: 'failed', message }
+// Unknown events or events that make no sense in a view leave the state as it is.
+function transition(state, ev) {
+  const st = state || { view: 'idle' };
+  switch (ev && ev.type) {
+    case 'check':
+      return ['downloading', 'ready', 'installing'].includes(st.view) ? st : { view: 'checking' };
+    case 'result': {
+      const r = ev.res || {};
+      if (['downloading', 'ready', 'installing'].includes(st.view)) return st;
+      if (!r.ok) return { view: 'error', reason: r.reason || 'invalid' };
+      if (!r.update) return { view: 'uptodate', current: ev.current, latest: r.latest || ev.current };
+      return { view: 'available', current: ev.current, latest: r.latest, notes: r.notes || '', published: r.published || null,
+        download: r.download || r.page || null, auto: r.auto || null, canAuto: !!ev.canAuto };
+    }
+    case 'install':
+      return st.view === 'available' && st.canAuto ? { ...st, view: 'downloading', percent: null } : st;
+    case 'progress':
+      return st.view === 'downloading' ? { ...st, percent: Number.isFinite(ev.percent) ? Math.max(0, Math.min(100, Math.round(ev.percent))) : null } : st;
+    case 'downloaded':
+      return st.view === 'downloading' ? { ...st, view: 'ready' } : st;
+    case 'saving':
+      return st.view === 'ready' ? { ...st, view: 'installing' } : st;
+    case 'saveFailed':
+      return ['ready', 'installing'].includes(st.view) ? { ...st, view: 'deferred', errors: (ev.errors || []).slice(0, 5) } : st;
+    case 'failed':
+      return ['available', 'downloading', 'ready', 'installing'].includes(st.view) ? { ...st, view: 'failed', message: String(ev.message || '').slice(0, 300) } : st;
+    default:
+      return st;
+  }
+}
+
+// Buttons shown per view (ids, in order); the renderer only draws these.
+function buttons(st) {
+  switch (st && st.view) {
+    case 'available': return [...(st.canAuto ? ['install'] : []), ...(st.download ? ['download'] : []), 'later', 'skip'];
+    case 'downloading': return ['hide'];
+    case 'failed': return [...(st.download ? ['download'] : []), 'close'];
+    case 'checking': return ['close'];
+    case 'ready': case 'installing': return [];
+    default: return ['ok'];
+  }
+}
+
+module.exports = {
+  APPS, FIRST_CHECK_MS, CHECK_EVERY_MS, PROMPT_AGAIN_MS, NOTES_MAX,
+  parseSemver, compareSemver, checkUrl, isAllowedFeed, cleanNotes, parseResponse, sanitizeState, shouldPrompt,
+  createScheduler, signatureKind, transition, buttons,
+};

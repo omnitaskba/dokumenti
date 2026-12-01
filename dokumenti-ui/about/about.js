@@ -27,10 +27,12 @@
       <div class="about__buttons">
         <button type="button" class="dk-btn" id="about-open-licence">${esc(i.s.licenceButton)}</button>
         <button type="button" class="dk-btn" id="about-open-notices">${esc(i.s.noticesButton)}</button>
-      </div>
+      </div>${i.s.reportButton ? `
+      <div class="about__buttons"><button type="button" class="dk-btn" id="about-report">${esc(i.s.reportButton)}</button></div>` : ''}
     </div>`;
     root.querySelector('#about-open-licence').addEventListener('click', () => api.open('licence'));
     root.querySelector('#about-open-notices').addEventListener('click', () => api.open('notices'));
+    if (i.s.reportButton) root.querySelector('#about-report').addEventListener('click', () => api.report());
     api.fit(Math.ceil(root.getBoundingClientRect().height));
     document.body.dataset.ready = '1';
   }

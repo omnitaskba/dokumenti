@@ -49,9 +49,9 @@ both ways to create the profile.
 ## Release commands
 
 ```sh
-cd ../tabele && npm run release          # dist/Tabele-<version>-arm64.dmg
-cd ../tekst  && npm run release          # dist/Tekst-<version>-arm64.dmg
-npm run release -- --universal           # dist/<App>-<version>-universal.dmg (arm64 + x86_64, about 1.8x the size)
+cd ../tabele && npm run release          # dist/Tabele-<version>-arm64.dmg + dist/Tabele-<version>-arm64.zip
+cd ../tekst  && npm run release          # dist/Tekst-<version>-arm64.dmg + dist/Tekst-<version>-arm64.zip
+npm run release -- --universal           # dist/<App>-<version>-universal.dmg + .zip (arm64 + x86_64, about 1.8x the size)
 npm run release -- --skip-notarize       # sign + DMG only, no upload (for testing the signed app)
 npm run release -- --dry-run             # print every command against the bundle already in dist/
 ```
@@ -79,11 +79,42 @@ REFUSES to build (see "Licences" below).
    and Electron Framework (`arm64`, or `arm64 x86_64` for `--universal`).
 5. **Notarise the app**: `ditto -c -k --keepParent` → `notarytool submit --wait` → on anything but Accepted the
    notarisation log is printed and the release stops → `stapler staple` + `stapler validate` on the app.
-6. **DMG** built from the stapled app (so the copy users drag out opens offline), signed and verified.
-7. **Notarise the DMG** → staple + validate it.
-8. **Gatekeeper**: `spctl -a -t exec -vv` on the app (expect `source=Notarized Developer ID`) and
+6. **Update ZIP** for the in-app updater: `ditto -c -k --sequesterRsrc --keepParent <App>.app
+   dist/<App>-<version>-<arm64|universal>.zip`, from the same signed, notarised and stapled app. Squirrel.Mac (Electron's
+   `autoUpdater` on macOS) only installs ZIP updates, unpacks them with `ditto -x -k` and checks the unpacked app against
+   the installed app's designated requirement (same Developer ID team), so the archive must hold `<App>.app` itself at
+   the top level with its symlinks intact. Checked by hand on 1 Dec 2026 with the notarised universal Tabele 1.0.1: the
+   unpacked copy passes `codesign --verify --deep --strict` against the team requirement, `stapler validate` and
+   `spctl` (`source=Notarized Developer ID`). The ZIP is not submitted to the notary itself (it carries the stapled app).
+7. **DMG** built from the stapled app (so the copy users drag out opens offline), signed and verified.
+8. **Notarise the DMG** → staple + validate it.
+9. **Gatekeeper**: `spctl -a -t exec -vv` on the app (expect `source=Notarized Developer ID`) and
    `spctl -a -t open --context context:primary-signature -vv` on the DMG.
-9. Prints the DMG path, size, sha256 and the notarisation submission IDs.
+10. Prints the DMG's and the ZIP's path, size and sha256, and the notarisation submission IDs.
+
+## Publishing (GitHub release, read by the update server)
+
+dokumenti-server (`dokumenti/server/API.md`, "Update feed") offers a release to the apps' in-app updater. Its rules
+decide the names:
+
+- [ ] **Tag** `<app>-v<semver>` on `omnitaskba/dokumenti`, e.g. `tabele-v1.0.2` (lower-case app, no other tag form; not
+      a draft, not a prerelease — both are ignored).
+- [ ] **Upload the `.dmg` AND the `.zip`** from `dist/` with their names unchanged (`Tabele-1.0.2-universal.dmg`,
+      `Tabele-1.0.2-universal.zip`; the `-universal` / `-arm64` token decides which Macs get it). Without the `.zip`
+      the app only offers "Download…" (no "Install and Restart"); without the `.dmg` macOS clients are not offered
+      the release at all.
+- [ ] **Windows** (when available): upload `Tabele-<version>-win-x64-setup.exe` (`npm run installer:win`) and put this
+      line in the release notes, exactly once for that file (what `openssl dgst -sha256 <file>` prints):
+
+      ```
+      sha256(Tabele-1.0.2-win-x64-setup.exe)= <64 lower-case hex>
+      ```
+
+      Without it the Windows app offers only "Download…" (it never runs an installer it cannot verify).
+- [ ] **Release notes** are shown in the app as plain text (Markdown source, max 4000 characters); write them for
+      users. Keep the `sha256(...)` line at the end.
+- [ ] After publishing: the update server caches the list for up to ~15 minutes. Then, from an older signed version,
+      App menu → Check for Updates… shows the new version.
 
 ## Testing the DMG on another Mac
 

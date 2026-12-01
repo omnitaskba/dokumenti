@@ -34,7 +34,7 @@ async function sampleWords() {
 
 (async () => {
   const expectWords = await sampleWords();
-  const r = spawnSync(bin, ['--smoke-test', sample, '--smoke-out', out], { encoding: 'utf8', timeout: 300000, env: { ...process.env, TEKST_SMOKE_SHOTS: shots, TEKST_SMOKE_EXPECT_WORDS: String(expectWords) } });
+  const r = spawnSync(bin, ['--smoke-test', sample, '--smoke-out', out], { encoding: 'utf8', timeout: 360000, env: { ...process.env, TEKST_SMOKE_SHOTS: shots, TEKST_SMOKE_EXPECT_WORDS: String(expectWords) } });
   const line = (r.stdout || '').split('\n').find(l => l.startsWith('SMOKE'));
   console.log(line || '(no SMOKE line)\n' + r.stdout + r.stderr);
   const featureLine = (r.stdout || '').split('\n').find(l => l.startsWith('FEATURES'));

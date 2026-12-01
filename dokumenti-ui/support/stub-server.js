@@ -1,0 +1,120 @@
+'use strict';
+// A local stand-in for dokumenti-server (API.md) on 127.0.0.1, for tests and smoke runs only: it checks requests the
+// way the server does, records them, and answers with configurable statuses. Plain Node; shared, copied into each
+// app's src/main/generated/ (the smoke run starts it inside the app and points DOKUMENTI_SERVER at it).
+//
+//   const stub = await require('./stub-server').start();   // stub.base = 'http://127.0.0.1:<port>'
+//   stub.next.feedback = 503;  stub.next.diagnostics = 429;  // one-shot answers (else 200)
+//   stub.requests -> [{ method, path, body }]               await stub.close()
+const http = require('http');
+
+const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const VERSION_RE = /^[0-9A-Za-z.+_-]{1,40}$/;
+const cpLen = s => [...s].length;
+// eslint-disable-next-line no-control-regex
+const normTitle = s => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// -> null when valid, else the first bad field (API.md §1)
+function checkFeedback(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return 'body';
+  if (!APPS.includes(b.app)) return 'app';
+  if (!['problem', 'request'].includes(b.type)) return 'type';
+  if (typeof b.title !== 'string' || cpLen(normTitle(b.title)) < 3 || cpLen(normTitle(b.title)) > 120) return 'title';
+  if (typeof b.description !== 'string' || cpLen(b.description.trim()) < 10 || cpLen(b.description.trim()) > 5000) return 'description';
+  if (typeof b.appVersion !== 'string' || cpLen(b.appVersion) > 40) return 'appVersion';
+  if (typeof b.os !== 'string' || cpLen(b.os) > 80) return 'os';
+  if (!['en', 'bs'].includes(b.locale)) return 'locale';
+  if (typeof b.website !== 'string') return 'website';
+  return null;
+}
+
+// -> { field } for an envelope error, else { accepted, dropped } (API.md §2)
+function checkDiagnostics(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return { field: 'body' };
+  if (b.schema !== 1) return { field: 'schema' };
+  if (typeof b.installId !== 'string' || !UUID_RE.test(b.installId)) return { field: 'installId' };
+  if (!APPS.includes(b.app)) return { field: 'app' };
+  if (typeof b.appVersion !== 'string' || !VERSION_RE.test(b.appVersion)) return { field: 'appVersion' };
+  if (b.build !== undefined && b.build !== '' && !(typeof b.build === 'string' && VERSION_RE.test(b.build))) return { field: 'build' };
+  if (typeof b.os !== 'string' || cpLen(b.os) < 1 || cpLen(b.os) > 80) return { field: 'os' };
+  if (!['arm64', 'x64'].includes(b.arch)) return { field: 'arch' };
+  if (typeof b.locale !== 'string' || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(b.locale)) return { field: 'locale' };
+  if (!Array.isArray(b.events) || b.events.length > 50) return { field: 'events' };
+  let accepted = 0, dropped = 0;
+  for (const e of b.events) (eventOk(e) ? accepted++ : dropped++);
+  return { accepted, dropped };
+}
+
+function eventOk(e) {
+  if (!e || typeof e !== 'object' || typeof e.t !== 'string' || !Number.isFinite(Date.parse(e.t))) return false;
+  switch (e.kind) {
+    case 'start': return true;
+    case 'error': return ['main', 'renderer'].includes(e.process) && typeof e.name === 'string' && typeof e.message === 'string' &&
+      (e.stack === undefined || typeof e.stack === 'string');
+    case 'usage': return !!e.counts && typeof e.counts === 'object' &&
+      Object.entries(e.counts).some(([k, n]) => /^[a-z0-9._-]{1,60}$/.test(k) && Number.isInteger(n) && n >= 1 && n <= 1000000);
+    case 'file': return ['open', 'save'].includes(e.action) && /^[a-z0-9]{1,10}$/i.test(e.format || '') && typeof e.ok === 'boolean' &&
+      (e.errorClass === undefined || /^[A-Za-z0-9_.-]{1,40}$/.test(e.errorClass)) &&
+      (e.sizeBucket === undefined || ['<1MB', '1-10MB', '>10MB'].includes(e.sizeBucket));
+    default: return false;
+  }
+}
+
+function start({ port = 0 } = {}) {
+  const stub = { requests: [], next: {}, issue: 100 };
+  const srv = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', c => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks);
+      let body = null;
+      try { body = raw.length ? JSON.parse(raw.toString('utf8')) : null; } catch (e) { body = undefined; }
+      const url = new URL(req.url, 'http://x');
+      stub.requests.push({ method: req.method, path: url.pathname, body, bytes: raw.length, contentType: req.headers['content-type'] || '' });
+      const send = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      const forced = key => { const s = stub.next[key]; delete stub.next[key]; return s; };
+      if (url.pathname === '/api/feedback' && req.method === 'POST') {
+        const f = forced('feedback');
+        if (f === 429) return send(429, { ok: false, error: 'rate_limited' });
+        if (f >= 500) return send(f, { ok: false, error: 'upstream' });
+        if (raw.length > 16 * 1024) return send(413, { ok: false, error: 'too_large' });
+        if (body === undefined || !/^application\/json/.test(req.headers['content-type'] || '')) return send(400, { ok: false, error: 'invalid', field: 'body' });
+        const field = checkFeedback(body);
+        if (field) return send(400, { ok: false, error: 'invalid', field });
+        if (body.website !== '') return send(200, { ok: true });
+        const number = ++stub.issue;
+        return send(200, { ok: true, number, url: `https://github.com/omnitaskba/dokumenti/issues/${number}` });
+      }
+      if (url.pathname === '/api/diagnostics' && req.method === 'POST') {
+        const f = forced('diagnostics');
+        if (f === 429) return send(429, { ok: false, error: 'rate_limited' });
+        if (f >= 500) return send(f, { ok: false, error: 'internal' });
+        if (f === 413 || raw.length > 64 * 1024) return send(413, { ok: false, error: 'too_large' });
+        if (body === undefined) return send(400, { ok: false, error: 'invalid', field: 'body' });
+        const r = checkDiagnostics(body);
+        if (r.field) return send(400, { ok: false, error: 'invalid', field: r.field });
+        return send(200, { ok: true, accepted: r.accepted, dropped: r.dropped });
+      }
+      const del = /^\/api\/diagnostics\/([^/]+)$/.exec(url.pathname);
+      if (del && req.method === 'DELETE') {
+        const f = forced('delete');
+        if (f) return send(f, { ok: false, error: f === 429 ? 'rate_limited' : 'internal' });
+        if (!UUID_RE.test(del[1])) return send(400, { ok: false, error: 'invalid', field: 'installId' });
+        return send(200, { ok: true });
+      }
+      if (url.pathname === '/privacy') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<p>privacy</p>'); }
+      return send(404, { ok: false, error: 'not_found' });
+    });
+  });
+  return new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(port, '127.0.0.1', () => {
+      stub.base = `http://127.0.0.1:${srv.address().port}`;
+      stub.close = () => new Promise(r => { srv.closeAllConnections && srv.closeAllConnections(); srv.close(() => r()); });
+      resolve(stub);
+    });
+  });
+}
+
+module.exports = { start, checkFeedback, checkDiagnostics, eventOk };
