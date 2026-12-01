@@ -1,6 +1,7 @@
 /* Dokumenti components. Colours, sizes and radii come from tokens.css. */
 [data-app="tekst"]{--accent:var(--tekst);--accent-strong:var(--tekst-strong);--accent-tint:var(--tekst-tint)}
 [data-app="prezentacije"]{--accent:var(--prezentacije);--accent-strong:var(--prezentacije-strong);--accent-tint:var(--prezentacije-tint)}
+[data-app="skripta"]{--accent:var(--skripta);--accent-strong:var(--skripta-strong);--accent-tint:var(--skripta-tint)}
 
 .dk-root{font-family:var(--font-ui);font-size:13px;line-height:18px;color:var(--ink)}
 .dk-root button,.dk-root input,.dk-root select{font:inherit}

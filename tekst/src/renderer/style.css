@@ -1,0 +1,390 @@
+/* Tekst's own styles. Loaded after SuperDoc's app.css and the shared Dokumenti files
+   (generated/tokens.css, generated/components.css). Chrome colours, radii, shadows and control
+   sizes come only from the Dokumenti token variables. */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  background: transparent; /* the window ground is <html class="dk-window"> */
+}
+
+/* ------------------------------------------------------------------ top: primary panel + groups card */
+
+#bar {
+  flex: none;
+  position: relative;
+  z-index: 20; /* tooltips and SuperDoc dropdowns above the pages */
+  padding-top: var(--space-4);
+}
+/* Compact: one row (primary panel + groups card) from about 1185px with English or Bosnian labels. The
+   primary panel and the card get less side padding, the two panels a smaller gap (rows keep 10px). */
+#bar { column-gap: 8px; }
+#filebar { flex: none; padding-left: 6px; padding-right: 6px; }
+/* The groups card (dk-tabs on a dk-panel) sits right of the primary panel when it fits (shared basis
+   560px: Home then wraps to two rows beside a two-line primary panel, generated/toolbar.js). */
+#options { position: relative; }
+#options > .group[hidden] { display: none; }
+#options > .group { row-gap: var(--space-1); padding-left: 6px; padding-right: 6px; }
+#options .dk-option { padding: 0 8px; }
+/* the first tab joins the card: square its top-left corner when that tab is selected */
+#groups:has(#tab-home[aria-selected="true"]) #options { border-top-left-radius: 0; }
+#groups .dk-tabs { padding-left: 0; }
+/* Stacked (toolbar.js sets data-stacked when the card does not fit beside the panel): two tight rows,
+   the tabs on the panel's row to its right and sitting on the full-width card below. */
+#bar[data-stacked] { row-gap: 0; }
+#bar[data-stacked] #groups { display: contents; }
+#bar[data-stacked] #filebar { margin-bottom: 10px; }
+#bar[data-stacked] #groups .dk-tabs { flex: 1 1 auto; align-self: flex-end; }
+#bar[data-stacked] .dk-tab { padding: 0 14px; } /* Bosnian tabs still fit beside the panel at 640px */
+#bar[data-stacked] #options { flex: 1 1 100%; }
+#bar[data-stacked] #groups #options { border-top-left-radius: var(--radius-lg); }
+/* a tooltip of a control at the card's right end opens leftwards, so it stays inside the window */
+#options .group > :last-child > .dk-tip:last-child > .dk-tooltip,
+#options .group > .dk-tip:last-child > .dk-tooltip { left: auto; right: 0; transform: none; }
+/* Two-line toolbar: shared generated/toolbar.js + components.css (data-multirow, .dk-eol). */
+/* Home: SuperDoc's formatting toolbar, then Tekst's own buttons, all in ONE wrapping row: SuperDoc's
+   wrappers and .extras are display: contents, so every control is a flex item of the group and the row
+   wraps control by control (two rows beside a two-line primary panel, like Tabele). With overflow
+   'visible' SuperDoc never moves controls into its ⋮ menu. Our own buttons keep the suite's 2px spacing. */
+#group-home { column-gap: 0; }
+/* SuperDoc's public toolbar variables: items edge to edge (each keeps its 30px minimum, so hit targets
+   stay 30px+), a little less padding inside; the font-name and size fields narrower (inline widths) */
+.dk-root #toolbar { --sd-ui-toolbar-item-padding: 4px; --sd-ui-toolbar-item-gap: 0px; }
+#toolbar .sd-font-combobox[data-item="btn-fontFamily"] { width: 108px !important; }
+#toolbar .sd-font-combobox[data-item="btn-fontSize"] { width: 50px !important; }
+/* SuperDoc 1.x: the style picker shows the current style's name beside its icon only in wide windows
+   (it switches with the window width); keep it icon + caret always, as before, so the row does not jump.
+   The font name is written in the UI font (1.x previews it in the font itself, a serif fallback when
+   the document's font is not installed). */
+#toolbar .sd-toolbar-item--linked-styles { width: auto !important; }
+#toolbar .sd-toolbar-item--linked-styles .sd-button-label { display: none; }
+#toolbar .sd-font-combobox__input { font-family: var(--font-ui) !important; }
+#group-home > #toolbar, #toolbar > div, #toolbar .superdoc-toolbar, #toolbar .superdoc-toolbar > .button-group,
+#group-home > .extras { display: contents; }
+#group-home > .extras > * { margin-left: var(--space-1); }
+/* SuperDoc 1.x lays its items out in its own default order (modules.toolbar.groups only filters), so
+   the suite's order (as in Tekst's 2.x toolbar) is set with CSS order on its item containers; Tekst's
+   own Home buttons come last. */
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-undo"]) { order: 1; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-redo"]) { order: 2; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-linkedStyles"]) { order: 3; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-fontFamily"]) { order: 4; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-fontSize"]) { order: 5; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-bold"]) { order: 6; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-italic"]) { order: 7; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-underline"]) { order: 8; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-strike"]) { order: 9; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-color"]) { order: 10; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-highlight"]) { order: 11; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-textAlign"]) { order: 12; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-lineHeight"]) { order: 13; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-list"]) { order: 14; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-numberedlist"]) { order: 15; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-indentleft"]) { order: 16; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-indentright"]) { order: 17; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-tableActions"]) { order: 18; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-copyFormat"]) { order: 19; }
+#toolbar .sd-toolbar-item-ctn:has([data-item="btn-clearFormatting"]) { order: 20; }
+#group-home > .extras > * { order: 50; }
+.dk-option .caret { display: inline-flex; margin-left: -2px; }
+.dk-option .caret svg { width: 12px; height: 12px; stroke: var(--ink-muted); }
+.dk-option[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent-strong); }
+.dk-option[aria-expanded="true"], .dk-iconbtn[aria-expanded="true"] { background: var(--surface-hover); }
+
+/* ------------------------------------------------------------------ popover menus */
+
+#popover {
+  position: fixed;
+  z-index: 900;
+  min-width: 180px;
+  max-width: 340px;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#popover[hidden] { display: none; }
+#popover.two-col { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: row; column-gap: var(--space-2); }
+#popover.two-col .menu-heading { grid-column: span 1; }
+#popover .menu-heading {
+  padding: var(--space-1) 10px 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+#popover .menu-item { width: 100%; justify-content: flex-start; flex-wrap: wrap; height: auto; min-height: var(--size-control); padding: 5px 10px; text-align: left; }
+#popover .menu-item .desc { width: 100%; font-size: 12px; line-height: 16px; color: var(--ink-muted); white-space: normal; }
+#popover .menu-item[aria-checked="true"] { background: var(--accent-tint); color: var(--accent-strong); }
+#popover .table-grid { display: grid; grid-template-columns: repeat(8, 20px); gap: 3px; padding: var(--space-1) 10px var(--space-2); }
+#popover .symbol-grid { display: grid; grid-template-columns: repeat(6, 32px); gap: 3px; padding: var(--space-1) var(--space-1) var(--space-2); }
+#popover .cell {
+  width: 20px; height: 20px; padding: 0;
+  border: 1px solid var(--line-control);
+  border-radius: 3px;
+  background: var(--surface-content);
+  cursor: pointer;
+}
+#popover .cell.on { background: var(--accent-tint); border-color: var(--accent); }
+#popover .cell.sym { width: 32px; height: 32px; font-size: 16px; color: var(--ink); border-color: transparent; border-radius: var(--radius-sm); }
+#popover .cell.sym:hover { background: var(--surface-hover); }
+#popover .link-form { display: grid; gap: var(--space-3); padding: var(--space-2); width: 290px; }
+#popover .link-form .actions { display: flex; justify-content: flex-end; }
+#popover .comment-form { display: grid; gap: var(--space-3); padding: var(--space-2); width: 290px; }
+#popover .comment-form textarea { height: auto; min-height: 64px; padding: 6px 8px; resize: vertical; font: inherit; line-height: 18px; }
+#popover .comment-form .actions { display: flex; justify-content: flex-end; }
+
+/* ------------------------------------------------------------------ find and replace */
+
+#findbar {
+  position: fixed; /* top is set by app.js to just below the toolbar */
+  right: var(--space-4);
+  z-index: 30;
+  margin-top: var(--space-2);
+  padding: 6px var(--space-2);
+  box-shadow: var(--shadow-pop);
+  display: grid;
+  gap: 6px;
+}
+#findbar[hidden] { display: none; }
+#findbar .row { display: flex; align-items: center; gap: var(--space-1); }
+#findbar .row[hidden] { display: none; }
+#findbar .dk-input { width: 230px; }
+#findbar .count { min-width: 72px; font-size: 12px; color: var(--ink-muted); text-align: right; padding-right: var(--space-1); white-space: nowrap; }
+#findbar .dk-tooltip { top: auto; bottom: calc(100% + 6px); } /* tooltips above: the page is below */
+#findbar #replace-row .dk-btn { white-space: nowrap; }
+
+/* ------------------------------------------------------------------ document area */
+
+#editor {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: transparent;
+}
+main#editor { position: relative; }
+/* SuperDoc 1.x puts the page (and the comments panel beside it) at the left of its flex container:
+   centre them in the window, keep a gap below the toolbar, and scroll sideways when wider. */
+body:not(.print-view) #editor .superdoc { justify-content: center; min-width: min-content; padding: var(--space-3) var(--space-4) var(--space-6); box-sizing: border-box; }
+/* Review ▸ Comments off: the panel is hidden (SuperDoc 1.x has no runtime switch; see app.js) */
+body.comments-hidden #editor .superdoc__right-sidebar { display: none !important; }
+
+/* ------------------------------------------------------------------ status bar */
+
+#status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 28px;
+  padding: 0 var(--space-4);
+  background: var(--surface-window);
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+#status .spacer { flex: 1; }
+#status .item { color: inherit; font: inherit; }
+#status button.item { border: 0; background: transparent; padding: 2px 6px; border-radius: var(--radius-sm); cursor: pointer; }
+#status button.item:hover { background: var(--surface-hover); color: var(--ink); }
+#status .dk-tooltip { top: auto; bottom: calc(100% + 6px); left: 0; transform: none; }
+#status .zoom .dk-tooltip { left: auto; right: 0; }
+#status .zoom { display: flex; align-items: center; gap: 2px; }
+#status .zoom .dk-iconbtn { width: 24px; height: 24px; color: var(--ink-muted); }
+#status .zoom .dk-iconbtn svg { width: 16px; height: 16px; }
+#status #zoom-range { width: 110px; accent-color: var(--accent); margin: 0 2px; }
+#status #zoom-value { min-width: 46px; text-align: right; }
+#loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+body.ready #loading { display: none; }
+
+/* ------------------------------------------------------------------ SuperDoc theming
+   Only SuperDoc's public CSS variables (docs: "Theming", --sd-ui-*) plus the CSS variables its
+   layout engine reads for the caret and the selection; no internals are patched. */
+
+.dk-root {
+  --sd-ui-font-family: var(--font-ui);
+  --sd-ui-font-size-400: 13px;
+  --sd-ui-menu-font-size: 13px;
+  --sd-ui-text: var(--ink);
+  --sd-ui-text-muted: var(--ink-muted);
+  --sd-ui-bg: var(--surface-chrome);
+  --sd-ui-hover-bg: var(--surface-hover);
+  --sd-ui-active-bg: var(--accent-tint);
+  --sd-ui-border: var(--line);
+  --sd-ui-radius: var(--radius-md);
+  --sd-ui-shadow: var(--shadow-pop);
+  --sd-ui-action: var(--accent);
+  --sd-ui-action-hover: var(--accent-strong);
+  --sd-ui-action-text: var(--on-accent);
+
+  /* toolbar: transparent on our white panel */
+  --sd-ui-toolbar-bg: transparent;
+  --sd-ui-toolbar-height: var(--size-control);
+  --sd-ui-toolbar-padding-x: 0px;
+  --sd-ui-toolbar-padding-y: 7px;
+  --sd-ui-toolbar-button-text: var(--ink);
+  --sd-ui-toolbar-button-hover-bg: var(--surface-hover);
+  --sd-ui-toolbar-button-active-bg: var(--accent-tint);
+
+  /* dropdowns and menus: chrome panels */
+  --sd-ui-dropdown-bg: var(--surface-chrome);
+  --sd-ui-dropdown-border: transparent;
+  --sd-ui-dropdown-shadow: var(--shadow-pop);
+  --sd-ui-dropdown-text: var(--ink);
+  --sd-ui-dropdown-hover-bg: var(--surface-hover);
+  --sd-ui-dropdown-hover-text: var(--ink);
+  --sd-ui-dropdown-active-bg: var(--accent-tint);
+  --sd-ui-dropdown-selected-text: var(--accent-strong);
+  --sd-ui-dropdown-option-radius: var(--radius-sm);
+  --sd-ui-menu-bg: var(--surface-chrome);
+  --sd-ui-menu-border: transparent;
+  --sd-ui-menu-radius: var(--radius-lg);
+  --sd-ui-menu-shadow: var(--shadow-pop);
+  --sd-ui-menu-text: var(--ink);
+  --sd-ui-menu-text-muted: var(--ink-muted);
+  --sd-ui-menu-item-hover-bg: var(--surface-hover);
+  --sd-ui-menu-item-active-bg: var(--accent-tint);
+  --sd-ui-menu-item-active-text: var(--accent-strong);
+  --sd-ui-menu-input-border: var(--line-control);
+  --sd-ui-menu-input-focus-border: var(--accent);
+  --sd-ui-surface-bg: var(--surface-chrome);
+  --sd-ui-surface-border: transparent;
+  --sd-ui-surface-radius: var(--radius-lg);
+  --sd-ui-surface-shadow: var(--shadow-pop);
+  --sd-popover-radius: var(--radius-lg);
+  --sd-popover-shadow: var(--shadow-pop);
+  --sd-border-focus: var(--accent);
+
+  /* SuperDoc's own toolbar tooltips look like ours */
+  --sd-ui-tooltip-bg: var(--tooltip);
+  --sd-ui-tooltip-text: var(--on-tooltip);
+  --sd-ui-tooltip-radius: var(--radius-sm);
+  --sd-ui-tooltip-shadow: var(--shadow-pop);
+
+  /* find & replace */
+  --sd-ui-find-replace-input-focus-border: var(--accent);
+  --sd-ui-search-match-active-bg: var(--accent-tint);
+
+  /* document area: the window ground shows through, pages are the white cards */
+  --sd-surface-canvas: transparent;
+  --sd-surface-page: var(--surface-content);
+  --sd-layout-page-bg: var(--surface-content);
+  --sd-layout-page-shadow: var(--shadow-panel);
+
+  /* caret and selection in the document (layout-engine variables) */
+  --sd-caret-color: var(--accent);
+  --sd-selection-background: color-mix(in srgb, var(--accent) 26%, transparent);
+  --superdoc-selection-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+/* SuperDoc 1.x draws the caret and the selection with inline colours (no CSS variables): its painted
+   overlay elements get the accent instead. */
+.dk-root .presentation-editor__selection-caret { background-color: var(--accent) !important; box-shadow: none !important; }
+.dk-root .presentation-editor__selection-rect,
+.dk-root .presentation-editor__cell-selection-rect { background-color: color-mix(in srgb, var(--accent) 26%, transparent) !important; }
+/* toolbar dropdowns: large radius like every other floating panel */
+.dk-root .toolbar-dropdown-menu,
+.dk-root .sd-font-combobox__listbox { border-radius: var(--radius-lg); }
+/* pressed / active toolbar state in the accent */
+.dk-root .superdoc-toolbar .sd-active { color: var(--accent-strong); }
+/* keyboard focus ring in the accent */
+.dk-root .superdoc-toolbar :focus-visible,
+.dk-root .toolbar-dropdown-menu :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ------------------------------------------------------------------ modals (settings, word count) */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--ink) 25%, transparent);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 90px;
+  z-index: 1000;
+}
+.modal[hidden] { display: none; }
+.modal [role=dialog] {
+  width: 360px;
+  box-sizing: border-box;
+  padding: var(--space-5) var(--space-5) var(--space-4);
+  box-shadow: var(--shadow-pop);
+}
+.modal h2 { margin: 0 0 var(--space-4); font-size: 15px; line-height: 20px; font-weight: 600; }
+.modal .hint { color: var(--ink-muted); font-size: 12px; line-height: 16px; margin: var(--space-3) 0 var(--space-5); }
+.modal .actions { display: flex; justify-content: flex-end; }
+#wordcount dl { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-5); }
+#wordcount dt { color: var(--ink-muted); }
+#wordcount dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#wordcount .hint { grid-column: 1 / -1; margin: 0; }
+
+/* ------------------------------------------------------------------ print view (hidden window)
+   Only the painted pages, one per sheet, at their own size (named @page rules are added by app.js). */
+
+body.print-view #bar, body.print-view #findbar, body.print-view #status, body.print-view #loading,
+body.print-view #popover, body.print-view .modal { display: none !important; }
+body.print-view {
+  display: block; overflow: visible; height: auto;
+  /* no caret or selection on paper */
+  --sd-caret-color: transparent;
+  --sd-selection-background: transparent;
+  --superdoc-selection-color: transparent;
+}
+html:has(body.print-view) { overflow: visible; height: auto; background: var(--surface-content); }
+body.print-view #editor { overflow: visible; height: auto; }
+@media print {
+  html, body { background: var(--surface-content) !important; }
+  /* SuperDoc 1.x keeps its ProseMirror editor in a hidden host at the end of <body> (offscreen on
+     screen); on paper it would flow out as an extra first sheet, so it is not printed */
+  body.print-view .presentation-editor__hidden-host-wrapper,
+  body.print-view .presentation-editor__selection-overlay,
+  body.print-view .presentation-editor__aria-live { display: none !important; } /* each would add a blank last sheet */
+  body.print-view #editor, body.print-view #editor * { overflow: visible !important; box-shadow: none !important; }
+  /* SuperDoc's own print rules already put each painted page on its own sheet; here the page stack
+     is taken out of its scroll host so every page flows into the print. */
+  body.print-view #editor .superdoc-layout { position: static !important; display: block !important; gap: 0 !important; padding: 0 !important; }
+  body.print-view #editor .superdoc-page {
+    position: relative !important;
+    left: auto !important; top: auto !important;
+    margin: 0 !important;
+    content-visibility: visible !important;
+    break-after: page;
+    break-inside: avoid;
+  }
+  body.print-view #editor .superdoc-page:last-child { break-after: auto; }
+  body.print-view #editor * { height: auto; min-height: 0; }
+  body.print-view #editor .superdoc-page, body.print-view #editor .superdoc-page * { height: revert-layer; }
+  /* links print as their text, like Word (SuperDoc appends the address) */
+  body.print-view #editor .superdoc-link::after { content: none !important; }
+}
+
+/* ------------------------------------------------------------------ SuperDoc toolbar icons
+   The glyphs come from the Dokumenti pack through ui.toolbar.icons (standalone SVGs with the stroke
+   style inlined); here they get the suite's icon size. */
+.dk-root .superdoc-toolbar svg.dk-icon { fill: none; }
+.dk-root .superdoc-toolbar .sd-toolbar-icon__icon:has(> svg.dk-icon),
+.dk-root .superdoc-toolbar .sd-toolbar-icon__icon > svg.dk-icon {
+  width: var(--size-icon);
+  height: var(--size-icon);
+  max-height: none;
+}
+/* the text-colour glyph leaves room for SuperDoc's colour bar below it */
+.dk-root .superdoc-toolbar .sd-toolbar-icon__icon--color > svg.dk-icon { margin-top: -3px; }

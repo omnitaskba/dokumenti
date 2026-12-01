@@ -25,6 +25,7 @@ const ALLOWED = new Set([
   'LGPL-2.1', 'LGPL-2.1-only', 'LGPL-2.1-or-later', 'LGPL-3.0', 'LGPL-3.0-only', 'LGPL-3.0-or-later',
   'BlueOak-1.0.0', 'Python-2.0', 'CC-BY-4.0',
   'Zlib', // permissive (pako, JSZip's deflate): added to the requested list
+  'OFL-1.1', // SIL Open Font License (fonts bundled as data, e.g. Skripta's Courier Prime)
 ]);
 // common non-SPDX spellings found in old package.json files
 const ALIASES = { 'MIT/X11': 'MIT', 'X11': 'MIT', 'Apache 2.0': 'Apache-2.0', 'Apache2': 'Apache-2.0', 'Apache License 2.0': 'Apache-2.0', 'BSD-3': 'BSD-3-Clause', 'BSD-2': 'BSD-2-Clause' };

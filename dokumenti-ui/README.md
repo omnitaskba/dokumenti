@@ -7,7 +7,7 @@ Shared look for the Dokumenti apps (Tabele, Tekst, Prezentacije).
 - `components.css` — the shared components (`dk-` classes): window, panels, toolbar, icon button, tooltip, group tabs, option button, quick bar, button, field.
 - `toolbar.js` — the two-line toolbar layout (global `DokumentiToolbar`); see below.
 
-Each app sets `data-app` on its root element to pick its accent: none for Tabele (emerald), `tekst` (indigo), `prezentacije` (plum). Apps copy these files in at build time; do not edit the copies.
+Each app sets `data-app` on its root element to pick its accent: none for Tabele (emerald), `tekst` (indigo), `prezentacije` (plum), `skripta` (terracotta). Apps copy these files in at build time; do not edit the copies.
 
 The browsable style guide with previews and usage rules is the "Dokumenti" design system artifact.
 

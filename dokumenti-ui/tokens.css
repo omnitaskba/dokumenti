@@ -22,6 +22,9 @@
   --prezentacije: #a23677;
   --prezentacije-strong: #7f2a5d;
   --prezentacije-tint: #f7dcec;
+  --skripta: #a4461a;
+  --skripta-strong: #7c3311;
+  --skripta-tint: #fbe6d8;
   --accent: var(--tabele);
   --accent-strong: var(--tabele-strong);
   --accent-tint: var(--tabele-tint);
@@ -53,6 +56,9 @@
   --prezentacije: #ee8cc4;
   --prezentacije-strong: #f5b5d9;
   --prezentacije-tint: #45203a;
+  --skripta: #f4a77a;
+  --skripta-strong: #f8c6a6;
+  --skripta-tint: #45261a;
   --accent: var(--tabele);
   --accent-strong: var(--tabele-strong);
   --accent-tint: var(--tabele-tint);

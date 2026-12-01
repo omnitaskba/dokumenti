@@ -1,0 +1,36 @@
+{
+  "name": "tekst",
+  "productName": "Tekst",
+  "version": "1.0.0",
+  "description": "A very simple word processor for opening, editing and saving Microsoft Word files.",
+  "main": "src/main/main.js",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "OMNITASK d.o.o. Sarajevo",
+  "copyright": "Copyright © 2026 OMNITASK d.o.o. Sarajevo",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/omnitaskba/dokumenti"
+  },
+  "bundleId": "app.omnitask.Tekst",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "docx": "^9.16.2",
+    "electron": "^45.5.0",
+    "esbuild": "^0.28.2",
+    "jszip": "^3.10.2",
+    "pdfjs-dist": "5.4.296",
+    "superdoc": "1.47.2"
+  },
+  "scripts": {
+    "start": "node scripts/bundle.js && electron .",
+    "test": "node scripts/sync-ui.js && node node_modules/electron/install.js && node test/run.js",
+    "sample": "node scripts/make-sample.js sample.docx",
+    "icon": "node scripts/make-icon.js",
+    "bundle": "node scripts/bundle.js",
+    "build": "node scripts/build.js",
+    "release": "node scripts/build.js --release",
+    "smoke": "node test/smoke.js",
+    "probe": "node scripts/fidelity-probe.js"
+  }
+}

@@ -233,6 +233,17 @@
       "outline"
     ]
   },
+  "characters": {
+    "body": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><path d=\"M16 3.128a4 4 0 0 1 0 7.744\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/>",
+    "source": "lucide:users",
+    "tags": [
+      "screenplay",
+      "characters",
+      "cast",
+      "people",
+      "speakers"
+    ]
+  },
   "check": {
     "body": "<path d=\"M20 6 9 17l-5-5\"/>",
     "source": "lucide:check",
@@ -481,6 +492,17 @@
       "mark",
       "paraph",
       "blind"
+    ]
+  },
+  "dual-dialogue": {
+    "body": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M12 3v18\"/>",
+    "source": "lucide:columns-2",
+    "tags": [
+      "screenplay",
+      "dialogue",
+      "dual",
+      "side by side",
+      "columns"
     ]
   },
   "edit": {
@@ -895,6 +917,16 @@
       "font"
     ]
   },
+  "match-whole-word": {
+    "body": "<circle cx=\"7\" cy=\"12\" r=\"3\"/><path d=\"M10 9v6\"/><circle cx=\"17\" cy=\"12\" r=\"3\"/><path d=\"M14 7v8\"/><path d=\"M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1\"/>",
+    "source": "lucide:whole-word",
+    "tags": [
+      "find",
+      "search",
+      "whole word",
+      "match"
+    ]
+  },
   "merge-cells": {
     "body": "<path d=\"M12 21v-6\"/><path d=\"M12 9V3\"/><path d=\"M3 15h18\"/><path d=\"M3 9h18\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>",
     "source": "lucide:table-cells-merge",
@@ -1283,6 +1315,16 @@
       "font"
     ]
   },
+  "statistics": {
+    "body": "<path d=\"M3 3v16a2 2 0 0 0 2 2h16\"/><path d=\"M18 17V9\"/><path d=\"M13 17V5\"/><path d=\"M8 17v-3\"/>",
+    "source": "lucide:chart-column",
+    "tags": [
+      "statistics",
+      "report",
+      "chart",
+      "count"
+    ]
+  },
   "strikethrough": {
     "body": "<path d=\"M16 4H9a3 3 0 0 0-2.83 4\"/><path d=\"M14 12a4 4 0 0 1 0 8H6\"/><line x1=\"4\" x2=\"20\" y1=\"12\" y2=\"12\"/>",
     "source": "lucide:strikethrough",
@@ -1387,6 +1429,16 @@
       "thousands separator",
       "comma style",
       "000"
+    ]
+  },
+  "title-page": {
+    "body": "<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>",
+    "source": "lucide:file-text",
+    "tags": [
+      "screenplay",
+      "title page",
+      "cover",
+      "document"
     ]
   },
   "track-changes": {

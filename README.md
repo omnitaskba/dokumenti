@@ -5,24 +5,26 @@ Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo.
 | App | What it does | Status |
 | --- | --- | --- |
 | **Tabele** | Opens, edits and saves Excel spreadsheets (`.xlsx`; imports `.xls`, `.csv`, `.tsv`) | Available |
-| **Tekst** | Word documents (`.docx`) | In development |
+| **Tekst** | Opens, edits and saves Word documents (`.docx`; imports `.doc`) | Available |
 
 The apps are in English and Bosnian.
 
-## Download and install Tabele
+## Download and install
 
 Requirements: a Mac with Apple Silicon (M1 or newer) and macOS 13 or later.
 
-1. Download `Tabele-<version>-arm64.dmg` from the [latest release](https://github.com/omnitaskba/dokumenti/releases/latest).
-2. Open the downloaded file and drag **Tabele** onto the **Applications** folder.
-3. Open Tabele from Applications or Launchpad.
+1. Open the [releases page](https://github.com/omnitaskba/dokumenti/releases) and download the app you want:
+   `Tabele-<version>-arm64.dmg` or `Tekst-<version>-arm64.dmg`.
+2. Open the downloaded file and drag the app onto the **Applications** folder.
+3. Open it from Applications or Launchpad.
 
-The app is signed by OMNITASK d.o.o. Sarajevo and notarised by Apple, so macOS opens it without a security warning.
+The apps are signed by OMNITASK d.o.o. Sarajevo and notarised by Apple, so macOS opens them without a security
+warning.
 
-To open Excel files with Tabele by default: select an `.xlsx` file in Finder, press ⌘I, choose Tabele under
-"Open with" and click "Change All…".
+To open files with these apps by default: select an `.xlsx` (or `.docx`) file in Finder, press ⌘I, choose Tabele
+(or Tekst) under "Open with" and click "Change All…".
 
-### What to know before relying on it
+### Tabele: what to know before relying on it
 
 - Charts, pivot tables, slicers and macros are **not kept** when Tabele saves a file. Keep a copy of files that
   contain them.
@@ -30,9 +32,17 @@ To open Excel files with Tabele by default: select an `.xlsx` file in Finder, pr
 - Tabele saves `.xlsx`. Files opened from `.xls`, `.csv` or `.tsv` are saved as a new `.xlsx` (a sheet can also be
   saved as `.csv`).
 
+### Tekst: what to know before relying on it
+
+- Tekst saves `.docx`. A `.doc` file is converted when opened and saved as a new `.docx`.
+- Complex documents (text boxes, embedded charts, unusual layouts) may look different than in Word. Keep a copy of
+  important files until you have checked the result.
+- Page numbers cannot be inserted yet, and dates are inserted as plain text.
+
 ## What is in this repository
 
 - `tabele/` — the Tabele app (Electron).
+- `tekst/` — the Tekst app (Electron).
 - `dokumenti-ui/` — the look shared by all Dokumenti apps: colours and sizes (`tokens.json`), components, the icon
   pack, the toolbar layout script and the release scripts. Each app copies what it needs from here when it builds.
 
@@ -41,11 +51,11 @@ To open Excel files with Tabele by default: select an `.xlsx` file in Finder, pr
 You need Node.js 22 or later and macOS on Apple Silicon.
 
 ```
-cd tabele
+cd tabele          # or: cd tekst
 npm install
 npm test          # unit tests
 npm start         # run in development
-npm run build     # packaged app in tabele/dist (ad-hoc signed, for this Mac)
+npm run build     # packaged app in dist/ (ad-hoc signed, for this Mac)
 ```
 
 Signed, notarised release builds are described in `dokumenti-ui/docs/RELEASING.md`.
@@ -53,8 +63,9 @@ Signed, notarised release builds are described in `dokumenti-ui/docs/RELEASING.m
 ## Licence
 
 Tabele and the shared `dokumenti-ui` package are free software under the
-[GNU General Public License, version 3](LICENSE). Tabele includes HyperFormula (GPL-3.0), ExcelJS (MIT) and
-other open-source components; the full list with licence texts ships inside the app (Tabele ▸ About Tabele ▸
-Third-party notices). The icon pack is based on [Lucide](https://lucide.dev) (ISC).
+[GNU General Public License, version 3](LICENSE). Tekst is free software under the
+[GNU Affero General Public License, version 3](tekst/LICENSE), because it is built on the AGPL-licensed
+[SuperDoc](https://github.com/superdoc-dev/superdoc) editor (version 1.47.2). Tabele includes HyperFormula (GPL-3.0), ExcelJS (MIT) and
+other open-source components; the full list with licence texts ships inside each app (About ▸ Third-party notices). The icon pack is based on [Lucide](https://lucide.dev) (ISC).
 
 Copyright © 2026 OMNITASK d.o.o. Sarajevo.
