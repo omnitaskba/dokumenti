@@ -12,7 +12,7 @@
     "type": "git",
     "url": "https://github.com/omnitaskba/dokumenti"
   },
-  "bundleId": "app.tabele.Tabele",
+  "bundleId": "app.omnitask.Tabele",
   "scripts": {
     "start": "node scripts/sync-ui.js && electron .",
     "test": "node scripts/sync-ui.js && node node_modules/electron/install.js && node test/run.js",

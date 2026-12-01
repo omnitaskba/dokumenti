@@ -14,6 +14,11 @@
 - Notarisation credentials (one-time setup below). Signing needs Apple's timestamp server, notarisation needs the
   notary service: both need the network.
 
+> **Keep the Mac unlocked for the whole release run.** notarytool keeps the `dokumenti-notary` profile in a part of the
+> keychain that cannot be read while the screen is locked; a locked screen makes the preflight fail with
+> "No Keychain password item found for profile". Running the release under `caffeinate -d -i -u` stops the display
+> sleeping (and so auto-locking) meanwhile.
+
 ## One-time setup: notarisation credentials
 
 `release.js` uses one of two modes, chosen automatically:
@@ -94,7 +99,7 @@ REFUSES to build (see "Licences" below).
 
 ## Pre-flight checklist (before the first public release, and every release)
 
-- [ ] **Bundle identifier final** (`bundleId` in package.json: `app.tabele.Tabele`, `app.tekst.Tekst`). It must never
+- [ ] **Bundle identifier final** (`bundleId` in package.json: `app.omnitask.Tabele`, `app.omnitask.Tekst`). It must never
       change after the first public release (settings, permissions and updates are tied to it).
 - [ ] **Source URL filled in**: package.json `repository.url` points to the public source of exactly this version
       (tag it). While it is empty, About and SOURCE.txt show a written offer ("available on request from OMNITASK

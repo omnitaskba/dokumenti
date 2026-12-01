@@ -1446,7 +1446,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.equal(pkg.license, 'GPL-3.0-only');
     assert.equal(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.equal(pkg.copyright, 'Copyright © 2026 OMNITASK d.o.o. Sarajevo');
-    assert.equal(pkg.bundleId, 'app.tabele.Tabele');
+    assert.equal(pkg.bundleId, 'app.omnitask.Tabele');
     assert.equal(typeof pkg.repository.url, 'string');
     assert.ok(!/app\.tabele\.Tabele/.test(fs.readFileSync(path.join(appRoot, 'scripts', 'build.js'), 'utf8')), 'bundle id only in package.json');
   });
@@ -1516,7 +1516,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.ok(notices.verifyPackaged(builtApp, entries, appRoot).shipped > 100);
     const plist = fs.readFileSync(path.join(builtApp, 'Contents', 'Info.plist'), 'utf8');
     const key = k => (new RegExp(`<key>${k}</key>\\s*<string>([^<]*)</string>`).exec(plist) || [])[1];
-    assert.equal(key('CFBundleIdentifier'), 'app.tabele.Tabele');
+    assert.equal(key('CFBundleIdentifier'), 'app.omnitask.Tabele');
     assert.equal(key('CFBundleShortVersionString'), require('../package.json').version);
     assert.match(key('CFBundleVersion'), /^\d{12}$/);
     assert.equal(key('NSHumanReadableCopyright'), 'Copyright © 2026 OMNITASK d.o.o. Sarajevo');
