@@ -1,0 +1,200 @@
+# Skripta
+
+A simple screenwriting app: write a screenplay in the standard layout, open and save Fountain files, import and
+export Final Draft (`.fdx`), export a PDF and print. Part of the Dokumenti family (with Tabele and Tekst), by
+OMNITASK d.o.o. Sarajevo. Free software under the GNU GPL v3 (`LICENSE`). Interface in English and Bosnian.
+
+**Platforms.** macOS 13 or later (Apple Silicon and Intel: the release is a universal app, signed with a Developer ID
+and notarised). Windows 10/11 x64: an **unsigned test build** (portable zip and a per-user installer); SmartScreen
+warns about it, and it has not been through the same amount of testing as the macOS app.
+
+- **Electron 45**: native menu, one script per window, save prompt on close, quitting asks about every unsaved
+  script first (Cancel keeps everything open), single instance, File ▸ Open Recent, drag a file onto a window or the
+  Dock icon. Window title on macOS "name — Edited" with the close-button dot; on Windows "*name.fountain - Skripta".
+- **Editor: [ProseMirror](https://prosemirror.net)** (MIT), bundled with esbuild into `src/renderer/build/`. The
+  windows never load anything from the network (every http(s)/ws request of a window is cancelled); the only network
+  traffic is described under *Privacy* below.
+- **Screenplay library: `src/shared/`** (Fountain and FDX readers and writers, page geometry, pagination,
+  statistics; plain CommonJS, no dependencies, its own tests in `test/shared/run.js`). Its documented
+  interpretations and limits are in `src/shared/README.md`.
+- **Font: Courier Prime** (OFL-1.1, `@fontsource/courier-prime`), bundled; used for the script, the PDF and printing.
+- Settings (Skripta ▸ Settings… / File ▸ Settings… on Windows): language, paper (Letter in the US, Canada and the other
+  Letter countries, A4 elsewhere), spelling, title page sheet, updates, diagnostics. Stored in `settings.json` in the
+  app's data folder (`~/Library/Application Support/Skripta`, `%APPDATA%\Skripta`).
+- **Look: the shared Dokumenti style** (`../dokumenti-ui`, copied by `scripts/sync-ui.js` into
+  `src/renderer/generated/` and `src/main/generated/`; generated, never edit them).
+
+## Formats
+
+| | |
+|---|---|
+| **Fountain** (`.fountain`; `.spmd` and `.txt` are read as Fountain) | The native format: opened, saved in place. Opening and saving without edits writes the same file back, including line endings, BOM and the blank lines before, after and around the title page, apart from the normalisation the library documents in `src/shared/README.md` (one blank line between elements, boneyard comments dropped, an action line that would read as something else gets Fountain's `!`). |
+| **Final Draft** (`.fdx`) | Imported and exported following the published FDX structure; the files have not been checked in Final Draft itself. A damaged, truncated or non-script `.fdx` is refused with a message. The first Save asks: *Save as Fountain…* (Save As with `.fountain`) or *Keep Final Draft Format* (from then on saved in place as `.fdx`). Save As offers both formats (by extension). Sections, synopses and notes are not written to FDX; multi-line elements come back as one paragraph per line. FDX has no keyed title page: Title, Credit, Author, Source, Version, Draft date and Contact come back as those fields, other keys as `Key: value`, but duplicate or synonymous keys do not survive as separate keys (`Author:` plus `Authors:` comes back as one multi-line `Author:`, which is valid Fountain for several authors). |
+| **PDF** (Export as PDF…) and **Print…** | The paginated lines are drawn in a hidden window at their exact positions (10 characters and 6 lines per inch, Courier Prime 12pt), so the PDF matches `paginate()` line for line; embedded font, selectable text, Letter or A4. The title page, when filled in, is the first, unnumbered page. Print… hands the same pages to the system print dialog; printing on paper has not been tested. |
+
+A **shot** has no Fountain syntax: in a `.fountain` file it is saved as action (it survives in `.fdx`). Fountain files
+must be UTF-8 (other encodings are refused rather than shown garbled); a 0-byte file opens as an empty script.
+
+## Shortcuts
+
+| Action | macOS | Windows |
+|---|---|---|
+| New / Open / Save / Save As | ⌘N / ⌘O / ⌘S / ⇧⌘S | Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S |
+| Close window | ⌘W | Ctrl+W |
+| Elements (scene heading … shot) | ⌘1 … ⌘7 | Ctrl+1 … Ctrl+7 |
+| Dual dialogue / page break | ⌘D / ⌘↩ | Ctrl+D / Ctrl+Enter |
+| Script ⇄ Treatment | ⇧⌘T | Ctrl+Shift+T |
+| Edit scene summary | ⌥⌘S | Ctrl+Shift+Y |
+| Find / Find and replace | ⌘F / ⌥⌘F | Ctrl+F / Ctrl+H |
+| Find next / previous | ⌘G / ⇧⌘G | F3 / Shift+F3 (also Ctrl+G / Ctrl+Shift+G) |
+| Undo / Redo | ⌘Z / ⇧⌘Z | Ctrl+Z / Ctrl+Y (also Ctrl+Shift+Z) |
+| Bold / Italic / Underline | ⌘B / ⌘I / ⌘U | Ctrl+B / Ctrl+I / Ctrl+U |
+| Export as PDF / Print | ⇧⌘E / ⌘P | Ctrl+Shift+E / Ctrl+P |
+| Zoom in / out / 100 % | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Settings | ⌘, | Ctrl+, |
+
+Undo and redo act on the script wherever the focus is in the window, except inside a text field (summary editor,
+treatment card, find, dialogs), which has its own undo. On Windows, AltGr combinations type characters and never run
+a command.
+
+## Writing
+
+| Feature | How |
+|---|---|
+| Elements | Scene Heading, Action, Character, Parenthetical, Dialogue, Transition, Shot (⌘1…⌘7, the element picker in Home, Format ▸ Element), Lyrics; Note (Insert); Page Break (⌘↩). Sections (`# Act One`) and stray synopses (`= …` not right after a heading) are not screenplay elements: Skripta neither shows nor creates them, but keeps them from other apps' files as hidden elements (byte-identical save; the caret, find and ordinary editing never touch them; they move with the scene they are in). Indents, widths and blank lines come from `src/shared/layout.js`; scene headings, characters, transitions and shots are upper case (typed text is upper-cased). |
+| Final Draft's Enter / Tab | Enter: scene → action, action → action, character → dialogue, parenthetical → dialogue, dialogue → action, transition → scene; Enter on an empty element turns it back into action; Enter before a parenthetical's `)` leaves it. Tab on an empty action → character → transition → scene heading; Tab in dialogue → a parenthetical `()`; Tab at the end of an action → a new character. Shift-Tab goes back. Shift-Enter is a line break inside an element. |
+| Automatic | `int.` / `ext.` / `est.` / `i/e` typed at the start of an action makes a scene heading; an upper-case line ending in `TO:` becomes a transition; `(` in an empty dialogue makes a parenthetical with the brackets. ENT./EKST. are not offered: the Fountain parser does not recognise them as scene headings (checked at run time). |
+| Autocomplete | Character names (the speaker before the last one first: the natural reply), INT./EXT. → locations → `- ` times in scene headings, transitions; from `stats.suggest()`. The first match is preselected; Enter or Tab takes it, the arrows move, Esc closes. Enter on a name, a time or a transition also moves on to the next element; no popup, no stolen Enter. |
+| Page view | Paper-shaped pages on the desk; page breaks from `paginate()` (debounced, 300 ms), page numbers top right from page 2, `(MORE)` / `NAME (CONT'D)` as non-editable lines, scene numbers always shown once, in the left margin of every heading (screen, PDF and print) (automatic 1…n by position; an explicit `#7A#` is shown as written; they sit in the margins and change no wrapping or page break), Letter / A4, zoom 50–200 %. |
+| Dual dialogue | ⌘D (Home, Format): the current speech becomes the right column beside the speech before it (and back). |
+| Navigator | Scenes (number, heading, length in eighths, the first two lines of the summary, editable in place), click to jump, the caret's scene highlighted, drag to reorder (one undo step); Characters with speech counts (click: next cue). Page ▸ Navigator hides it. |
+| Scene summaries | A scene's summary is its synopsis: the `= …` lines right after the heading (one per paragraph); nothing else is stored, files open and save unchanged, `.fdx` carries them as Final Draft scene summaries. They are **never shown in the script**: they live in the Scenes panel (under each scene; click to edit in place, Esc cancels, ⌘↩ or leaving the field keeps it; “Add summary” under a scene without one, on hover and for the current scene) and in the Treatment view. ⌥⌘S (Insert ▸ Edit Scene Summary) edits the current scene's summary in the Scenes panel. In the script the caret never stops in a hidden summary, Enter after a heading inserts below its summary, Backspace/Delete never join into it, find and replace skip it, deleting a heading deletes its summary in the same undo step and converting a heading to another element keeps the summary as a visible synopsis; copying or moving a whole scene carries it. Hidden summaries take no room on the page. |
+| Treatment view | Page ▸ Script / Treatment, View ▸ Treatment (⇧⌘T), per window. One card per scene: number, editable heading, length in eighths, editable summary; *Add scene* after every card (outline first); drag a card by its grip to reorder (one undo step); double-click or the arrow button jumps to the scene in the script; Tab / Shift-Tab between heading, summary and the next card, Enter from heading to summary. Every edit is a transaction on the same document (undo, Edited, navigator). Scenes are deleted in the script. No autocomplete in card headings. |
+| Treatment export | File ▸ Export ▸ Treatment as PDF…, the **Export treatment** button (Scenes panel, Treatment view) and File ▸ Print Treatment…: title page with “Treatment” / “Tretman” under the title, then each scene's number and heading (bold), its length at the right and its summary paragraphs at action width; scenes without a summary are listed with their heading. Page numbers from page 2; a heading never ends a page alone. The script PDF never contains summaries. |
+| Title page sheet | Review ▸ *Title page* (button: opens the title page form) and the *Show title page* checkbox / View ▸ Show Title Page (a setting, on by default): the title page drawn above page 1 exactly as in the PDF (same layout code, `print.js` `titleSheet`), unnumbered, outside the script text and its pagination; an empty one shows “Add a title page…”. Click it (or Enter/Space on it) to edit. No effect on PDF/print or the Treatment view. |
+| Title page | File ▸ Title Page… / Insert: title, credit, author, source, version, draft date, contact. Printed: contact bottom left; version above the draft date bottom right, as typed, or “Version 3” / “Verzija 3” (UI language) when it is just a number such as `3` or `2.1`. Fountain key `Version:` (before `Draft date:`; none written when empty). |
+| Formatting | Bold, italic, underline (⌘B/I/U); centred action; undo / redo (⌘Z / ⇧⌘Z). |
+| Find and replace | ⌘F, ⌥⌘F, ⌘G, ⇧⌘G: match case, whole words; replace and replace all (one undo step). |
+| Rename character | Edit ▸ Rename Character…: the cues (keeping `(V.O.)` etc.) and the name as a whole word in the text (one undo step). |
+| Spelling | Electron's spellchecker (the macOS system checker) in the editable script; right-click for suggestions and Add to Dictionary; Edit ▸ Check Spelling While Typing / Review ▸ Spelling. |
+| Statistics | Review ▸ Statistics: pages, scenes, scenes with a summary, words, running time (1 page ≈ 1 minute), per character speeches / words / scenes, interior / exterior and day / night scene counts. |
+
+## Privacy: report form, opt-in diagnostics, update checks
+
+Help ▸ *Report a problem or request a feature…* (also a button in the About window) opens the shared Dokumenti
+report form (`../dokumenti-ui/support/`, copied by `scripts/sync-ui.js`): it posts to dokumenti-server from the main
+process; if the server cannot be reached the form offers a pre-filled GitHub issue instead and the text is never lost.
+
+**Diagnostics are off by default.** A few seconds after the first launch Skripta asks once; Settings ▸ Diagnostics
+turns them on or off, shows the pending batch and deletes the data on the server. When on, Skripta sends only: app
+version and build, operating system version, architecture, UI language, a random install id, error classes and scrubbed stack
+traces, usage counters by fixed command id (e.g. `file.save`, `element.scene-heading`, `view.treatment`,
+`file.export-treatment-pdf`) and file events with action (`open`/`save`), format (`fountain`, `fdx`, `pdf`), success,
+error class and a size bucket. Never file names, paths, script text, character names, summaries, title-page fields or
+command arguments. Stored in settings.json as `diagnostics: { asked, enabled, installId }`. Tests and the smoke run use
+only the module's local stub server (`DOKUMENTI_SERVER`), never the real server.
+
+## Updates
+
+Skripta ▸ *Check for Updates…* (macOS, under About; on Windows in Help) and Settings ▸ Updates use the shared
+Dokumenti updater (`../dokumenti-ui/update/`, copied by `scripts/sync-ui.js`). Automatic checks run 20 s after launch
+and every 6 hours while the switch "Check for updates automatically" is on (default; stored as
+`updates: { auto, skipped, prompted }` in settings.json). A check sends only the app id, version, platform and
+architecture (`GET /api/updates/skripta?version&platform&arch`); with no network or an error answer an automatic check
+is silent and the app starts normally. Before installing, every open script is saved exactly as `--save-all-and-quit`
+saves it (one shared routine, `saveAllDocs` in main.js); if any save fails nothing is installed. The toolbar's last
+button (next to Settings) opens the "Report a problem or request a feature…" form.
+
+Known limits: **"Install and Restart" appears only in a packaged app signed with the team's Developer ID**; ad-hoc
+builds (`npm run build`) offer "Download…" only. The real install path (Squirrel.Mac on macOS, the downloaded setup
+on Windows) is unproven until the first signed releases of Tabele and Tekst. Tests and the smoke run use only the
+module's local update stub, never the real server.
+
+## Building from source
+
+Skripta lives in the `skripta/` folder of the Dokumenti repository and needs its sibling `dokumenti-ui/` (the shared
+look, About, report form and updater; `scripts/sync-ui.js` copies them in). Node.js (tested with Node 24).
+
+```sh
+cd skripta
+npm ci
+npm test          # copies the shared files, fetches Electron's binary, runs the plain-Node tests (format library,
+                  # editor ⇄ script round trip, Fountain/FDX, Enter/Tab flow, autocomplete, find, pagination, i18n, notices)
+npm start         # bundle the renderer and run in development
+npm run build     # macOS: dist/Skripta-darwin-arm64/Skripta.app (ad-hoc signed; for local use)
+node scripts/build.js --universal  # macOS: arm64 + x86_64 app in dist/Skripta-darwin-universal (ad-hoc signed)
+npm run build:win     # Windows x64 (also on a Mac): dist/Skripta-win32-x64 and the portable zip (unsigned)
+npm run installer:win # the same plus the per-user NSIS installer dist/Skripta-<version>-win-x64-setup.exe (unsigned)
+npm run release   # maintainers: Developer ID signed + notarised DMG and update ZIP (../dokumenti-ui/docs/RELEASING.md)
+npm run smoke     # macOS: drives the packaged app (see below)
+npm run sample    # regenerate sample.fountain (samples/lonely-bot.fountain is a second, hand-written sample)
+npm run icon      # regenerate build/icon.icns (icon:win: build/icon.ico)
+```
+
+`node scripts/build.js --install` (macOS, maintainers) builds and replaces `/Applications/Skripta.app`, saving and
+reopening open scripts first.
+
+`npm run smoke` runs `Skripta.app/Contents/MacOS/Skripta --smoke-test sample.fountain --smoke-out <tmp>`
+(`SKRIPTA_TMP` sets the temporary folder). The windows are transparent, ignore the mouse and never take focus; all
+input goes into the app's own windows (`webContents.sendInputEvent`, `executeJavaScript`), never to the OS, and every
+dialog is stubbed. It types a scene through the Enter/Tab flow and autocomplete, checks dual dialogue, the navigator,
+find, statistics, rename, the Treatment view and summaries, saves, exports a PDF, a treatment PDF and an FDX (Node then
+checks the files), switches language and paper, checks About, the report form and the updater against local stub
+servers, the dialogs at the minimum window size, undo from every focus, refused damaged files, the close prompt, the
+all-or-nothing quit and `--save-all-and-quit`.
+
+## Save all and quit (used by `--install`)
+
+As in Tekst: `Skripta.app/Contents/MacOS/Skripta --save-all-and-quit [--result <file.json>]` asks the running
+instance to save every script with unsaved changes without a dialog — a Fountain file (or an `.fdx` kept
+as Final Draft) in place; any other `.fdx` as `<name>.fountain` next to it; an untitled script as
+`~/Documents/Untitled <YYYY-MM-DD HHmmss>.fountain`; never overwriting (`" 2"`, …) — writes
+`{ "saved": [{ "from", "to" }], "open": [...], "errors": [] }` and quits (stays open on an error, exit 1).
+`node scripts/build.js --install` uses it when the installed Skripta is running, replaces the app and
+reopens the scripts. Serialising is synchronous in the page, so it needs no keep-awake.
+
+## Licence, About, public release
+
+- **GPL-3.0-only** (`LICENSE`, as Tabele). package.json: `license`, `author`, `copyright`, `bundleId`
+  (`app.omnitask.Skripta`) and `repository.url`.
+- Source: <https://github.com/omnitaskba/dokumenti> (package.json `repository.url`; shown in About and `SOURCE.txt`).
+- `scripts/notices.js` (every build) writes `THIRD-PARTY-NOTICES.txt` from the packages in the esbuild bundle
+  (ProseMirror and its helpers MIT, Courier Prime OFL-1.1) plus Electron/Chromium and Lucide, with each
+  licence text; build output copies the legal files into `Skripta.app/Contents/Resources`.
+- **About** (app menu): the shared Dokumenti About window.
+
+## Layout
+
+```
+src/main/      main.js (windows, menu, FDX choice, print/PDF, IPC), open-file.js (reading + checking a script), write-file.js,
+               save-error.js, save-dialog.js, save-target.js, lifecycle.js (close / quit / reuse decisions), platform.js,
+               menu.js, preload.js, settings.js, settings-schema.js, paper.js, recent.js, smoke.js
+src/renderer/  index.html, style.css, src/app.js (host), schema.js, convert.js (script ⇄ ProseMirror), flow.js (Enter/Tab),
+               pages.js (page view), autocomplete.js, find.js, summaries.js, treatment-view.js, saved-state.js,
+               print.js (print view) -> build/ (esbuild); generated/ (shared UI)
+src/shared/    the screenplay format library (separate README)
+src/i18n/      en.json, bs.json, index.js
+scripts/       build.js, bundle.js, notices.js + licence-review.json, sync-ui.js, make-sample.js, make-icon.js, png.js,
+               installer-win.js + installer-win.nsh
+docs/          WINDOWS-TESTING.md, RELEASE-NOTES-1.0.0.md
+test/          run.js (npm test), smoke.js (npm run smoke), shared/run.js (library)
+```
+
+## Known limitations
+
+- **The page view approximates paper in the editor**: page breaks, `(MORE)`/`(CONT'D)` and scene numbers come
+  from `paginate()` (repaginated 300 ms after typing stops), and every sheet is drawn one page tall. The
+  browser wraps lines itself, so in rare cases a line wraps differently from `paginate()`; notes take room on
+  screen but not on paper, so a sheet with a note grows taller than a page (hidden elements take none). The PDF and print always follow `paginate()` exactly.
+- **Shots** cannot be written to Fountain (saved as action); FDX does not carry sections, stray synopses or notes (scene summaries it does).
+- **Spelling language**: on macOS the system checker chooses the language itself (Electron's language
+  setting has no effect there), so there is no separate language setting.
+- **Print…** opens the system print dialog; printing on paper has not been tested (the smoke test exercises Export as
+  PDF only).
+- **Final Draft files** follow the published FDX structure but have not been opened in Final Draft itself; see the
+  FDX limits under *Formats* and in `src/shared/README.md`.
+- **Windows** builds are unsigned test builds (SmartScreen warns); the in-app updater's Windows install path is
+  unproven. Diagnostics and update checks behave as on macOS.
+- Paper size and scene numbering are app settings, not stored in the script (Fountain has no field for them).
+- On macOS Skripta registers `.fountain` as its own type (`LSHandlerRank = Default`) and `.fdx` as Alternate; on
+  Windows the installer only adds both to *Open with* and never changes the default app.

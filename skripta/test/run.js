@@ -1,0 +1,1276 @@
+'use strict';
+// npm test: everything that can be checked in plain Node (no Electron). Also runs the format library's own
+// tests (test/shared/run.js).
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const { spawnSync } = require('child_process');
+const i18n = require('../src/i18n');
+
+const root = path.join(__dirname, '..');
+const TMP_BASE = process.env.SKRIPTA_TMP || os.tmpdir();
+const tmp = fs.mkdtempSync(path.join(TMP_BASE, 'skripta-test-'));
+let failed = 0;
+let passed = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log('ok   ' + name);
+  } catch (e) {
+    failed++;
+    console.log('FAIL ' + name + '\n     ' + (e && e.stack || e).split('\n').slice(0, 4).join('\n     '));
+  }
+}
+
+const read = f => fs.readFileSync(path.join(root, f), 'utf8');
+
+(async () => {
+  const fountain = require('../src/shared/fountain');
+  const fdx = require('../src/shared/fdx');
+  const model = require('../src/shared/model');
+  const { paginate } = require('../src/shared/paginate');
+  const stats = require('../src/shared/stats');
+  const { schema } = require('../src/renderer/src/schema');
+  const convert = require('../src/renderer/src/convert');
+  const flow = require('../src/renderer/src/flow');
+  const { EditorState, TextSelection } = require('prosemirror-state');
+  const { makeSample, SAMPLE, MARKERS } = require('../scripts/make-sample');
+  const samplePath = path.join(root, 'sample.fountain');
+  const B = (type, text, attrs) => model.createBlock(type, text, attrs);
+
+  await test('format library: its own tests (test/shared/run.js)', () => {
+    const r = spawnSync(process.execPath, [path.join(root, 'test', 'shared', 'run.js')], { encoding: 'utf8', cwd: root });
+    const tail = (r.stdout + r.stderr).trim().split('\n').slice(-3).join(' | ');
+    assert.strictEqual(r.status, 0, 'test/shared/run.js failed: ' + tail);
+    console.log('     ' + tail);
+  });
+
+  await test('sample.fountain is (re)generated; it has a title page and every element Fountain can hold', () => {
+    makeSample(samplePath);
+    const d = fountain.parse(fs.readFileSync(samplePath, 'utf8'));
+    assert.strictEqual(d.titlePage.title, MARKERS.title);
+    const types = new Set(d.blocks.map(b => b.type));
+    for (const tp of model.TYPES.filter(x => x !== 'shot' && x !== 'section')) assert.ok(types.has(tp), 'sample lacks ' + tp);
+    assert.ok(!types.has('section'), 'no sections in the sample (not a screenplay element)');
+    assert.ok(d.blocks.some(b => b.type === 'character' && b.dual), 'dual dialogue');
+    assert.ok(d.blocks.some(b => b.type === 'action' && b.centered), 'centred action');
+    assert.ok(d.blocks.some(b => b.type === 'scene' && b.sceneNumber), 'forced scene number');
+    for (const m of ['bold', 'italic', 'underline']) assert.ok(d.blocks.some(b => b.runs.some(r => r[m])), m);
+    const pages = paginate(d, { paper: 'letter' }).pageCount;
+    assert.ok(pages >= 4 && pages <= 6, 'sample is ' + pages + ' pages');
+  });
+
+  await test('samples/lonely-bot.fountain: parses as intended, saves byte for byte, 4–5 pages, a summary for every scene', () => {
+    const text = read('samples/lonely-bot.fountain');
+    const d = fountain.parse(text);
+    assert.strictEqual(fountain.serialize(d), text);
+    const pages = paginate(d, { paper: 'letter' }).pageCount;
+    assert.ok(pages >= 4 && pages <= 5, pages + ' pages');
+    const tp = d.titlePage;
+    assert.deepStrictEqual([tp.title, tp.author, tp.version], ['Out of Office', 'Skripta sample', '1']);
+    assert.ok(tp.credit && tp.source && tp.draftDate && tp.contact && !tp.extra.length);
+    const sc = stats.scenes(d);
+    assert.ok(sc.length >= 6 && sc.length <= 8, sc.length + ' scenes');
+    assert.ok(sc.every(s => s.summary), 'every scene has a summary');
+    assert.strictEqual(sc.filter(s => s.summary.includes('\n')).length, 1, 'one two-paragraph summary');
+    const types = new Set(d.blocks.map(b => b.type));
+    for (const t of ['scene', 'synopsis', 'action', 'character', 'parenthetical', 'dialogue', 'transition', 'note']) assert.ok(types.has(t), t);
+    assert.ok(!types.has('shot') && !types.has('section'));
+    assert.strictEqual(d.blocks.filter(b => b.dual).length, 1);
+    assert.strictEqual(d.blocks.filter(b => b.centered).length, 1);
+    const cues = d.blocks.filter(b => b.type === 'character').map(model.blockText);
+    assert.ok(cues.some(c => /\(V\.O\.\)/.test(c)) && cues.some(c => /\(O\.S\.\)/.test(c)));
+    const heads = sc.map(s => s.heading);
+    assert.ok(heads.some(h => /^INT/.test(h)) && heads.some(h => /^EXT/.test(h)) && heads.some(h => / DAY$/.test(h)) && heads.some(h => / NIGHT$/.test(h)));
+    assert.ok(['italic', 'bold', 'underline'].every(m => d.blocks.some(b => b.runs.some(r => r[m]))));
+  });
+
+  await test('Fountain: open → save without edits gives the sample back byte for byte (through the editor document too)', () => {
+    const d = fountain.parse(SAMPLE);
+    assert.strictEqual(fountain.serialize(d), SAMPLE);
+    const pm = convert.toPM(d);
+    const again = { titlePage: d.titlePage, blocks: convert.fromPM(pm, { dropEmpty: true }) };
+    assert.strictEqual(fountain.serialize(again), SAMPLE);
+  });
+
+  await test('title page version: Fountain round trip with and without, written before Draft date, never in extra', () => {
+    const d = fountain.parse(SAMPLE);
+    assert.strictEqual(d.titlePage.version, '2');
+    assert.ok(!d.titlePage.extra.some(([k]) => /version/i.test(k)));
+    assert.ok(/\nVersion: 2\nDraft date: /.test(fountain.serialize(d)));
+    const lower = fountain.parse('Title: X\nversion: Blue revision\n\nINT. A - DAY\n');
+    assert.strictEqual(lower.titlePage.version, 'Blue revision');
+    const without = 'Title: X\nDraft date: 1. 1. 2026.\n\nINT. A - DAY\n';
+    const w = fountain.parse(without);
+    assert.strictEqual(w.titlePage.version, '');
+    assert.strictEqual(fountain.serialize(w), without, 'no version: byte-identical');
+    assert.strictEqual(model.normalizeDoc({}).titlePage.version, '');
+    for (const v of ['3', '2.1', 'Blue revision', 'Verzija 4']) {
+      const back = fdx.parse(fdx.serialize({ titlePage: { title: 'T', version: v, draftDate: 'D' }, blocks: [] })).titlePage;
+      assert.strictEqual(back.version, v, 'FDX ' + v);
+      assert.strictEqual(back.draftDate, 'D');
+    }
+  });
+
+  await test('title page version: a plain number gets the label, anything else prints as typed', () => {
+    const { versionText } = require('../src/renderer/src/print');
+    const bs = n => i18n.translate('bs', 'tp.versionN', { v: n });
+    assert.strictEqual(versionText('3'), 'Version 3');
+    assert.strictEqual(versionText('2.1', bs), 'Verzija 2.1');
+    assert.strictEqual(versionText('Blue revision'), 'Blue revision');
+    assert.strictEqual(versionText('v3'), 'v3');
+    assert.strictEqual(versionText('3a'), '3a');
+    assert.strictEqual(i18n.translate('en', 'tp.field.version'), 'Version');
+    assert.strictEqual(i18n.translate('bs', 'tp.field.version'), 'Verzija');
+  });
+
+  // a document with every type, attribute and mark, multi-line text, Bosnian letters
+  const every = model.normalizeDoc({
+    titlePage: { title: 'T', credit: 'by', author: 'A', source: 'S', version: '3', draftDate: 'D', contact: 'C\nD', extra: [['Revision', 'Blue']] },
+    blocks: [
+      { type: 'section', runs: [{ text: 'Act One' }], level: 2 },
+      { type: 'synopsis', runs: [{ text: 'Short.' }] },
+      { type: 'scene', runs: [{ text: 'INT. KUĆA - DAN' }], sceneNumber: '12A' },
+      { type: 'action', runs: [{ text: 'Plain ' }, { text: 'bold', bold: true }, { text: ' and ' }, { text: 'all', bold: true, italic: true, underline: true }, { text: '\nsecond line čćžšđ' }] },
+      { type: 'action', runs: [{ text: 'THE END' }], centered: true },
+      { type: 'shot', runs: [{ text: 'CLOSE ON THE KEY' }] },
+      { type: 'character', runs: [{ text: 'AMRA (V.O.)' }] },
+      { type: 'parenthetical', runs: [{ text: '(tiho)' }] },
+      { type: 'dialogue', runs: [{ text: 'Zdravo.' }] },
+      { type: 'character', runs: [{ text: 'DINO' }], dual: true },
+      { type: 'dialogue', runs: [{ text: 'Ćao.', italic: true }] },
+      { type: 'lyrics', runs: [{ text: 'La la' }] },
+      { type: 'note', runs: [{ text: 'fix this' }] },
+      { type: 'page_break', runs: [] },
+      { type: 'transition', runs: [{ text: 'CUT TO:' }] },
+      { type: 'action', runs: [] },
+    ],
+  });
+
+  await test('editor document ⇄ script: exact round trip (every type, attribute, mark, newline, empty element)', () => {
+    const pm = convert.toPM(every);
+    assert.strictEqual(pm.childCount, every.blocks.length);
+    assert.deepStrictEqual(convert.fromPM(pm), every.blocks);
+    const sample = fountain.parse(SAMPLE);
+    assert.deepStrictEqual(convert.fromPM(convert.toPM(sample)), sample.blocks);
+    // dropEmpty leaves out only the empty text element
+    assert.deepStrictEqual(convert.fromPM(pm, { dropEmpty: true }), every.blocks.slice(0, -1));
+    // an empty script starts as one empty scene heading
+    const empty = convert.toPM(model.createDoc());
+    assert.strictEqual(empty.childCount, 1);
+    assert.strictEqual(empty.firstChild.type.name, 'scene');
+    // the schema is valid for every converted document
+    pm.check();
+  });
+
+  await test('Final Draft: export → import keeps types, text, marks, dual and scene numbers (FDX limits per the library README)', () => {
+    const d = fountain.parse(SAMPLE);
+    const xml = fdx.serialize(d);
+    assert.ok(/<FinalDraft[^>]*DocumentType="Script"/.test(xml), 'FinalDraft root');
+    const back = fdx.parse(xml);
+    // FDX keeps scene summaries (synopses right after a heading); other synopses, sections and notes are not written
+    const isSummary = (bs, i) => { let k = i; while (k > 0 && bs[k - 1].type === 'synopsis') k--; return k > 0 && bs[k - 1].type === 'scene'; };
+    const printing = d.blocks.filter((b, i) => !['section', 'note'].includes(b.type) && (b.type !== 'synopsis' || isSummary(d.blocks, i)));
+    const strip = bs => bs.map(b => ({ type: b.type, text: model.blockText(b).replace(/\n/g, ' '), dual: !!b.dual, centered: !!b.centered, sceneNumber: b.sceneNumber || null }));
+    const flat = bs => strip(bs.flatMap(b => (b.runs.some(r => r.text.includes('\n')) ? model.blockText(b).split('\n').map(t => ({ ...b, runs: [{ text: t }] })) : [b])));
+    assert.deepStrictEqual(flat(back.blocks), flat(printing));
+    assert.strictEqual(back.titlePage.title, d.titlePage.title);
+    // and the editor document of the imported file round-trips exactly
+    assert.deepStrictEqual(convert.fromPM(convert.toPM(back)), model.normalizeDoc(back).blocks);
+  });
+
+  await test('scene summaries: get/set on a doc, stats summary, Fountain byte identity with multi-paragraph summaries', () => {
+    const S = require('../src/shared/summary');
+    const d = fountain.parse(SAMPLE);
+    const sc = stats.scenes(d);
+    assert.strictEqual(sc.filter(s => s.summary).length, sc.length - 1, 'all but one sample scene have a summary');
+    const two = sc.find(s => s.summary.includes('\n'));
+    assert.ok(two, 'a two-paragraph summary');
+    assert.strictEqual(two.synopsis, two.summary.split('\n')[0]);
+    assert.strictEqual(S.getSummary(d, two.blockIndex), two.summary);
+    const set = S.setSummary(d, two.blockIndex, 'One.\n\nTwo.\nThree.');
+    assert.strictEqual(S.getSummary(set, two.blockIndex), 'One.\nTwo.\nThree.');
+    assert.strictEqual(set.blocks.length, d.blocks.length + 1);
+    const removed = S.setSummary(d, two.blockIndex, '  ');
+    assert.strictEqual(S.getSummary(removed, two.blockIndex), '');
+    assert.strictEqual(removed.blocks.length, d.blocks.length - 2);
+    assert.strictEqual(fountain.serialize(fountain.parse(fountain.serialize(set))), fountain.serialize(set));
+    const text = 'INT. A - DAY\n\n= First.\n\n= Second.\n\nAction.\n';
+    assert.strictEqual(fountain.serialize(fountain.parse(text)), text);
+    assert.throws(() => S.setSummary(d, 0, 'x'));
+  });
+
+  await test('scene summaries: FDX writes them as Final Draft scene properties and reads them back', () => {
+    const d = { titlePage: model.createTitlePage(), blocks: [B('scene', 'INT. A - DAY'), B('synopsis', 'First & <one>.'), B('synopsis', 'Second.'), B('action', 'Text.'), B('synopsis', 'Not a summary.'), B('scene', 'EXT. B - NIGHT')] };
+    const xml = fdx.serialize(d);
+    assert.ok(xml.includes('<SceneProperties Title=""><Summary><Paragraph><Text>First &amp; &lt;one&gt;.</Text></Paragraph><Paragraph><Text>Second.</Text></Paragraph></Summary></SceneProperties>'), xml);
+    assert.ok(!xml.includes('Not a summary'));
+    const back = fdx.parse(xml);
+    assert.deepStrictEqual(back.blocks.map(b => b.type + ':' + model.blockText(b)), ['scene:INT. A - DAY', 'synopsis:First & <one>.', 'synopsis:Second.', 'action:Text.', 'scene:EXT. B - NIGHT']);
+  });
+
+  await test('treatment layout: every scene listed, summaries at action width, a heading never alone at the bottom of a page', () => {
+    const { layoutTreatment } = require('../src/shared/treatment');
+    const r = layoutTreatment(fountain.parse(SAMPLE), { paper: 'letter' });
+    const heads = r.pages.flatMap(p => p.lines).filter(l => l.kind === 'heading');
+    assert.strictEqual(heads.length, 8);
+    assert.ok(heads.every(h => h.bold && h.col === 15 && h.extra && /\d/.test(h.extra.text)));
+    assert.ok(!r.pages.some(p => p.lines.some(l => l.kind === 'act')), 'no act titles');
+    // many scenes with long summaries: check every page end
+    const blocks = [];
+    for (let i = 0; i < 60; i++) { blocks.push(B('scene', 'INT. ROOM ' + i + ' - DAY')); blocks.push(B('synopsis', 'Something happens here that takes a few words to tell, and then a few more. '.repeat(1 + (i % 4)))); blocks.push(B('action', 'x')); }
+    const big = layoutTreatment({ blocks }, { paper: 'letter' });
+    assert.ok(big.pageCount > 3);
+    for (const p of big.pages) {
+      assert.ok(p.lines.length <= big.linesPerPage);
+      const last = p.lines.filter(l => l.kind !== 'blank').pop();
+      assert.notStrictEqual(last.kind, 'heading', 'page ' + p.number + ' ends with a heading');
+    }
+    assert.strictEqual(big.pages.flatMap(p => p.lines).filter(l => l.kind === 'heading').length, 60);
+  });
+
+  // ---- hidden summaries in the script view (ProseMirror level)
+  const sumDoc = () => convert.toPM({ blocks: [B('action', 'Before.'), B('scene', 'INT. A - DAY'), B('synopsis', 'Sum one.'), B('synopsis', 'Sum two.'), B('action', 'After.'), B('section', 'Act'), B('synopsis', 'Outline note.')] });
+  const guarded = (doc, pos) => EditorState.create({ doc, selection: TextSelection.create(doc, pos), plugins: [require('../src/renderer/src/summaries').guardPlugin()] });
+  const run1 = (st, cmd) => { let n = st; cmd(st, (tr) => { n = st.applyTransaction(tr).state; }); return n; };
+  const list = s => { const o = []; s.doc.forEach(n => o.push(n.type.name + ':' + n.textContent)); return o; };
+
+  await test('hidden summaries: the caret never rests in one (moving forward skips it, backward lands at the heading end)', () => {
+    const d = sumDoc(); const st = convert.blockStarts(d);
+    let s = guarded(d, st[1] + 13);
+    s = s.apply(s.tr.setSelection(TextSelection.create(s.doc, st[2] + 3)));
+    assert.strictEqual(flow.currentBlock(s).node.textContent, 'After.');
+    s = guarded(d, st[4] + 1);
+    s = s.apply(s.tr.setSelection(TextSelection.create(s.doc, st[3] + 2)));
+    assert.strictEqual(flow.currentBlock(s).node.type.name, 'scene');
+    s = guarded(d, st[1] + 1); // a selection extended across it keeps both ends outside
+    s = s.apply(s.tr.setSelection(TextSelection.create(s.doc, st[1] + 1, st[2] + 2)));
+    assert.ok(![2, 3].includes(s.doc.resolve(s.selection.head).index(0)));
+  });
+
+  await test('hidden summaries: arrow keys step over them (right/down from the heading end, left/up back to it)', () => {
+    const S = require('../src/renderer/src/summaries');
+    const d = sumDoc(); const st = convert.blockStarts(d);
+    let s = guarded(d, st[1] + 13);
+    s = run1(s, S.arrow('right'));
+    assert.strictEqual(s.selection.head, st[4] + 1);
+    s = run1(s, S.arrow('left'));
+    assert.strictEqual(s.selection.head, st[1] + 13);
+    assert.strictEqual(S.arrow('right')(guarded(d, st[0] + 2), () => {}), false, 'elsewhere the default applies');
+  });
+
+  await test('hidden summaries: Enter at the end of a heading puts the new element after the summary; Tab and page break too', () => {
+    const d = sumDoc(); const st = convert.blockStarts(d);
+    let s = guarded(d, st[1] + 13);
+    s = run1(s, flow.enter);
+    assert.deepStrictEqual(list(s).slice(1, 5), ['scene:INT. A - DAY', 'synopsis:Sum one.', 'synopsis:Sum two.', 'action:']);
+    s = guarded(d, st[1] + 13);
+    s = run1(s, flow.insertPageBreak);
+    assert.deepStrictEqual(list(s).slice(1, 5), ['scene:INT. A - DAY', 'synopsis:Sum one.', 'synopsis:Sum two.', 'page_break:']);
+  });
+
+  await test('hidden summaries: Backspace/Delete never join into them; deleting a heading deletes its summary (one step); converting keeps it visible', () => {
+    const S = require('../src/renderer/src/summaries');
+    const { joinBackward } = require('prosemirror-commands');
+    const d = sumDoc(); const st = convert.blockStarts(d);
+    let s = guarded(d, st[4] + 1);
+    s = run1(s, S.backspace);
+    assert.deepStrictEqual(list(s), list({ doc: d }), 'Backspace at the start of the next element changes nothing');
+    assert.strictEqual(flow.currentBlock(s).node.type.name, 'scene');
+    s = guarded(d, st[1] + 13);
+    assert.ok(S.deleteForward(s, () => {}));
+    // an empty heading joined away: its summary goes in the same transaction group
+    const d2 = convert.toPM({ blocks: [B('action', 'Before.'), B('scene', ''), B('synopsis', 'Sum.'), B('action', 'After.')] });
+    s = guarded(d2, convert.blockStarts(d2)[1] + 1);
+    joinBackward(s, (tr) => { s = s.applyTransaction(tr).state; });
+    assert.deepStrictEqual(list(s), ['action:Before.', 'action:After.']);
+    // converted to action: the summary stays, now a visible synopsis
+    s = guarded(d, st[1] + 2);
+    s = run1(s, flow.setElement('action'));
+    assert.deepStrictEqual(list(s).slice(1, 4), ['action:INT. A - DAY', 'synopsis:Sum one.', 'synopsis:Sum two.']);
+  });
+
+  await test('hidden summaries: find and replace-all skip them; other synopses are found; a copied scene carries its summary', () => {
+    const { findAll } = require('../src/renderer/src/find');
+    const d = sumDoc();
+    assert.strictEqual(findAll(d, 'Sum').length, 0);
+    assert.strictEqual(findAll(d, 'Outline').length, 0, 'a stray synopsis is hidden too');
+    assert.strictEqual(findAll(d, 'Act').length, 0, 'sections are hidden');
+    assert.strictEqual(findAll(d, 'Sum', { includeHidden: true }).length, 2);
+    const st = convert.blockStarts(d);
+    const slice = d.slice(st[1], st[5]);
+    const names = []; slice.content.forEach(n => names.push(n.type.name));
+    assert.deepStrictEqual(names, ['scene', 'synopsis', 'synopsis', 'action']);
+  });
+
+  await test('sections and stray synopses: kept byte for byte, hidden, never reached by the caret, never joined into, carried with their scene', () => {
+    const S = require('../src/renderer/src/summaries');
+    const { findAll } = require('../src/renderer/src/find');
+    const text = read('test/fixtures/sections.fountain');
+    const fx = fountain.parse(text);
+    assert.deepStrictEqual(fx.blocks.filter(b => b.type === 'section').map(b => b.level), [1, 2, 3, 1]);
+    assert.strictEqual(fountain.serialize(fx), text);
+    const pm = convert.toPM(fx);
+    assert.strictEqual(fountain.serialize({ titlePage: fx.titlePage, blocks: convert.fromPM(pm, { dropEmpty: true }) }), text, 'through the editor document');
+    const st = convert.blockStarts(pm);
+    // the caret at the very start (a hidden section at the top) moves to the first visible element
+    let s = guarded(pm, st[3] + 1);
+    s = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 1)));
+    assert.strictEqual(flow.currentBlock(s).node.type.name, 'scene');
+    // arrows step over a hidden run; Backspace at the start of the scene after it changes nothing
+    const i6 = fx.blocks.findIndex(b => b.type === 'action' && model.blockText(b) === 'A train pulls in.');
+    const iPlat = fx.blocks.findIndex(b => b.type === 'scene' && /PLATFORM/.test(model.blockText(b)));
+    s = guarded(pm, st[i6] + 1 + 'A train pulls in.'.length);
+    s = run1(s, S.arrow('right'));
+    assert.strictEqual(s.selection.head, st[iPlat] + 1);
+    const before = list(s);
+    s = run1(s, S.backspace);
+    assert.deepStrictEqual(list(s), before);
+    assert.strictEqual(s.selection.head, st[i6] + 1 + 'A train pulls in.'.length);
+    assert.ok(S.deleteForward(s, () => {}), 'Delete before a hidden run does not join');
+    // find never sees them
+    assert.strictEqual(findAll(pm, 'ACT').length, 0);
+    assert.strictEqual(findAll(pm, 'stray').length, 0);
+    // a scene's range (heading to next heading) carries the hidden elements inside it
+    const slice = pm.slice(st[i6 - 2], st[iPlat]);
+    const names = []; slice.content.forEach(n => names.push(n.type.name));
+    assert.deepStrictEqual(names, ['scene', 'synopsis', 'action', 'section', 'synopsis']);
+  });
+
+  await test('scene numbers: always on; numbering changes no line wrapping or page break', () => {
+    const d = fountain.parse(SAMPLE);
+    const strip = r => r.pages.map(p => p.lines.map(l => [l.blockIndex, l.type, l.col, (l.runs || []).map(x => x.text).join(''), l.right ? l.right.col : null]));
+    const a = paginate(d, { paper: 'letter', sceneNumbers: true }), b = paginate(d, { paper: 'letter' });
+    assert.deepStrictEqual(strip(a), strip(b));
+    assert.deepStrictEqual(a.blockPage, b.blockPage);
+    const nums = a.pages.flatMap(p => p.lines).filter(l => l.sceneNumber).map(l => l.sceneNumber);
+    assert.deepStrictEqual(nums, ['1', '2', '7A', '4', '5', '6', '7', '8']);
+    const app = read('src/renderer/src/app.js');
+    assert.ok(/const SCENE_NUMBERS = true;/.test(app) && !/settings\.sceneNumbers/.test(app));
+    // once, in the left margin only (no right-margin number on screen or in print)
+    assert.ok(!/numbered::after/.test(app + read('src/renderer/style.css')), 'no right-margin number on screen');
+    assert.ok(!/TEXT_RIGHT \+ 1/.test(read('src/renderer/src/print.js')), 'no right-margin number in print');
+  });
+
+  await test('treatment view helpers: summary run of each scene on the editor document; replacing it is one step', () => {
+    const { sceneSummaries, setSummaryTr } = require('../src/renderer/src/summaries');
+    const pm = convert.toPM(fountain.parse(SAMPLE));
+    const sums = sceneSummaries(pm);
+    assert.strictEqual(sums.length, 8);
+    assert.strictEqual(sums.filter(s => s.paragraphs.length).length, 7);
+    const st = EditorState.create({ doc: pm });
+    const tr = setSummaryTr(st.tr, sums[0].index, 'Nova.\n\nDruga.');
+    assert.strictEqual(tr.steps.length, 1);
+    assert.deepStrictEqual(sceneSummaries(tr.doc)[0].paragraphs, ['Nova.', 'Druga.']);
+  });
+
+  // ---- Final Draft flow (Enter / Tab) on real editor states (no DOM needed)
+  const stateOf = (blocks, caretBlock = blocks.length - 1, at = 'end') => {
+    const doc = convert.toPM({ blocks });
+    const starts = convert.blockStarts(doc);
+    const node = doc.child(caretBlock);
+    const pos = starts[caretBlock] + 1 + (at === 'end' ? node.content.size : at);
+    return EditorState.create({ doc, selection: TextSelection.create(doc, pos) });
+  };
+  const apply = (state, cmd) => { let next = state; cmd(state, tr => { next = state.apply(tr); }); return next; };
+  const types = s => { const out = []; s.doc.forEach(n => out.push(n.type.name)); return out; };
+  const caret = s => flow.currentBlock(s).node.type.name;
+
+  await test('flow: the Enter/Tab tables match Final Draft', () => {
+    assert.deepStrictEqual(['scene', 'action', 'character', 'parenthetical', 'dialogue', 'transition'].map(flow.nextOnEnter), ['action', 'action', 'dialogue', 'dialogue', 'action', 'scene']);
+    assert.strictEqual(flow.tabTarget('action'), 'character');
+    assert.strictEqual(flow.tabTarget('character'), 'transition');
+    assert.strictEqual(flow.tabTarget('transition'), 'scene');
+    assert.deepStrictEqual(flow.SHORTCUT_TYPES, ['scene', 'action', 'character', 'parenthetical', 'dialogue', 'transition', 'shot']);
+  });
+
+  await test('flow: Enter after scene → action → action; character → dialogue; parenthetical → dialogue; dialogue → action; empty → action', () => {
+    let s = stateOf([B('scene', 'INT. KUĆA - DAN')]);
+    s = apply(s, flow.enter); assert.strictEqual(caret(s), 'action');
+    s = apply(s, flow.insertText ? flow.insertText : (st, d) => d(st.tr.insertText('Ana ulazi.')));
+    s = apply(s, flow.enter); assert.strictEqual(caret(s), 'action');
+    s = apply(s, flow.tab); assert.strictEqual(caret(s), 'character'); // Tab on an empty action
+    s = apply(s, (st, d) => d(st.tr.insertText('ANA')));
+    s = apply(s, flow.enter); assert.strictEqual(caret(s), 'dialogue');
+    s = apply(s, flow.tab); assert.strictEqual(caret(s), 'parenthetical'); // Tab in an empty dialogue
+    assert.strictEqual(flow.currentBlock(s).node.textContent, '()');
+    s = apply(s, (st, d) => d(st.tr.insertText('tiho')));
+    assert.strictEqual(flow.currentBlock(s).node.textContent, '(tiho)');
+    s = apply(s, flow.enter); assert.strictEqual(caret(s), 'dialogue'); // Enter before ")" leaves the parenthetical
+    s = apply(s, (st, d) => d(st.tr.insertText('Dobro jutro.')));
+    s = apply(s, flow.enter); assert.strictEqual(caret(s), 'action');
+    s = apply(s, flow.tab); s = apply(s, flow.tab); assert.strictEqual(caret(s), 'transition'); // empty character → transition
+    s = apply(s, flow.tab); assert.strictEqual(caret(s), 'scene'); // empty transition → scene
+    s = apply(s, flow.enter); assert.strictEqual(caret(s), 'action'); // Enter on an empty element: back to action
+    assert.deepStrictEqual(types(s), ['scene', 'action', 'character', 'parenthetical', 'dialogue', 'action']);
+  });
+
+  await test('flow: typing int./ext. at the start of an action makes a scene heading; "CUT TO:" a transition; "(" in an empty dialogue a parenthetical; caps in cues', () => {
+    const fakeView = (state) => { const v = { state, dispatch: tr => { v.state = v.state.apply(tr); } }; return v; };
+    const type = (v, text) => { for (const ch of text) { const { from, to } = v.state.selection; if (!flow.textInput(v, from, to, ch)) v.dispatch(v.state.tr.insertText(ch, from, to)); } };
+    let v = fakeView(stateOf([B('action', '')]));
+    type(v, 'int. kuća - noć');
+    assert.strictEqual(caret(v.state), 'scene');
+    assert.strictEqual(flow.currentBlock(v.state).node.textContent, 'INT. KUĆA - NOĆ');
+    v = fakeView(stateOf([B('action', '')]));
+    type(v, 'SMASH CUT TO:');
+    assert.strictEqual(caret(v.state), 'transition');
+    v = fakeView(stateOf([B('action', '')]));
+    type(v, 'He went to: the shop');
+    assert.strictEqual(caret(v.state), 'action', 'lower-case text ending in to: stays action');
+    v = fakeView(stateOf([B('character', 'ANA'), B('dialogue', '')]));
+    type(v, '(beat');
+    assert.strictEqual(caret(v.state), 'parenthetical');
+    assert.strictEqual(flow.currentBlock(v.state).node.textContent, '(beat)');
+    v = fakeView(stateOf([B('character', '')]));
+    type(v, 'dino');
+    assert.strictEqual(flow.currentBlock(v.state).node.textContent, 'DINO');
+  });
+
+  await test('flow: ⌘D makes the current speech the right side of a dual dialogue (and back); ⌘1…⌘7 change the element', () => {
+    let s = stateOf([B('character', 'ANA'), B('dialogue', 'Da.'), B('character', 'DINO'), B('dialogue', 'Ne.')], 3);
+    s = apply(s, flow.toggleDual);
+    assert.strictEqual(s.doc.child(2).attrs.dual, true);
+    s = apply(s, flow.toggleDual);
+    assert.strictEqual(s.doc.child(2).attrs.dual, false);
+    s = stateOf([B('action', 'int. house')]);
+    s = apply(s, flow.setElement('scene'));
+    assert.strictEqual(s.doc.child(0).type.name, 'scene');
+    assert.strictEqual(s.doc.child(0).textContent, 'INT. HOUSE');
+    s = apply(s, flow.insertPageBreak);
+    assert.deepStrictEqual(types(s), ['scene', 'page_break', 'action']);
+  });
+
+  await test('autocomplete: previous-but-one speaker first, scene prefixes, locations and times', () => {
+    const { context } = require('../src/renderer/src/autocomplete');
+    const sugg = { characters: ['AMRA', 'DINO', 'MUJO', 'ADNAN'], locations: ['KAFANA', 'KUĆA'], times: ['DAN', 'NOĆ', 'DAY'], transitions: ['CUT TO:'] };
+    let s = stateOf([B('character', 'AMRA'), B('dialogue', 'x'), B('character', 'ADNAN'), B('dialogue', 'y'), B('character', 'A')]);
+    let c = context(s, sugg, ['INT.', 'EXT.']);
+    assert.deepStrictEqual(c.items, ['AMRA', 'ADNAN'], 'AMRA (spoke before last) first');
+    s = stateOf([B('scene', 'E')]);
+    c = context(s, sugg, ['INT.', 'EXT.', 'EST.']);
+    assert.deepStrictEqual(c.items, ['EXT. ', 'EST. ']);
+    s = stateOf([B('scene', 'INT. K')]);
+    assert.deepStrictEqual(context(s, sugg, ['INT.']).items, ['KAFANA', 'KUĆA']);
+    s = stateOf([B('scene', 'INT. KUĆA - N')]);
+    assert.deepStrictEqual(context(s, sugg, ['INT.']).items, ['NOĆ']);
+    s = stateOf([B('scene', 'INT. KUĆA')], 0, 3);
+    assert.strictEqual(context(s, sugg, ['INT.']), null, 'only at the end of an element');
+  });
+
+  await test('find: match case and whole words, across elements, positions inside each element', () => {
+    const { findAll } = require('../src/renderer/src/find');
+    const doc = convert.toPM({ blocks: [B('action', 'Ana i ana. Banana.'), B('dialogue', 'ANA!')] });
+    assert.strictEqual(findAll(doc, 'ana').length, 4); // Ana, ana, Banana (once, no overlaps), ANA
+    assert.strictEqual(findAll(doc, 'ana', { wholeWord: true }).length, 3);
+    assert.strictEqual(findAll(doc, 'ana', { wholeWord: true, caseSensitive: true }).length, 1);
+    const m = findAll(doc, 'ANA', { caseSensitive: true })[0];
+    assert.strictEqual(doc.textBetween(m.from, m.to), 'ANA');
+    assert.strictEqual(findAll(doc, 'čć').length, 0);
+  });
+
+  await test('page view: one break widget per page after the first, inside a dialogue when it continues (MORE)/(CONT\'D)', () => {
+    const { buildDecorations } = require('../src/renderer/src/pages');
+    const d = fountain.parse(SAMPLE);
+    const pm = convert.toPM(d);
+    const result = paginate({ blocks: convert.fromPM(pm) }, { paper: 'letter', sceneNumbers: true });
+    const set = buildDecorations(pm, result, { paper: 'letter', sceneNumbers: true });
+    const all = set.find();
+    const gaps = all.filter(x => x.spec && x.spec.key && x.spec.key.startsWith('gap:'));
+    assert.strictEqual(gaps.length, result.pageCount - 1);
+    assert.ok(all.some(x => x.spec && x.spec.key && x.spec.key.startsWith('end:')));
+    const nums = all.filter(x => x.type && x.type.attrs && x.type.attrs['data-num']).map(x => x.type.attrs['data-num']);
+    assert.ok(nums.includes('7A') && nums.includes('1'), 'scene numbers ' + nums.join(','));
+    // a long speech that has to continue on the next page
+    const long = { blocks: [B('scene', 'INT. X - DAY')] };
+    for (let i = 0; i < 40; i++) long.blocks.push(B('action', 'Line ' + i));
+    long.blocks.push(B('character', 'ANA'));
+    for (let i = 0; i < 12; i++) long.blocks.push(B('dialogue', 'This is a sentence that goes on. Another one here, and still more words to wrap.'));
+    const pm2 = convert.toPM(long);
+    const r2 = paginate(long, { paper: 'letter' });
+    const deco2 = buildDecorations(pm2, r2, { paper: 'letter' }).find().filter(x => x.spec && x.spec.key && x.spec.key.startsWith('gap:'));
+    assert.ok(deco2.some(x => /CONT'D/.test(x.spec.key) && /MORE/.test(x.spec.key)), 'a gap with (MORE)/(CONT\'D): ' + deco2.map(x => x.spec.key).join(' | '));
+  });
+
+  await test('performance: a 120-page script converts, paginates and gets its page decorations quickly', () => {
+    const { buildDecorations } = require('../src/renderer/src/pages');
+    const base = fountain.parse(SAMPLE).blocks;
+    const blocks = [];
+    while (blocks.length < base.length * 21) blocks.push(...base);
+    const pm = convert.toPM({ blocks });
+    const t0 = process.hrtime.bigint();
+    const runs = 5;
+    let pages = 0;
+    for (let i = 0; i < runs; i++) {
+      const bl = convert.fromPM(pm);
+      const r = paginate({ blocks: bl }, { paper: 'letter' });
+      buildDecorations(pm, r, { paper: 'letter' });
+      stats.suggest({ blocks: bl });
+      pages = r.pageCount;
+    }
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6 / runs;
+    console.log(`     ${pages} pages, ${blocks.length} elements: ${ms.toFixed(1)} ms per repagination (debounced, not per keystroke)`);
+    assert.ok(pages >= 110, 'only ' + pages + ' pages');
+    assert.ok(ms < 250, ms + ' ms');
+  });
+
+  await test('i18n: en.json and bs.json have identical key sets, nothing empty', () => {
+    const en = Object.keys(i18n.DICTIONARIES.en).sort();
+    const bs = Object.keys(i18n.DICTIONARIES.bs).sort();
+    assert.deepStrictEqual(bs.filter(k => !en.includes(k)), [], 'only in bs');
+    assert.deepStrictEqual(en.filter(k => !bs.includes(k)), [], 'only in en');
+    for (const k of bs) assert.ok(String(i18n.DICTIONARIES.bs[k]).length > 0, 'empty bs value ' + k);
+  });
+
+  await test('i18n: every key used by index.html, app.js and main.js exists; agreed Bosnian element names', () => {
+    const html = read('src/renderer/index.html');
+    const src = read('src/renderer/src/app.js') + read('src/main/main.js') + read('src/renderer/src/treatment-view.js');
+    const keys = new Set([
+      ...[...html.matchAll(/data-i18n(?:-label|-placeholder)?="([^"]+)"/g)].map(m => m[1]),
+      ...[...src.matchAll(/\bt\('([a-zA-Z][\w.]*)'(?!\s*\+)/g)].map(m => m[1]),
+      ...[...src.matchAll(/\b(?:label|tip): '([a-z][\w]*\.[\w.]+)'/g)].map(m => m[1]),
+      ...model.TYPES.map(x => 'el.' + x),
+      ...['letter', 'a4'].flatMap(k => ['page.paper.' + k, 'page.paper.' + k + '.size']),
+    ]);
+    assert.ok(keys.size > 120, 'found only ' + keys.size + ' keys');
+    const missing = [...keys].filter(k => !['en', 'bs'].every(l => String(i18n.DICTIONARIES[l][k] || '').length > 0));
+    assert.deepStrictEqual(missing, []);
+    const bs = i18n.DICTIONARIES.bs;
+    assert.deepStrictEqual(['scene', 'action', 'character', 'parenthetical', 'dialogue', 'transition', 'shot'].map(k => bs['el.' + k]),
+      ['Naslov scene', 'Radnja', 'Lik', 'Zagrada', 'Dijalog', 'Prijelaz', 'Kadar']);
+    assert.deepStrictEqual(['group.home', 'group.insert', 'group.page', 'group.review'].map(k => bs[k]), ['Početna', 'Umetni', 'Stranica', 'Pregled']);
+    i18n.setLanguage('bs');
+    assert.strictEqual(i18n.t('status.page', { page: 1, pages: 3 }), 'Stranica 1 od 3');
+    i18n.setLanguage('en');
+  });
+
+  await test('Dokumenti UI: synced files match ../dokumenti-ui byte for byte; root is dk-root dk-window data-app=skripta', () => {
+    const { sync, SOURCE, TARGET, FILES, copyName, MAIN_TARGET, MAIN_FILES } = require('../scripts/sync-ui');
+    if (!FILES.every(f => fs.existsSync(path.join(TARGET, copyName(f))))) sync({ quiet: true });
+    for (const f of FILES) {
+      const copy = fs.readFileSync(path.join(TARGET, copyName(f)));
+      if (fs.existsSync(SOURCE)) assert.ok(copy.equals(fs.readFileSync(path.join(SOURCE, f))), f + ' differs from ' + SOURCE + ' (run node scripts/sync-ui.js)');
+    }
+    for (const f of MAIN_FILES) assert.ok(fs.readFileSync(path.join(MAIN_TARGET, copyName(f))).equals(fs.readFileSync(path.join(SOURCE, f))), f + ' differs');
+    const html = read('src/renderer/index.html');
+    assert.ok(/<html[^>]*class="dk-root dk-window"[^>]*data-app="skripta"/.test(html));
+    const at = href => html.indexOf(`href="${href}"`);
+    assert.ok(at('build/app.css') < at('generated/tokens.css') && at('generated/tokens.css') < at('generated/components.css') && at('generated/components.css') < at('style.css'));
+    const css = fs.readFileSync(path.join(TARGET, 'components.css'), 'utf8') + fs.readFileSync(path.join(TARGET, 'tokens.css'), 'utf8');
+    assert.ok(/\[data-app="skripta"\]\{--accent:var\(--skripta\)/.test(css), 'accent mapping for skripta');
+    assert.ok(/--skripta: #a4461a;/.test(css), 'skripta accent token');
+    const buttons = html.match(/<button[^>]*data-cmd="[^"]+"[^>]*>/g);
+    assert.strictEqual(buttons.length, 8);
+    for (const b of buttons) assert.ok(/class="dk-iconbtn"/.test(b) && !/\btitle=/.test(b), b);
+  });
+
+  await test('Dokumenti UI: style.css uses token variables only; no icon markup in the renderer; every icon name exists in the pack', () => {
+    const css = read('src/renderer/style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.deepStrictEqual(css.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(|(?<![\w-])(white|black|gray|grey)(?![\w-])/g), null);
+    const files = ['src/renderer/index.html', 'src/renderer/style.css', ...fs.readdirSync(path.join(root, 'src/renderer/src')).map(f => 'src/renderer/src/' + f)];
+    for (const f of files) assert.ok(!/<path\b|<svg\b|<circle\b|<polyline\b/i.test(read(f)), 'icon markup in ' + f);
+    const Icons = require('../src/renderer/generated/icons.js');
+    const names = new Set([...read('src/renderer/index.html').matchAll(/data-dk-icon="([^"]+)"/g)].map(m => m[1]).concat([...read('src/renderer/src/app.js').matchAll(/iconName: '([^']+)'/g)].map(m => m[1])));
+    assert.ok(names.size > 25, names.size + ' icons');
+    assert.deepStrictEqual([...names].filter(n => !Icons.has(n)), []);
+  });
+
+  await test('Open Recent: newest first, unique, max 10, no temporary files', () => {
+    const r = require('../src/main/recent');
+    let list = [];
+    for (let i = 1; i <= 12; i++) list = r.addRecent(list, `/Users/x/Documents/s${i}.fountain`);
+    assert.strictEqual(list.length, 10);
+    assert.strictEqual(list[0], '/Users/x/Documents/s12.fountain');
+    list = r.addRecent(list, '/Users/x/Documents/s5.fountain');
+    assert.strictEqual(list[0], '/Users/x/Documents/s5.fountain');
+    assert.strictEqual(r.addRecent([], path.join(os.tmpdir(), 'a.fountain')).length, 0);
+    assert.strictEqual(r.addRecent([], '/Users/x/skripta-smoke-1/a.fountain').length, 0);
+  });
+
+  await test('save-all targets: Fountain in place; an .fdx not kept as .fdx and untitled scripts get a new .fountain', () => {
+    const { saveTarget, untitledName } = require('../src/main/save-target');
+    const exists = f => ['/w/Draft.fountain', '/docs/' + untitledName(new Date(2026, 0, 2, 3, 4, 5)) + '.fountain'].includes(f);
+    assert.strictEqual(saveTarget({ filePath: '/w/a.fountain', canSaveInPlace: true }, { exists }), '/w/a.fountain');
+    assert.strictEqual(saveTarget({ filePath: '/w/Draft.fdx', canSaveInPlace: false }, { exists }), '/w/Draft 2.fountain');
+    assert.strictEqual(saveTarget({ filePath: '/w/Kept.fdx', canSaveInPlace: true }, { exists }), '/w/Kept.fdx');
+    assert.strictEqual(saveTarget({ filePath: null }, { documentsDir: '/docs', now: new Date(2026, 0, 2, 3, 4, 5), exists }), '/docs/Untitled 2026-01-02 030405 2.fountain');
+  });
+
+  await test('settings: show title page and show summaries default on, saved and read back; bad values fall back', () => {
+    const { sanitize, BASE } = require('../src/main/settings-schema');
+    const d = { ...BASE, language: 'en', paper: 'a4' };
+    const fresh = sanitize(null, d);
+    assert.strictEqual(fresh.showTitlePage, true);
+    assert.ok(!('showSummaries' in sanitize({ showSummaries: false }, d)), 'the old Show summaries setting is dropped');
+    assert.ok(!('sceneNumbers' in sanitize({ sceneNumbers: false }, d)), 'the old Scene numbers setting is dropped');
+    const saved = JSON.parse(JSON.stringify(sanitize({ ...fresh, showTitlePage: false }, d)));
+    assert.strictEqual(sanitize(saved, d).showTitlePage, false);
+    assert.strictEqual(sanitize({ showTitlePage: 'no' }, d).showTitlePage, true);
+    for (const lang of ['en', 'bs']) for (const k of ['menu.view.showTitlePage', 'review.titlePage', 'review.showTitlePage', 'ins.titlePageTip', 'tp.placeholder']) assert.ok(i18n.DICTIONARIES[lang][k], lang + ' ' + k);
+    assert.strictEqual(i18n.DICTIONARIES.bs['menu.view.showTitlePage'], 'Prikaži naslovnu stranicu');
+    assert.strictEqual(i18n.DICTIONARIES.bs['review.showTitlePage'], 'Prikaži naslovnu stranicu');
+    assert.strictEqual(i18n.DICTIONARIES.bs['review.titlePage'], 'Naslovna stranica');
+    // the Review button opens the dialog; the checkbox is the only toggle
+    const app = read('src/renderer/src/app.js');
+    assert.ok(/id: 'btn-review-titlepage'[^\n]*onClick: openTitlePage/.test(app));
+    assert.ok(/makeCheckbox\(\{ id: 'chk-titlesheet'[^\n]*showTitlePage: on/.test(app));
+  });
+
+  await test('default paper: Letter in the US and Canada, A4 elsewhere', () => {
+    const { defaultPaper } = require('../src/main/paper');
+    assert.strictEqual(defaultPaper(['en-US']), 'letter');
+    assert.strictEqual(defaultPaper(['fr-CA']), 'letter');
+    assert.strictEqual(defaultPaper(['bs-BA']), 'a4');
+    assert.strictEqual(defaultPaper(['en-GB']), 'a4');
+    assert.strictEqual(defaultPaper(['en']), 'a4');
+  });
+
+  await test('package.json: GPL-3.0-only, bundle id, Electron 45, ProseMirror and the font bundled (devDependencies); LICENSE is the GPL v3 text', () => {
+    const pkg = require('../package.json');
+    assert.strictEqual(pkg.license, 'GPL-3.0-only');
+    assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
+    assert.strictEqual(pkg.productName, 'Skripta');
+    assert.strictEqual(pkg.version, '1.0.0');
+    assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
+    assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
+    for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);
+    assert.ok(!pkg.dependencies || !Object.keys(pkg.dependencies).length, 'no runtime dependencies');
+    const lic = read('LICENSE');
+    assert.ok(/GNU GENERAL PUBLIC LICENSE\s+Version 3, 29 June 2007/.test(lic) && !/AFFERO/.test(lic));
+    assert.strictEqual(require('crypto').createHash('sha256').update(lic).digest('hex'), '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986', 'gnu.org gpl-3.0.txt');
+    assert.strictEqual(pkg.copyright, 'Copyright © 2026 OMNITASK d.o.o. Sarajevo');
+    assert.deepStrictEqual(pkg.repository, { type: 'git', url: 'https://github.com/omnitaskba/dokumenti' });
+    // a fresh clone: `npm ci && npm test` copies the shared files and fetches Electron's binary first
+    assert.strictEqual(pkg.scripts.test, 'node scripts/sync-ui.js && node node_modules/electron/install.js && node test/run.js');
+  });
+
+  await test('third-party notices: every bundled package with its licence (ProseMirror MIT, Courier Prime OFL-1.1); no AGPL', async () => {
+    const b = await require('../scripts/bundle').analyse();
+    const n = require('../scripts/notices').build({ bundle: b, publicRelease: true });
+    const names = n.entries.map(e => e.name);
+    for (const p of ['prosemirror-model', 'prosemirror-view', '@fontsource/courier-prime']) assert.ok(names.includes(p), p + ' missing from notices');
+    assert.ok(/SIL OPEN FONT LICENSE/i.test(n.text));
+    assert.ok(!n.entries.some(e => /AGPL/.test(e.licence || '')), 'AGPL in the bundle');
+    assert.ok(/GNU General Public License/.test(n.source));
+    // SOURCE.txt (and the About window) name the repository
+    assert.ok(n.source.includes(require('../package.json').repository.url), 'SOURCE.txt names the repository');
+  });
+
+  await test('bundle: exactly one copy of each ProseMirror package (two copies break decorations)', async () => {
+    const b = await require('../scripts/bundle').analyse();
+    const files = Object.keys(b.metafile.inputs).filter(f => /node_modules\/prosemirror-[a-z]+\/dist\/index\./.test(f));
+    const pkgs = files.map(f => f.match(/prosemirror-[a-z]+/)[0]);
+    assert.strictEqual(new Set(pkgs).size, pkgs.length, files.join(', '));
+  });
+
+  await test('About: About strings present in en and bs', () => {
+    for (const lang of ['en', 'bs']) for (const k of ['about.title', 'about.version', 'about.version.dev', 'about.licence', 'about.source.url', 'about.source.offer', 'about.button.licence', 'about.button.notices', 'about.viewer.licence', 'about.viewer.notices', 'about.viewer.missing']) assert.ok(i18n.DICTIONARIES[lang][k], lang + ' ' + k);
+    assert.ok(/General Public License v3/.test(i18n.DICTIONARIES.en['about.licence']) && !/Affero/.test(i18n.DICTIONARIES.en['about.licence']));
+  });
+
+  // ------------------------------------------------------------------ report form + opt-in diagnostics (shared support module)
+  const { execFileSync } = require('child_process');
+  const gen = p => require(path.join(root, 'src', 'main', 'generated', p));
+
+  await test('support: shared self-test (validation, fallback URL, allow-list, scrubbing, queue, batches, opt-out, delete, stub integration)', () => {
+    const script = path.join(root, '..', 'dokumenti-ui', 'support', 'test.js');
+    if (!fs.existsSync(script)) return;
+    const out = execFileSync(process.execPath, [script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    assert.match(out, /support self-test: \d+ passed, 0 failed/);
+  });
+
+  await test('support: generated copies against a local stub (feedback + diagnostics for app=skripta; never the real server)', async () => {
+    const server = gen('support-server.js'), fbc = gen('feedback-core.js'), dc = gen('diagnostics-core.js'), stubs = gen('stub-server.js');
+    const stub = await stubs.start();
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const payload = fbc.buildPayload({ app: 'skripta', type: 'problem', title: 'Crash on save', description: 'Saving a script with dual dialogue closes the app.', appVersion: require('../package.json').version, os: 'macOS 15.1', locale: 'en' });
+      const o = fbc.outcome(await server.request('POST', server.serverBase(env) + '/api/feedback', payload));
+      assert.strictEqual(o.kind, 'ok');
+      let st = {};
+      const dir = path.join(tmp, 'diag');
+      const client = dc.createClient({ app: 'skripta', dir, getState: () => st, setState: s => { st = s; },
+        info: () => ({ appVersion: require('../package.json').version, build: '', os: 'macOS 15.1', arch: 'arm64', locale: 'bs' }), env, allowNetwork: () => true });
+      client.track('file.save');
+      assert.ok(!fs.existsSync(dir), 'off: nothing written');
+      client.optIn();
+      client.track('format.bold');
+      client.file({ action: 'save', format: 'fountain', ok: true, size: 2000 });
+      client.file({ action: 'save', format: 'pdf', ok: true, size: 90000 });
+      client.file({ action: 'open', format: 'fdx', ok: false, errorClass: 'SyntaxError', size: 100 });
+      assert.ok(gen('feedback-core.js').APPS.includes('skripta'));
+      assert.deepStrictEqual(await client.flush(), { sent: 1 });
+      const body = stub.requests.find(r => r.path === '/api/diagnostics').body;
+      assert.deepStrictEqual(stubs.checkDiagnostics(body), { accepted: 5, dropped: 0 });
+      assert.deepStrictEqual(await client.deleteData(), { ok: true });
+    } finally { await stub.close(); }
+  });
+
+  await test('support: Skripta wiring (Help menu, About button, file events, fixed usage ids, settings entry default off, Settings section)', () => {
+    const main = read('src/main/main.js');
+    assert.match(main, /report: support\.menuItem\(\)/); // Help ▸ Report… (src/main/menu.js puts it in Help on every platform)
+    assert.match(read('src/main/menu.js'), /id: 'help', role: 'help', label: t\('menu\.help'\), submenu: report \? \[report\] : \[\]/);
+    assert.match(main, /report: support\.aboutReport\(\)/);
+    assert.match(main, /app: 'skripta'/);
+    assert.match(main, /support\.afterLaunch\(/);
+    assert.ok(main.indexOf('support.afterLaunch(') > main.indexOf("if (SMOKE_HOST) return"), 'no prompt in smoke / save-all runs');
+    // every file event: only action, format, ok, error, size (no names, paths or text)
+    const events = [...main.matchAll(/support\.fileEvent\((\{[^}]*\})\)/g)].map(m => m[1]);
+    assert.ok(events.length >= 5, events.length + ' file events');
+    for (const ev of events) {
+      const keys = [...ev.matchAll(/(\w+):/g)].map(m => m[1]);
+      assert.deepStrictEqual(keys.filter(k => !['action', 'format', 'ok', 'error', 'size'].includes(k)), [], ev);
+      assert.match(ev, /action: '(open|save)'/);
+    }
+    assert.ok(events.some(e => /format: 'pdf'/.test(e)));
+    // usage ids: a static table of fixed strings matching the module's pattern (no argument ever reaches track())
+    const app = read('src/renderer/src/app.js');
+    const usage = Function('return ' + /const USAGE = (\{[\s\S]*?\});/.exec(app)[1])();
+    const { COMMAND_RE } = gen('diagnostics-core.js');
+    const ids = [...new Set(Object.values(usage))];
+    for (const id of ids) { assert.match(id, COMMAND_RE); assert.match(id, /^[a-z0-9._-]{1,60}$/); }
+    for (const id of ['file.save', 'format.bold', 'element.scene-heading', 'view.treatment', 'file.export-pdf', 'file.export-treatment-pdf', 'titlepage.open']) assert.ok(ids.includes(id), id);
+    const buttons = Function('return ' + /const BUTTON_COMMAND = (\{[\s\S]*?\});/.exec(app)[1])();
+    for (const c of Object.values(buttons)) assert.ok(usage[c], 'button command without a usage id: ' + c);
+    for (const call of app.match(/(?<!\.)\btrack\([^)]*\)/g)) assert.match(call, /^track\(USAGE\[[\w'\[\]: +]+\]\)$/, call); // always a lookup in the static table
+    const html = read('src/renderer/index.html');
+    assert.ok(html.indexOf('generated/support-settings.js') > 0 && html.indexOf('generated/support-settings.js') < html.indexOf('build/app.js'));
+    assert.match(html, /id="settings-diagnostics"/);
+    const { sanitize, BASE } = require('../src/main/settings-schema');
+    const d = sanitize(null, { ...BASE, language: 'en', paper: 'a4', diagnostics: { asked: false, enabled: false, installId: null } });
+    assert.deepStrictEqual(d.diagnostics, { asked: false, enabled: false, installId: null }, 'diagnostics off by default');
+    assert.deepStrictEqual(sanitize({ diagnostics: { enabled: true, installId: 'x' } }, d).diagnostics, { asked: false, enabled: true, installId: null });
+    assert.strictEqual(i18n.DICTIONARIES.bs['menu.help'], 'Pomoć');
+    assert.match(read('src/main/smoke.js'), /generated\/support-smoke/);
+  });
+
+  // ------------------------------------------------------------------ in-app updater (shared update module)
+  await test('update: shared self-test (versions, parsing, allow-lists, schedule, prompt policy, state machine, Windows download, stub)', () => {
+    const script = path.join(root, '..', 'dokumenti-ui', 'update', 'test.js');
+    if (!fs.existsSync(script)) return;
+    assert.match(execFileSync(process.execPath, [script], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), /update self-test: \d+ passed, 0 failed/);
+  });
+
+  await test('update: generated copies against the local update stub (no real server); only version/platform/arch in the query', async () => {
+    const core = gen('update-core.js'), server = gen('support-server.js'), stubs = gen('update-stub-server.js');
+    const version = require('../package.json').version;
+    const stub = await stubs.start({ latest: '99.0.0' });
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      for (const [platform, arch, kind] of [['darwin', 'arm64', 'squirrel-mac'], ['win32', 'x64', 'installer']]) {
+        stub.latest = '99.0.0';
+        const r = core.parseResponse(await server.request('GET', core.checkUrl({ app: 'skripta', version, platform, arch }, env), undefined, { timeoutMs: 5000 }), { app: 'skripta', current: version, platform }, env);
+        assert.strictEqual(r.update, true, platform);
+        assert.strictEqual(r.auto && r.auto.kind, kind, platform);
+        assert.match(r.download, /^https:\/\/github\.com\/omnitaskba\/dokumenti\/releases\/.*Skripta-99\.0\.0/);
+      }
+      stub.latest = null;
+      assert.deepStrictEqual(core.parseResponse(await server.request('GET', core.checkUrl({ app: 'skripta', version, platform: 'darwin', arch: 'arm64' }, env)), { app: 'skripta', current: version, platform: 'darwin' }, env),
+        { ok: true, update: false, latest: version });
+      for (const q of stub.requests) { assert.match(q.path, /^\/api\/updates\/skripta$/); assert.deepStrictEqual(Object.keys(q.query).sort(), ['arch', 'platform', 'version']); }
+      assert.strictEqual(server.networkAllowed({ testMode: true, env: {} }), false);
+    } finally { await stub.close(); }
+  });
+
+  await test('update: Skripta wiring (menu item after About on both platforms, one save-all routine, Settings block, smoke, sync lists, report button)', () => {
+    const main = read('src/main/main.js');
+    assert.match(main, /require\('\.\/generated\/update-main'\)\(\{\s*app: 'skripta', pkg: require\('\.\.\/\.\.\/package\.json'\), dataApp: 'skripta', testMode: TEST_MODE/);
+    assert.match(main, /settings: \{ get: \(\) => settings\.load\(\)\.updates, set: u => settings\.update\(\{ updates: u \}\) \}/);
+    assert.match(main, /saveAll: \(\) => saveAllDocs\(\),/);
+    assert.match(main, /prepareQuit: \(\) => \{ quitConfirmed = true; for \(const d of docs\.values\(\)\) d\.forceClose = true; \}/);
+    assert.match(main, /async function saveAllAndQuit\(resultPath\) \{[\s\S]{0,120}const result = await saveAllDocs\(\);/);
+    assert.strictEqual((main.match(/window\.__skripta\.save\(false\)/g) || []).length, 2, 'one routine (plus the close prompt)');
+    assert.match(main, /update: updater\.menuItem\(\)/);
+    assert.match(main, /updater\.refresh\(\)/);
+    assert.ok(main.indexOf('updater.afterLaunch(') > main.indexOf("if (SMOKE_HOST) return require('./smoke')"), 'no update checks in test runs');
+    const { menuTemplate } = require('../src/main/menu');
+    const actions = { send: c => () => c, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setting() {} };
+    const update = { id: 'checkForUpdates', label: 'Check for Updates…', click() {} };
+    const report = { id: 'reportProblem', label: 'Report…', click() {} };
+    const tt = k => i18n.translate('en', k);
+    const mac = menuTemplate({ platform: 'darwin', t: tt, actions, report, update });
+    assert.deepStrictEqual(mac[0].submenu.slice(0, 2).map(i => i.id), ['about', 'checkForUpdates']);
+    const win = menuTemplate({ platform: 'win32', t: tt, actions, report, update });
+    assert.deepStrictEqual(win.find(m => m.id === 'help').submenu.map(i => i.id || i.type), ['about', 'checkForUpdates', 'separator', 'reportProblem']);
+    const { sanitize, BASE } = require('../src/main/settings-schema');
+    assert.deepStrictEqual(sanitize(null, { ...BASE, language: 'en', paper: 'a4' }).updates, { auto: true, skipped: null, prompted: null });
+    assert.strictEqual(sanitize({ updates: { auto: false } }, { ...BASE }).updates.auto, false);
+    const smoke = read('src/main/smoke.js');
+    assert.match(smoke, /require\('\.\/generated\/update-smoke'\)\(updater/);
+    assert.match(smoke, /async function updateSettingsCheck\(/);
+    const html = read('src/renderer/index.html');
+    assert.ok(html.indexOf('<div id="settings-updates"></div>') > 0 && html.indexOf('<div id="settings-updates"></div>') < html.indexOf('<div id="settings-diagnostics"></div>'));
+    assert.ok(html.indexOf('generated/update-settings.js') > 0 && html.indexOf('generated/update-settings.js') < html.indexOf('build/app.js'));
+    const app = read('src/renderer/src/app.js');
+    assert.strictEqual((app.match(/mountUpdates\(/g) || []).length, 1);
+    const { FILES, MAIN_FILES } = require('../scripts/sync-ui');
+    for (const f of ['update.html', 'update.js', 'update-settings.js']) assert.ok(FILES.includes('update/' + f), f);
+    for (const f of ['update-main.js', 'update-preload.js', 'update-core.js', 'win-installer.js', 'update-strings.json', 'update-stub-server.js', 'update-smoke.js']) assert.ok(MAIN_FILES.includes('update/' + f), f);
+    assert.ok(MAIN_FILES.includes('support/support-server.js'));
+    assert.match(html, /data-cmd="settings"[\s\S]*?<\/span>\s*<span class="dk-tip">\s*<button type="button" class="dk-iconbtn" data-cmd="report" data-dk-icon="report" data-i18n-label="toolbar\.report"/);
+    assert.ok(require('../src/renderer/generated/icons.js').has('report'));
+    const sup = gen('support-strings.json');
+    assert.strictEqual(i18n.DICTIONARIES.en['toolbar.report'], sup.en['menu.report']);
+    assert.strictEqual(i18n.DICTIONARIES.bs['toolbar.report'], sup.bs['menu.report']);
+    assert.match(app, /case 'report': return api\.invoke\('support:open-feedback'\);/);
+    assert.match(app, /report: 'app\.report'/);
+  });
+
+  // ------------------------------------------------------------------ Windows port (pure parts; nothing runs on Windows here)
+  await test('windows: menu template per platform (no app menu, Settings + Exit in File, About in Help, no Window menu, & doubled)', () => {
+    const { menuTemplate } = require('../src/main/menu');
+    const actions = { send: c => () => c, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setting() {} };
+    const tt = (k) => (k === 'menu.file.titlePage' ? 'Title & cover…' : i18n.translate('en', k));
+    const report = { id: 'reportProblem', label: 'Report a problem or request a feature…', click() {} };
+    const mac = menuTemplate({ platform: 'darwin', t: tt, actions, report });
+    const win = menuTemplate({ platform: 'win32', t: tt, actions, report });
+    assert.strictEqual(mac[0].label, 'Skripta');
+    assert.ok(mac.some(m => m.role === 'windowMenu'));
+    assert.ok(!win.some(m => m.label === 'Skripta' || m.role === 'windowMenu'));
+    const file = win.find(m => m.id === 'file').submenu;
+    assert.deepStrictEqual(file.slice(-3).map(i => i.id || i.type), ['settings', 'separator', 'quit']);
+    assert.strictEqual(file.find(i => i.id === 'quit').label, 'Exit');
+    const help = win.find(m => m.id === 'help').submenu;
+    assert.deepStrictEqual(help.map(i => i.id || i.type), ['about', 'separator', 'reportProblem']);
+    assert.strictEqual(file.find(i => i.id === 'titlePage').label, 'Title && cover…');
+    assert.strictEqual(mac.find(m => m.id === 'file').submenu.find(i => i.id === 'titlePage').label, 'Title & cover…');
+    const accel = (tpl, id) => { let hit = null; const walk = items => items.forEach(i => { if (i.id === id) hit = i; if (Array.isArray(i.submenu)) walk(i.submenu); }); walk(tpl); return hit && hit.accelerator; };
+    assert.deepStrictEqual(['redo', 'findReplace', 'findNext', 'findPrevious', 'addSummary', 'el-scene', 'dual', 'treatment', 'pageBreak'].map(id => accel(win, id)),
+      ['Ctrl+Y', 'Ctrl+H', 'F3', 'Shift+F3', 'Ctrl+Shift+Y', 'CmdOrCtrl+1', 'CmdOrCtrl+D', 'Shift+CmdOrCtrl+T', 'CmdOrCtrl+Enter']);
+    assert.deepStrictEqual(['redo', 'findReplace', 'addSummary'].map(id => accel(mac, id)), ['Shift+CmdOrCtrl+Z', 'Alt+CmdOrCtrl+F', 'Alt+CmdOrCtrl+S']);
+    assert.strictEqual(i18n.DICTIONARIES.bs['menu.file.exit'], 'Izlaz');
+  });
+
+  await test('windows: shortcut labels and keys (Ctrl for ⌘, no Ctrl+Alt = AltGr, F3, Ctrl+H, Ctrl+Shift+Y)', () => {
+    const sc = require('../src/shared/shortcuts');
+    assert.deepStrictEqual(['⌘1', '⌘7', '⌘D', '⇧⌘T', '⌥⌘S', '⌥⌘F', '⇧⌘Z', '⌘↩', '⇧⌘E', '⌘,', '⌘G', '⇧⌘G', '⌘−'].map(m => sc.label(m, 'win32')),
+      ['Ctrl+1', 'Ctrl+7', 'Ctrl+D', 'Ctrl+Shift+T', 'Ctrl+Shift+Y', 'Ctrl+H', 'Ctrl+Y', 'Ctrl+Enter', 'Ctrl+Shift+E', 'Ctrl+,', 'F3', 'Shift+F3', 'Ctrl+-']);
+    assert.strictEqual(sc.label('⌥⌘S', 'darwin'), '⌥⌘S');
+    const ev = (o) => ({ key: '', code: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o });
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'h', code: 'KeyH', ctrlKey: true }), 'win32'), 'findReplace');
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'F3' }), 'win32'), 'findNext');
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'F3', shiftKey: true }), 'win32'), 'findPrevious');
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'Y', code: 'KeyY', ctrlKey: true, shiftKey: true }), 'win32'), 'addSummary');
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'Y', code: 'KeyY', ctrlKey: true, shiftKey: true }), 'win32', { inEditor: true }), null);
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'f', code: 'KeyF', ctrlKey: true, altKey: true }), 'win32'), null, 'AltGr+F types a character');
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'f', code: 'KeyF', metaKey: true }), 'win32'), null);
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'ƒ', code: 'KeyF', metaKey: true, altKey: true }), 'darwin'), 'findReplace');
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'f', code: 'KeyF', ctrlKey: true }), 'darwin'), null);
+    assert.strictEqual(sc.summaryKey('win32'), 'Mod-Shift-y');
+    assert.strictEqual(sc.summaryKey('darwin'), 'Mod-Alt-s');
+  });
+
+  await test('windows: command-line files (Explorer "Open with", second instance), paths with drive letters', () => {
+    const platform = require('../src/main/platform');
+    const exists = new Set(['C:\\Scripts\\Film.fountain', 'D:\\Draft.fdx']);
+    const files = platform.argvFiles(['C:\\Program Files\\Skripta\\Skripta.exe', '--allow-file-access-from-files', 'C:\\Scripts\\Film.fountain', '..\\Draft.fdx', '--result', 'C:\\r.json', 'missing.fountain'],
+      { cwd: 'D:\\Work', isFile: f => exists.has(f), platform: 'win32' });
+    assert.deepStrictEqual(files, ['C:\\Scripts\\Film.fountain', 'D:\\Draft.fdx']);
+    assert.strictEqual(platform.quitWhenAllWindowsClosed('win32'), true);
+    assert.strictEqual(platform.quitWhenAllWindowsClosed('darwin'), false);
+    const r = require('../src/main/recent');
+    assert.deepStrictEqual(r.addRecent(['C:\\Users\\a\\Film.fountain'], 'c:\\users\\a\\film.fountain', { pathImpl: path.win32 }), ['c:\\users\\a\\film.fountain']);
+    assert.ok(r.isTempPath('C:\\Users\\a\\AppData\\Local\\Temp\\x.fountain', ['c:\\users\\a\\appdata\\local\\temp'], path.win32));
+    const { saveTarget } = require('../src/main/save-target');
+    assert.strictEqual(saveTarget({ filePath: 'D:\\Scripts\\Draft.fdx' }, { pathImpl: path.win32, exists: f => f === 'D:\\Scripts\\Draft.fountain' }), 'D:\\Scripts\\Draft 2.fountain');
+    assert.match(saveTarget({ filePath: null }, { pathImpl: path.win32, documentsDir: 'C:\\Users\\a\\Documents', exists: () => false }), /^C:\\Users\\a\\Documents\\Untitled \d{4}-\d{2}-\d{2} \d{6}\.fountain$/);
+    const { defaultPaper } = require('../src/main/paper');
+    assert.deepStrictEqual(['en-US', 'en_US', 'fr-CA', 'bs-BA', 'hr-HR', 'de-DE', 'en-GB'].map(l => defaultPaper([l])), ['letter', 'letter', 'letter', 'a4', 'a4', 'a4', 'a4']);
+  });
+
+  await test('windows: CRLF + BOM files keep their style when saved (main uses src/shared/textfile.js); --save-all-and-quit and --install are macOS only', () => {
+    const main = read('src/main/main.js');
+    assert.match(read('src/main/open-file.js'), /textfile\.decode\(decodeUtf8\(buf\)\)/);
+    assert.match(main, /const body = format === 'fdx' \? payload\.fdx : fountain\.applyFrame\(payload\.fountain, style\.frame\);\n  const text = textfile\.encode\(body, style\);/);
+    assert.match(read('src/main/open-file.js'), /fountain\.frame\(text\)/);
+    assert.match(main, /if \(SAVE_ALL && process\.platform !== 'darwin'\)/);
+    assert.match(main, /if \(process\.platform === 'win32'\) app\.setAppUserModelId/);
+    assert.match(main, /if \(process\.platform === 'darwin'\) \{\s*doc\.win\.setDocumentEdited/);
+    const build = read('scripts/build.js');
+    assert.match(build, /if \(process\.platform !== 'darwin'\) throw new Error\('the macOS build, --release and --install need macOS/);
+    const textfile = require('../src/shared/textfile');
+    const raw = '\ufeffINT. A - DAY\r\n\r\nText.\r\n';
+    const d = textfile.decode(raw);
+    assert.strictEqual(textfile.encode(fountain.serialize(fountain.parse(d.text)), d), raw);
+  });
+
+  await test('windows: installer registers .fountain and .fdx as "Open with" candidates only; build scripts and test checklist present', () => {
+    const nsh = read('scripts/installer-win.nsh');
+    for (const ext of ['fountain', 'fdx']) assert.match(nsh, new RegExp(`SkriptaType "${ext}"`));
+    assert.match(nsh, /OpenWithProgids/);
+    assert.ok(!/WriteRegStr SHCTX "Software\\Classes\\\.\$\{EXT\}" ""/.test(nsh), 'never the default value of .<ext>');
+    const cfg = require('../scripts/installer-win').config({ root, pkg: require('../package.json'), outDir: tmp });
+    assert.strictEqual(cfg.appId, 'app.omnitask.Skripta');
+    assert.strictEqual(cfg.nsis.perMachine, false);
+    assert.ok(!cfg.fileAssociations);
+    const pkg = require('../package.json');
+    assert.strictEqual(pkg.devDependencies['electron-builder'], '26.18.1');
+    for (const s of ['build:win', 'installer:win', 'icon:win']) assert.ok(pkg.scripts[s], s);
+    assert.ok(fs.existsSync(path.join(root, 'docs', 'WINDOWS-TESTING.md')));
+  });
+
+  await test('closing a window: closes only when clean, saved, or after Don\'t Save (lifecycle.js, wired in main.js)', () => {
+    const lc = require('../src/main/lifecycle');
+    assert.strictEqual(lc.onClose({ dirty: false }), 'close');
+    assert.strictEqual(lc.onClose({ dirty: true }), 'prompt');
+    assert.strictEqual(lc.onClose({ dirty: true, prompting: true }), 'wait', 'a second close while the prompt is open does nothing');
+    assert.strictEqual(lc.onClose({ dirty: true, forceClose: true }), 'close');
+    // every window kind (untitled / titled .fountain / .fdx) goes through the same answer: the save result decides
+    for (const kind of ['untitled', 'fountain', 'fdx']) {
+      assert.strictEqual(lc.afterPrompt({ response: lc.SAVE, saved: true }), 'close', kind + ': saved');
+      assert.strictEqual(lc.afterPrompt({ response: lc.SAVE, saved: false }), 'stay', kind + ': Save As cancelled, fdx question cancelled or write failed');
+      assert.strictEqual(lc.afterPrompt({ response: lc.DONT_SAVE }), 'close', kind + ": Don't Save");
+      assert.strictEqual(lc.afterPrompt({ response: lc.CANCEL }), 'stay', kind + ': Cancel / Esc');
+    }
+    assert.strictEqual(lc.afterPrompt({ response: lc.SAVE, saved: 'yes' }), 'stay');
+    assert.strictEqual(lc.afterPrompt({ response: undefined }), 'stay');
+    assert.strictEqual(lc.afterPrompt({}), 'stay');
+    // empty untitled window reuse
+    assert.strictEqual(lc.canReuseUntitled({ pristine: true }), true);
+    assert.strictEqual(lc.canReuseUntitled({ pristine: false }), false, 'undo history or title page data');
+    assert.strictEqual(lc.canReuseUntitled({ pristine: null }), false, 'page did not answer');
+    assert.strictEqual(lc.canReuseUntitled({ touched: true, pristine: true }), false, 'edited, then undone');
+    assert.strictEqual(lc.canReuseUntitled({ dirty: true, pristine: true }), false);
+    assert.strictEqual(lc.canReuseUntitled({ filePath: '/a.fountain', pristine: true }), false);
+    const main = read('src/main/main.js');
+    assert.match(main, /decision = lifecycle\.afterPrompt\(\{ response, saved \}\)/);
+    assert.match(main, /if \(decision !== 'close' \|\| doc\.win\.isDestroyed\(\)\) return;\n  doc\.forceClose = true;/);
+    assert.match(main, /const reuse = await freshUntitled\(\);/);
+    assert.match(main, /if \(dirty\) doc\.touched = true;/);
+    assert.match(read('src/renderer/src/app.js'), /isPristine: \(\) => .*undoDepth\(view\.state\) === 0 && redoDepth\(view\.state\) === 0/);
+    // the updater installs only after every script was saved; a failed save keeps the app running
+    assert.match(read('src/main/generated/update-main.js'), /if \(!r\.ok\) \{\n      dispatch\(\{ type: 'saveFailed'/);
+    assert.match(main, /isDirty: \(\) => anyDirty\(\),/);
+  });
+
+  await test('quit is all or nothing: lifecycle.resolveQuit over several windows', async () => {
+    const lc = require('../src/main/lifecycle');
+    const run = async (wins) => {
+      const asked = [];
+      const r = await lc.resolveQuit(wins, {
+        isDirty: w => w.dirty,
+        ask: async w => { asked.push(w.name); if (w.answer === 'throw') throw new Error('x'); return w.answer; },
+        save: async w => { if (w.save === 'throw') throw new Error('disk'); return w.save; },
+      });
+      return { quit: r.quit, saved: r.saved.map(w => w.name), discarded: r.discarded.map(w => w.name), stoppedAt: r.stoppedAt && r.stoppedAt.name, asked };
+    };
+    const W = (name, dirty, answer, save) => ({ name, dirty, answer, save });
+    assert.deepStrictEqual(await run([W('a', false), W('b', true, lc.SAVE, true), W('c', true, lc.CANCEL)]), { quit: false, saved: ['b'], discarded: [], stoppedAt: 'c', asked: ['b', 'c'] });
+    assert.deepStrictEqual(await run([W('a', false), W('b', true, lc.SAVE, true), W('c', true, lc.DONT_SAVE)]), { quit: true, saved: ['b'], discarded: ['c'], stoppedAt: null, asked: ['b', 'c'] });
+    assert.deepStrictEqual(await run([W('a', true, lc.DONT_SAVE), W('b', true, lc.SAVE, false), W('c', true, lc.SAVE, true)]), { quit: false, saved: [], discarded: ['a'], stoppedAt: 'b', asked: ['a', 'b'] }, 'Save As cancelled = Cancel; c never asked');
+    assert.deepStrictEqual(await run([W('a', true, lc.SAVE, 'throw')]), { quit: false, saved: [], discarded: [], stoppedAt: 'a', asked: ['a'] }, 'failed write = Cancel');
+    assert.deepStrictEqual(await run([W('a', true, 'throw')]), { quit: false, saved: [], discarded: [], stoppedAt: 'a', asked: ['a'] });
+    assert.deepStrictEqual(await run([W('a', false), W('b', false)]), { quit: true, saved: [], discarded: [], stoppedAt: null, asked: [] });
+    assert.deepStrictEqual(await run([]), { quit: true, saved: [], discarded: [], stoppedAt: null, asked: [] });
+    const main = read('src/main/main.js');
+    assert.match(main, /app\.on\('before-quit', \(e\) => \{\n  if \(quitConfirmed \|\| secondary \|\| SMOKE\) return;/);
+    assert.match(main, /e\.preventDefault\(\);\n  if \(!resolvingQuit\) resolveQuitThenQuit\(\);/);
+    assert.match(main, /if \(!result\.quit\) return;\n  quitConfirmed = true;\n  for \(const d of docs\.values\(\)\) d\.forceClose = true;\n  app\.quit\(\);/);
+    assert.match(main, /prepareQuit: \(\) => \{ quitConfirmed = true;/);
+  });
+
+  await test('updater isDirty: asks every page now (lifecycle.anyDirty); main\'s cached flag only when a page does not answer', async () => {
+    const lc = require('../src/main/lifecycle');
+    const run = (docs) => lc.anyDirty(docs, { askPage: async d => { if (d.page === 'throw') throw new Error('timeout'); return d.page; }, cached: d => d.cached });
+    assert.strictEqual(await run([{ page: false, cached: false }, { page: true, cached: false }]), true, 'an edit main has not heard of yet');
+    assert.strictEqual(await run([{ page: false, cached: true }]), false, 'undone back to the saved text: the page is right, the cache is stale');
+    assert.strictEqual(await run([{ page: 'throw', cached: true }]), true);
+    assert.strictEqual(await run([{ page: null, cached: false }, { page: 'throw', cached: false }]), false);
+    assert.strictEqual(await run([]), false);
+    const main = read('src/main/main.js');
+    assert.match(main, /isDirty: \(\) => anyDirty\(\),/);
+    assert.match(main, /askPage: d => withTimeout\(d\.win\.webContents\.executeJavaScript\('window\.__skripta \? window\.__skripta\.isDirty\(\) : null'\)/);
+    assert.match(main, /support\.afterLaunch\(docWindow\);/);
+    assert.match(main, /updater\.afterLaunch\(docWindow\);/);
+    assert.match(main, /report: support\.menuItem\(\)/);
+  });
+
+  await test('undo / redo from anywhere in the window except text fields with their own undo', () => {
+    const sc = require('../src/shared/shortcuts');
+    const ev = (o) => ({ key: '', code: '', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o });
+    const z = { key: 'z', code: 'KeyZ' };
+    for (const [platform, mod] of [['darwin', { metaKey: true }], ['win32', { ctrlKey: true }]]) {
+      assert.strictEqual(sc.windowShortcut(ev({ ...z, ...mod }), platform), 'undo', platform);
+      assert.strictEqual(sc.windowShortcut(ev({ ...z, ...mod, shiftKey: true, key: 'Z' }), platform), 'redo', platform);
+      assert.strictEqual(sc.windowShortcut(ev({ ...z, ...mod }), platform, { inEditor: true }), null, 'ProseMirror handles it');
+      assert.strictEqual(sc.windowShortcut(ev({ ...z, ...mod }), platform, { inField: true }), null, 'the field undoes');
+    }
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'y', code: 'KeyY', ctrlKey: true }), 'win32'), 'redo');
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'y', code: 'KeyY', metaKey: true }), 'darwin'), null);
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'z', code: 'KeyZ', ctrlKey: true }), 'darwin'), null);
+    assert.strictEqual(sc.windowShortcut(ev({ key: 'Y', code: 'KeyY', ctrlKey: true, shiftKey: true }), 'win32'), 'addSummary');
+    const app = read('src/renderer/src/app.js');
+    assert.match(app, /case 'undo': return inTextField\(\) \? document\.execCommand\('undo'\) : run\(undo\);/);
+    assert.match(app, /inField: inTextField\(\)/);
+  });
+
+  await test('unsaved marker: dirty means "differs from the last opened or saved state" (saved-state.js)', () => {
+    const { EditorState } = require('prosemirror-state');
+    const { history, undo, redo } = require('prosemirror-history');
+    const convert = require('../src/renderer/src/convert');
+    const fountain = require('../src/shared/fountain');
+    const { createSavedState } = require('../src/renderer/src/saved-state');
+    const src = fs.readFileSync(path.join(root, 'samples', 'lonely-bot.fountain'), 'utf8');
+    const parsed = fountain.parse(src);
+    let state = EditorState.create({ doc: convert.toPM(parsed), plugins: [history()] });
+    const saved = createSavedState();
+    const tp = { ...parsed.titlePage };
+    saved.mark(state.doc, tp);
+    const apply = cmd => { cmd(state, tr => { state = state.apply(tr); }); };
+    assert.strictEqual(saved.differs(state.doc, tp), false);
+    state = state.apply(state.tr.insertText('x', 3));
+    assert.strictEqual(saved.differs(state.doc, tp), true);
+    apply(undo);
+    assert.strictEqual(saved.differs(state.doc, tp), false, 'undo back to the saved text is clean');
+    apply(redo);
+    assert.strictEqual(saved.differs(state.doc, tp), true, 'redo is dirty again');
+    state = state.apply(state.tr.delete(3, 4)); // typed then deleted by hand: same text, clean
+    assert.strictEqual(saved.differs(state.doc, tp), false);
+    assert.strictEqual(saved.differs(state.doc, { ...tp, title: 'Other' }), true, 'title page edit');
+    assert.strictEqual(saved.differs(state.doc, { ...tp, extra: [...(tp.extra || [])] }), false);
+    state = state.apply(state.tr.insertText('y', 3));
+    saved.mark(state.doc, tp); // saved with the edit
+    apply(undo);
+    assert.strictEqual(saved.differs(state.doc, tp), true, 'undo past a save is dirty');
+    // cheap enough for a 120-page script: one comparison after a one-character edit
+    const big = { titlePage: parsed.titlePage, blocks: Array.from({ length: 40 }, () => parsed.blocks).flat() };
+    let bs = EditorState.create({ doc: convert.toPM(big) });
+    const s2 = createSavedState();
+    s2.mark(bs.doc, big.titlePage);
+    bs = bs.apply(bs.tr.insertText('x', bs.doc.child(0).nodeSize + 1));
+    const t0 = process.hrtime.bigint();
+    for (let i = 0; i < 100; i++) s2.differs(bs.doc, big.titlePage);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e8;
+    console.log(`     (${bs.doc.childCount} elements: ${ms.toFixed(3)} ms per comparison)`);
+    assert.ok(ms < 2, ms + ' ms');
+    const app = read('src/renderer/src/app.js');
+    assert.match(app, /if \(tr\.docChanged\) \{\n    refreshDirty\(\);/);
+    assert.match(app, /if \(ok\) \{ markSaved\(snapshot\.doc, snapshot\.titlePage\); refreshDirty\(true\); \}/);
+  });
+
+  await test('save and open errors: a friendly line with the file name only (save-error.js, en/bs)', () => {
+    const se = require('../src/main/save-error');
+    const E = (code) => Object.assign(new Error(code + ": operation not permitted, rename '/Users/x/.a.fountain.skripta-1.tmp' -> '/Users/x/a.fountain'"), { code });
+    const want = { EACCES: 'permission', EPERM: 'permission', EROFS: 'permission', EBUSY: 'busy', ETXTBSY: 'busy', ENOSPC: 'full', EDQUOT: 'full', ENOENT: 'missing', EIO: 'generic', '': 'generic' };
+    for (const [code, k] of Object.entries(want)) assert.strictEqual(se.saveErrorKey(code ? E(code) : new Error('x')), 'dialog.saveError.' + k, code);
+    assert.strictEqual(se.saveErrorKey(null), 'dialog.saveError.generic');
+    assert.strictEqual(se.openErrorKey(E('ENOENT')), 'dialog.openError.missing');
+    assert.strictEqual(se.openErrorKey(E('EACCES')), 'dialog.openError.permission');
+    assert.strictEqual(se.openErrorKey({ skriptaUnsupported: true }), 'dialog.openError.unsupported');
+    assert.strictEqual(se.openErrorKey({ skriptaUnreadable: true, code: 'ENOENT' }), 'dialog.openError.unreadable');
+    assert.strictEqual(se.openErrorKey(new Error('x')), 'dialog.openError.generic');
+    for (const lang of ['en', 'bs']) {
+      const strings = JSON.parse(read(`src/i18n/${lang}.json`));
+      const t = (key, vars) => strings[key].replace(/\{(\w+)\}/g, (_m, v) => vars[v]);
+      for (const key of [...se.SAVE_ERROR_KEYS, ...se.OPEN_ERROR_KEYS]) {
+        assert.ok(strings[key], lang + ' ' + key);
+        const line = t(key, { name: 'a.fountain' });
+        assert.ok(!/\/Users|EPERM|rename '|\{name\}/.test(line), line);
+      }
+      assert.ok(se.saveErrorDetail(E('EPERM'), 'a.fountain', t).includes('a.fountain'));
+    }
+    const main = read('src/main/main.js');
+    assert.ok(!/detail: e\.message/.test(main), 'no raw system message in a dialog');
+    assert.match(main, /const detail = saveError\.openErrorDetail\(e, path\.basename\(file\), t\)/);
+    assert.match(main, /const detail = saveError\.saveErrorDetail\(e, path\.basename\(target\), t\);/);
+    assert.match(main, /result\.errors\.push\(e\.friendly \? e\.message : saveError\.saveErrorDetail\(e, path\.basename\(label\), t\)\);/);
+    assert.match(main, /try \{ writeAtomic\(target, pdf\); \}/);
+  });
+
+  await test('a failed save leaves no temp file and the original byte for byte (write-file.js); leftovers never in Open Recent', () => {
+    const { writeAtomic, tempName, isTempFile } = require('../src/main/write-file');
+    const dir = fs.mkdtempSync(path.join(tmp, 'ro-'));
+    const target = path.join(dir, 'readonly-a3.fountain');
+    const original = Buffer.from('Title: Keep\r\n\r\nINT. A - DAY\r\n', 'utf8');
+    fs.writeFileSync(target, original);
+    // rename fails (injected), as when the target is locked or read-only on Windows
+    const failing = { ...fs, renameSync: () => { throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); } };
+    assert.throws(() => writeAtomic(target, 'new text', { fsImpl: failing }), /EPERM/);
+    assert.ok(fs.readFileSync(target).equals(original));
+    assert.deepStrictEqual(fs.readdirSync(dir), ['readonly-a3.fountain'], 'temp file removed');
+    // a read-only folder on macOS: the temp write itself fails, nothing is left either
+    if (process.platform !== 'win32') {
+      fs.chmodSync(dir, 0o555);
+      try {
+        let err = null;
+        try { writeAtomic(target, 'new text'); } catch (e) { err = e; }
+        assert.ok(err && ['EACCES', 'EPERM'].includes(err.code), String(err));
+      } finally { fs.chmodSync(dir, 0o755); }
+      assert.ok(fs.readFileSync(target).equals(original));
+      assert.deepStrictEqual(fs.readdirSync(dir), ['readonly-a3.fountain']);
+    }
+    writeAtomic(target, 'saved');
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), 'saved');
+    assert.deepStrictEqual(fs.readdirSync(dir), ['readonly-a3.fountain']);
+    assert.ok(isTempFile(tempName(target, 4242)) && !isTempFile(target));
+    const r = require('../src/main/recent');
+    assert.deepStrictEqual(r.addRecent([], path.join(dir, '.a.fountain.skripta-123.tmp')), []);
+    assert.deepStrictEqual(r.existingRecent(['/x/.a.fountain.skripta-9.tmp', '/x/a.fountain'], () => true), ['/x/a.fountain']);
+    assert.match(read('src/main/open-file.js'), /if \(!OPENABLE\.includes\(e\) \|\| isTempFile\(file\)\)/);
+  });
+
+  await test('opening: one checked entry point (open-file.js readScript) for every route; refused files open nothing', () => {
+    const of = require('../src/main/open-file');
+    const dir = fs.mkdtempSync(path.join(tmp, 'open-'));
+    const w = (name, data) => { const f = path.join(dir, name); fs.writeFileSync(f, data); return f; };
+    const fdxText = require('../src/shared/fdx').serialize(require('../src/shared/fountain').parse(read('samples/lonely-bot.fountain')));
+    const refused = {
+      'trunc.fdx': '<?xml version="1.0"?>\n<FinalDraft DocumentType="Script" Version="5"><Content><Paragraph Type="Action"><Text>Half',
+      'bin.fdx': Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0xfe, 0x12, 0x99, 0x00, 0x01, 0x02]),
+      'html.fdx': '<html><body>x</body></html>',
+      'empty.fdx': '',
+      'bin.fountain': Buffer.from([0x49, 0x4e, 0x54, 0x00, 0xff]),
+      'latin1.fountain': Buffer.from('INT. CAFÉ - DAN\n', 'latin1'),
+      'template.fdx': fdxText.replace('DocumentType="Script"', 'DocumentType="Template"'),
+      'x.docx': 'PK',
+      '.a.fountain.skripta-12.tmp': 'INT. A - DAY\n',
+    };
+    for (const [name, data] of Object.entries(refused)) {
+      const f = w(name, data);
+      const before = fs.readFileSync(f);
+      let err = null;
+      try { of.readScript(f); } catch (e) { err = e; }
+      assert.ok(err && (err.skriptaUnreadable || err.skriptaUnsupported), name + ' refused');
+      assert.ok(fs.readFileSync(f).equals(before), name + ' untouched');
+    }
+    let missing = null; try { of.readScript(path.join(dir, 'gone.fountain')); } catch (e) { missing = e; }
+    assert.strictEqual(missing.code, 'ENOENT');
+    // accepted: Fountain LF / CRLF / BOM, an empty Fountain file, FDX LF / CRLF / BOM
+    const lf = 'Title: T\n\nINT. A - DAY\n\nHi.\n';
+    assert.strictEqual(of.readScript(w('lf.fountain', lf)).text, lf);
+    const crlf = of.readScript(w('crlf.fountain', '\uFEFF' + lf.replace(/\n/g, '\r\n')));
+    assert.deepStrictEqual([crlf.text, crlf.style.eol, crlf.style.bom], [lf, '\r\n', true]);
+    const empty = of.readScript(w('empty.fountain', ''));
+    assert.deepStrictEqual([empty.text, empty.format, empty.canSaveInPlace], ['', 'fountain', true]);
+    for (const [name, t] of [['a.fdx', fdxText], ['b.fdx', fdxText.replace(/\n/g, '\r\n')], ['c.fdx', '\uFEFF' + fdxText]]) {
+      const r = of.readScript(w(name, t));
+      assert.deepStrictEqual([r.format, r.canSaveInPlace, r.importedEmpty], ['fdx', false, false], name);
+    }
+    assert.strictEqual(of.readScript(w('hollow.fdx', '<FinalDraft DocumentType="Script"><Content><Paragraph Type="Action"><Text></Text></Paragraph></Content></FinalDraft>')).importedEmpty, true);
+    // an empty import is never written over its source except through the Save dialog
+    const lc = require('../src/main/lifecycle');
+    assert.strictEqual(lc.blocksEmptyImportOverwrite({ emptyImportOf: '/s/a.fdx' }, '/s/a.fdx'), true);
+    assert.strictEqual(lc.blocksEmptyImportOverwrite({ emptyImportOf: '/s/a.fdx' }, '/s/a.fountain'), false);
+    assert.strictEqual(lc.blocksEmptyImportOverwrite({ emptyImportOf: null }, '/s/a.fdx'), false);
+    assert.strictEqual(lc.blocksEmptyImportOverwrite({ emptyImportOf: 'C:\\S\\A.fdx' }, 'c:\\s\\a.FDX', path.win32), true);
+    // every route goes through openPath -> loadFile -> readScript, and nothing else reads a script
+    const main = read('src/main/main.js');
+    const routes = {
+      'File ▸ Open (dialog)': /if \(!r\.canceled\) for \(const f of r\.filePaths\) await openPath\(f\);/,
+      'command line (launch)': /await openFiles\(files\);/,
+      'second launch': /if \(files\.length\) \{ openFiles\(files\); return; \}/,
+      'macOS open-file / Dock drop': /if \(appReady\) openFiles\(\[file\]\);\n  else pendingOpen\.push\(file\);/,
+      'drag and drop onto a window': /handle\('file:open-dropped', async \(_doc, paths\) => \{\n    for \(const f of [^\n]*\) await openPath\(f\);/,
+      'Open Recent': /click: \(\) => openPath\(f\),/,
+      'files delivered before ready': /const files = \[\.\.\.pendingOpen, \.\.\.argvFiles\(process\.argv\)\];/,
+    };
+    for (const [name, re] of Object.entries(routes)) assert.match(main, re, name);
+    assert.match(main, /async function openFiles\(files\) \{\n  for \(const f of files\) await openPath\(f\);\n  if \(docs\.size === 0 && !SMOKE\) createWindow\(\);/);
+    assert.match(main, /const loadFile = file => openFile\.readScript\(file\);/);
+    assert.strictEqual((main.match(/[^.]loadFile\(/g) || []).length, 1, 'loadFile called only in openPath');
+    assert.match(main, /async function openPath\(file\) \{[\s\S]*?loaded = loadFile\(file\);/);
+    assert.deepStrictEqual((main.match(/readFileSync\([^)]*\)/g) || []).sort(), ["readFileSync(path.join(__dirname, '..', 'renderer', 'generated', 'tokens.css')", "readFileSync(resultPath, 'utf8')"].sort(), 'no other file reads in main.js');
+    assert.ok(!/fdxLib|fdx\.parse/.test(main));
+    assert.match(read('src/main/preload.js'), /openDropped: \(files\) => ipcRenderer\.invoke\('file:open-dropped'/);
+    assert.match(read('src/renderer/src/app.js'), /if \(window\.skripta\.openDropped\) window\.skripta\.openDropped\(e\.dataTransfer\.files\);/);
+    // refused: no window, no Open Recent entry (noteRecent comes after the check), friendly message
+    assert.match(main, /return null;\n  \}\n  noteRecent\(file\);/);
+  });
+
+  await test('Save dialogs: default name, folder, extension and filters for every path (save-dialog.js), both platforms', () => {
+    const { saveDialogOptions, withExtension, safeName } = require('../src/main/save-dialog');
+    const t = k => ({ 'tr.fileSuffix': 'Treatment', 'filter.pdf': 'PDF', 'filter.fountain': 'Fountain', 'filter.fdx': 'Final Draft' }[k]);
+    const cases = [
+      // [platform path, kind, doc, want defaultPath, want first filter ext]
+      [path.posix, 'script', { filePath: null }, '/Users/a/Documents/Untitled 2.fountain', 'fountain'],
+      [path.posix, 'script', { filePath: '/s/Film.fountain', format: 'fountain', canSaveInPlace: true }, '/s/Film.fountain', 'fountain'],
+      [path.posix, 'script', { filePath: '/s/Draft.fdx', format: 'fdx', canSaveInPlace: false }, '/s/Draft.fountain', 'fountain'],
+      [path.posix, 'script', { filePath: '/s/Draft.fdx', format: 'fdx', canSaveInPlace: true }, '/s/Draft.fdx', 'fdx'],
+      [path.posix, 'pdf', { filePath: '/s/Film.fountain' }, '/s/Film.pdf', 'pdf'],
+      [path.posix, 'treatment', { filePath: '/s/Film.fountain' }, '/s/Film - Treatment.pdf', 'pdf'],
+      [path.posix, 'pdf', { filePath: null }, '/Users/a/Documents/Untitled 2.pdf', 'pdf'],
+      [path.win32, 'script', { filePath: null }, 'C:\\Users\\a\\Documents\\Untitled 2.fountain', 'fountain'],
+      [path.win32, 'script', { filePath: 'D:\\S\\Draft.FDX', format: 'fdx', canSaveInPlace: true }, 'D:\\S\\Draft.fdx', 'fdx'],
+      [path.win32, 'script', { filePath: 'D:\\S\\Draft.fdx', format: 'fdx', canSaveInPlace: false }, 'D:\\S\\Draft.fountain', 'fountain'],
+      [path.win32, 'treatment', { filePath: 'D:\\S\\Film.fountain' }, 'D:\\S\\Film - Treatment.pdf', 'pdf'],
+    ];
+    for (const [p, kind, doc, want, ext] of cases) {
+      const docs = p === path.win32 ? 'C:\\Users\\a\\Documents' : '/Users/a/Documents';
+      const o = saveDialogOptions({ kind, doc, untitledName: 'Untitled 2', documentsDir: docs, t, pathImpl: p });
+      assert.strictEqual(o.defaultPath, want, JSON.stringify(doc));
+      assert.strictEqual(o.filters[0].extensions[0], ext);
+      assert.strictEqual(o.ext, ext);
+    }
+    assert.strictEqual(withExtension('/s/Draft', 'fdx'), '/s/Draft.fdx');
+    assert.strictEqual(withExtension('/s/Draft.fountain', 'fdx'), '/s/Draft.fountain');
+    assert.strictEqual(withExtension('/s/Out', 'pdf'), '/s/Out.pdf');
+    assert.strictEqual(withExtension('/s/Out.PDF', 'pdf'), '/s/Out.PDF');
+    assert.strictEqual(safeName('A: B / C?.'), 'A- B - C-');
+    const main = read('src/main/main.js');
+    assert.ok(!/base \+ \(keepFdx/.test(main));
+    assert.strictEqual((main.match(/saveDialogOptions\(\{ kind:/g) || []).length, 2, 'scripts and PDFs use it');
+  });
+
+  await test('Open Recent: a refused or vanished file is removed, said in the same message', () => {
+    const r = require('../src/main/recent');
+    assert.deepStrictEqual(r.removeRecent(['/a/x.fdx', '/a/y.fountain'], '/a/x.fdx'), ['/a/y.fountain']);
+    assert.deepStrictEqual(r.removeRecent(['C:\\S\\X.fdx', 'C:\\S\\y.fountain'], 'c:\\s\\x.FDX', { pathImpl: path.win32 }), ['C:\\S\\y.fountain']);
+    const main = read('src/main/main.js');
+    assert.match(main, /const forgotten = forgetRecent\(file\);\n    const detail = saveError\.openErrorDetail\(e, path\.basename\(file\), t\) \+ \(forgotten \? '\\n\\n' \+ t\('dialog\.openError\.removedFromRecent'\) : ''\);/);
+    for (const lang of ['en', 'bs']) assert.ok(JSON.parse(read(`src/i18n/${lang}.json`))['dialog.openError.removedFromRecent']);
+  });
+
+  await test('window title: one pure function; Windows "*name.fountain - Skripta", macOS "name — Edited"', () => {
+    const { windowTitle } = require('../src/main/platform');
+    assert.strictEqual(windowTitle({ platform: 'win32', name: 'Film.fountain' }), 'Film.fountain - Skripta');
+    assert.strictEqual(windowTitle({ platform: 'win32', name: 'Film.fountain', dirty: true }), '*Film.fountain - Skripta');
+    assert.strictEqual(windowTitle({ platform: 'win32', name: 'Bez naslova', dirty: true }), '*Bez naslova - Skripta');
+    assert.strictEqual(windowTitle({ platform: 'linux', name: 'a.fdx' }), 'a.fdx - Skripta');
+    assert.strictEqual(windowTitle({ platform: 'darwin', name: 'Film.fountain' }), 'Film.fountain');
+    assert.strictEqual(windowTitle({ platform: 'darwin', name: 'Film.fountain', dirty: true, edited: 'Izmijenjeno' }), 'Film.fountain — Izmijenjeno');
+    const main = read('src/main/main.js');
+    assert.match(main, /win\.on\('page-title-updated', e => e\.preventDefault\(\)\)/);
+    assert.match(main, /doc\.win\.setTitle\(platform\.windowTitle\(/);
+    assert.strictEqual((main.match(/\.setTitle\(/g) || []).length, 1, 'the title is set in one place');
+    assert.match(main, /if \(process\.platform === 'darwin'\) \{\n    doc\.win\.setDocumentEdited\(doc\.dirty\);[^\n]*\n    doc\.win\.setRepresentedFilename/);
+  });
+
+  await test('Windows installer: InstallLocation in the uninstall entry, product-name folder on a clean install', () => {
+    const nsh = read('scripts/installer-win.nsh');
+    assert.match(nsh, /!macro customInstall\n[\s\S]*?WriteRegStr SHCTX "\$\{UNINSTALL_REGISTRY_KEY\}" "InstallLocation" "\$INSTDIR"/);
+    assert.match(nsh, /!macro customInit\n  ReadRegStr \$0 HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\n  !insertmacro GetDParameter \$1/);
+    assert.match(nsh, /\$\{AndIf\} \$2 S== "\$\{APP_FILENAME\}"\n    \$\{GetParent\} \$INSTDIR \$2\n    StrCpy \$INSTDIR "\$2\\\$\{PRODUCT_NAME\}"/);
+  });
+
+  await test('built Windows app (when present): exe, resources, legal files, fonts, zip and installer', () => {
+    const dir = path.join(root, 'dist', 'Skripta-win32-x64');
+    if (!fs.existsSync(dir)) { console.log('     (no Windows build yet)'); return; }
+    for (const f of ['Skripta.exe', 'resources/app.asar', 'resources/LICENSE', 'resources/THIRD-PARTY-NOTICES.txt', 'resources/SOURCE.txt', 'resources/LICENSE.electron.txt', 'resources/LICENSES.chromium.html', 'resources/build-number.txt']) assert.ok(fs.existsSync(path.join(dir, f)), f);
+    const exe = fs.readFileSync(path.join(dir, 'Skripta.exe'));
+    assert.strictEqual(exe.slice(0, 2).toString(), 'MZ');
+    assert.ok(exe.includes(Buffer.from('OMNITASK d.o.o. Sarajevo', 'utf16le')), 'version resource');
+    const asar = require('@electron/asar');
+    const listing = asar.listPackage(path.join(dir, 'resources', 'app.asar')).map(f => f.replace(/\\/g, '/'));
+    assert.ok(listing.some(f => /src\/renderer\/build\/fonts\/courier-prime-latin-ext-400-normal-.*\.woff2$/.test(f)), 'Courier Prime in the bundle');
+    const css = asar.extractFile(path.join(dir, 'resources', 'app.asar'), 'src/renderer/build/app.css').toString();
+    assert.ok(/url\("?\.\/fonts\//.test(css) && !/file:|\/Users\//.test(css), 'fonts referenced relatively');
+    assert.match(read(path.join('dist', 'Skripta-win32-x64', 'resources', 'THIRD-PARTY-NOTICES.txt')), /resources/);
+    assert.ok(listing.includes('/src/main/generated/win-installer.js') && listing.includes('/src/main/generated/update-main.js'), 'updater in the Windows build');
+  });
+
+  await test('built app (when present): legal files in Resources, Info.plist metadata and file types', () => {
+    const appDir = path.join(root, 'dist', 'Skripta-darwin-arm64', 'Skripta.app');
+    if (!fs.existsSync(appDir)) { console.log('     (no build yet)'); return; }
+    for (const f of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt']) assert.ok(fs.existsSync(path.join(appDir, 'Contents', 'Resources', f)), f);
+    const plist = fs.readFileSync(path.join(appDir, 'Contents', 'Info.plist'), 'utf8');
+    assert.ok(plist.includes('app.omnitask.Skripta'));
+    assert.ok(plist.includes('<string>fountain</string>') && plist.includes('<string>fdx</string>'));
+  });
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  fs.rmSync(tmp, { recursive: true, force: true });
+  process.exit(failed ? 1 : 0);
+})();

@@ -1,0 +1,371 @@
+/* Skripta's own styles. Loaded after the bundled fonts (build/app.css) and the shared Dokumenti files
+   (generated/tokens.css, generated/components.css). Chrome colours, radii, shadows and control sizes come
+   only from the Dokumenti token variables. Element geometry (indents, widths, blank lines) is generated
+   from src/shared/layout.js by app.js (style#element-css). */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  background: transparent; /* the window ground is <html class="dk-window"> */
+}
+
+/* ------------------------------------------------------------------ top: primary panel + groups card */
+
+#bar {
+  flex: none;
+  position: relative;
+  z-index: 20; /* tooltips and popovers above the pages */
+  padding-top: var(--space-4);
+}
+/* Compact: one row (primary panel + groups card) from about 1185px with English or Bosnian labels. The
+   primary panel and the card get less side padding, the two panels a smaller gap (rows keep 10px). */
+#bar { column-gap: 8px; }
+#filebar { flex: none; padding-left: 6px; padding-right: 6px; }
+/* The groups card (dk-tabs on a dk-panel) sits right of the primary panel when it fits (shared basis
+   560px: Home then wraps to two rows beside a two-line primary panel, generated/toolbar.js). */
+#options { position: relative; }
+#options > .group[hidden] { display: none; }
+#options > .group { row-gap: var(--space-1); padding-left: 6px; padding-right: 6px; }
+#options .dk-option { padding: 0 8px; }
+/* the first tab joins the card: square its top-left corner when that tab is selected */
+#groups:has(#tab-home[aria-selected="true"]) #options { border-top-left-radius: 0; }
+#groups .dk-tabs { padding-left: 0; }
+/* Stacked (toolbar.js sets data-stacked when the card does not fit beside the panel): two tight rows,
+   the tabs on the panel's row to its right and sitting on the full-width card below. */
+#bar[data-stacked] { row-gap: 0; }
+#bar[data-stacked] #groups { display: contents; }
+#bar[data-stacked] #filebar { margin-bottom: 10px; }
+#bar[data-stacked] #groups .dk-tabs { flex: 1 1 auto; align-self: flex-end; }
+#bar[data-stacked] .dk-tab { padding: 0 14px; } /* Bosnian tabs still fit beside the panel at 640px */
+#bar[data-stacked] #options { flex: 1 1 100%; }
+#bar[data-stacked] #groups #options { border-top-left-radius: var(--radius-lg); }
+/* a tooltip of a control at the card's right end opens leftwards, so it stays inside the window */
+#options .group > :last-child > .dk-tip:last-child > .dk-tooltip,
+#options .group > .dk-tip:last-child > .dk-tooltip { left: auto; right: 0; transform: none; }
+/* Two-line toolbar: shared generated/toolbar.js + components.css (data-multirow, .dk-eol). */
+/* ------------------------------------------------------------------ popover menus */
+
+#popover {
+  position: fixed;
+  z-index: 900;
+  min-width: 180px;
+  max-width: 340px;
+  max-height: calc(100vh - 16px); /* placed by app.js inside the window; scrolls when taller */
+  overflow: auto;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#popover[hidden] { display: none; }
+#popover.two-col { display: grid; grid-template-columns: 1fr 1fr; grid-auto-flow: row; column-gap: var(--space-2); }
+#popover.two-col .menu-heading { grid-column: span 1; }
+#popover .menu-heading {
+  padding: var(--space-1) 10px 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+}
+#popover .menu-item { width: 100%; justify-content: flex-start; flex-wrap: wrap; height: auto; min-height: var(--size-control); padding: 5px 10px; text-align: left; }
+#popover .menu-item .desc { width: 100%; font-size: 12px; line-height: 16px; color: var(--ink-muted); white-space: normal; }
+#popover .menu-item[aria-checked="true"] { background: var(--accent-tint); color: var(--accent-strong); }
+/* ------------------------------------------------------------------ find and replace */
+
+#findbar {
+  position: fixed; /* top is set by app.js to just below the toolbar */
+  right: var(--space-4);
+  z-index: 30;
+  margin-top: var(--space-2);
+  padding: 6px var(--space-2);
+  box-shadow: var(--shadow-pop);
+  max-width: calc(100vw - 2 * var(--space-4));
+  max-height: calc(100vh - var(--findbar-top, 0px) - 16px); /* --findbar-top set by app.js */
+  overflow: auto;
+  box-sizing: border-box;
+  display: grid;
+  gap: 6px;
+}
+#findbar[hidden] { display: none; }
+#findbar .row { display: flex; align-items: center; gap: var(--space-1); }
+#findbar .row[hidden] { display: none; }
+#findbar .dk-input { width: min(230px, 32vw); }
+#findbar .count { min-width: 72px; font-size: 12px; color: var(--ink-muted); text-align: right; padding-right: var(--space-1); white-space: nowrap; }
+#findbar .dk-tooltip { top: auto; bottom: calc(100% + 6px); } /* tooltips above: the page is below */
+#findbar #replace-row .dk-btn { white-space: nowrap; }
+
+/* ------------------------------------------------------------------ status bar */
+
+#status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 28px;
+  padding: 0 var(--space-4);
+  background: var(--surface-window);
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+#status .spacer { flex: 1; }
+#status .item { color: inherit; font: inherit; }
+#status button.item { border: 0; background: transparent; padding: 2px 6px; border-radius: var(--radius-sm); cursor: pointer; }
+#status button.item:hover { background: var(--surface-hover); color: var(--ink); }
+#status .dk-tooltip { top: auto; bottom: calc(100% + 6px); left: 0; transform: none; }
+#status .zoom .dk-tooltip { left: auto; right: 0; }
+#status .zoom { display: flex; align-items: center; gap: 2px; }
+#status .zoom .dk-iconbtn { width: 24px; height: 24px; color: var(--ink-muted); }
+#status .zoom .dk-iconbtn svg { width: 16px; height: 16px; }
+#status #zoom-range { width: 110px; accent-color: var(--accent); margin: 0 2px; }
+#status #zoom-value { min-width: 46px; text-align: right; }
+#loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+body.ready #loading { display: none; }
+
+/* ------------------------------------------------------------------ modals (settings, word count) */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--ink) 25%, transparent);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  /* 90 px from the top in a normal window, less in a small one */
+  --modal-top: clamp(12px, calc(100vh - 560px), 90px);
+  padding: var(--modal-top) 16px 0;
+  box-sizing: border-box;
+  z-index: 1000;
+}
+.modal[hidden] { display: none; }
+/* every dialog fits the window and scrolls (as in Tekst): Tab scrolls the focused control into view, the
+   Done / primary button is always reachable, also at the minimum window size and the largest zoom */
+.modal [role=dialog] {
+  width: 360px;
+  max-width: 100%;
+  max-height: calc(100vh - var(--modal-top) - 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: var(--space-5) var(--space-5) var(--space-4);
+  box-shadow: var(--shadow-pop);
+}
+#settings [role=dialog] { width: 420px; }
+.modal h2 { margin: 0 0 var(--space-4); font-size: 15px; line-height: 20px; font-weight: 600; }
+.modal .hint { color: var(--ink-muted); font-size: 12px; line-height: 16px; margin: var(--space-3) 0 var(--space-5); }
+.modal .actions { display: flex; justify-content: flex-end; }
+
+/* a checkbox in an options row (Review ▸ Show title page): native box in the accent, label beside it */
+.tb-check { display: inline-flex; align-items: center; gap: var(--space-3); height: var(--size-control); padding: 0 8px; border-radius: var(--radius-md); color: var(--ink); font: 13px/18px var(--font-ui); cursor: pointer; white-space: nowrap; user-select: none; }
+.tb-check:hover { background: var(--surface-hover); }
+.tb-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.tb-check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* option buttons in the groups (icon + label), as Tekst's Insert group */
+#options .group { flex-wrap: wrap; }
+#btn-element { min-width: 150px; justify-content: space-between; }
+#popover.element-menu .menu-item { flex-wrap: nowrap; }
+#popover .menu-item kbd { margin-left: auto; padding-left: var(--space-5); font: inherit; font-size: 12px; color: var(--ink-muted); }
+
+/* ------------------------------------------------------------------ workspace: navigator + desk */
+
+#workspace { flex: 1; min-height: 0; display: flex; gap: 0; }
+#navigator {
+  flex: none;
+  width: 270px;
+  margin: var(--space-3) 0 var(--space-4) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+#navigator[hidden] { display: none; }
+#navigator .nav-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) 0 var(--space-3); border-bottom: 1px solid var(--line); }
+#navigator .nav-head .dk-tabs { flex: 1; padding: 0; }
+#navigator .nav-head .dk-tab { padding: 0 10px; }
+#navigator .nav-head .dk-tooltip { left: auto; right: 0; transform: none; }
+.nav-list { list-style: none; margin: 0; padding: var(--space-2); overflow: auto; flex: 1; min-height: 0; font-size: 12px; line-height: 16px; }
+.nav-list[hidden] { display: none; }
+.nav-list li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px var(--space-3); padding: 6px var(--space-3); border-radius: var(--radius-sm); cursor: default; color: var(--ink); border: 1px solid transparent; }
+.nav-list li.character { grid-template-columns: 1fr auto; }
+.nav-list li:hover { background: var(--surface-hover); }
+.nav-list li.current { background: var(--accent-tint); color: var(--accent-strong); }
+.nav-list li.empty { display: block; color: var(--ink-muted); }
+.nav-list li.dragging { opacity: 0.5; }
+.nav-list li.drop-before { border-top-color: var(--accent); }
+.nav-list li.drop-after { border-bottom-color: var(--accent); }
+.nav-list .num { color: var(--ink-muted); min-width: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+.nav-list .heading { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.nav-list .len { color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nav-list .syn { grid-column: 2 / 4; color: var(--ink-muted); white-space: normal; }
+.nav-list .syn:hover { color: var(--ink); }
+
+#editor { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: transparent; position: relative; }
+#desk { padding: var(--space-3) var(--space-5) var(--space-6); min-width: min-content; box-sizing: border-box; }
+#sheet { width: var(--page-w, 8.5in); margin: 0 auto; }
+/* the title page above page 1 (Review ▸ Title page): print.js's title sheet, not part of the script text */
+.title-preview { width: max-content; margin: 0 auto 28px; cursor: pointer; outline: none; }
+.title-preview[hidden] { display: none; }
+.title-preview .sheet { box-shadow: var(--shadow-panel); }
+.title-preview:hover .sheet, .title-preview:focus-visible .sheet { box-shadow: var(--shadow-panel), 0 0 0 2px var(--accent); }
+.title-preview .tp-placeholder { position: absolute; left: 0; right: 0; top: 40%; text-align: center; color: var(--ink-muted); font: 15px/20px var(--font-ui); }
+
+/* ------------------------------------------------------------------ the script (ProseMirror)
+   Courier Prime 12pt: 10 characters and 6 lines per inch, as on paper. */
+
+.script {
+  position: relative;
+  box-sizing: border-box;
+  width: var(--page-w, 8.5in);
+  padding: var(--page-top, 1in) 0 0;
+  background: var(--surface-content);
+  box-shadow: var(--shadow-panel);
+  color: var(--ink);
+  font-family: "Courier Prime", ui-monospace, monospace;
+  font-size: 12pt;
+  line-height: 12pt;
+  outline: none;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-variant-ligatures: none;
+  caret-color: var(--accent);
+  cursor: text;
+}
+.script ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.script .el { margin-right: 0; margin-bottom: 0; padding: 0; position: relative; min-height: 12pt; }
+.script > .el:first-child, .script .el.page-top { margin-top: 0; }
+.script .el-scene, .script .el-character, .script .el-transition, .script .el-shot { text-transform: uppercase; }
+.script .el-lyrics { font-style: italic; }
+/* non-printing elements: visibly not part of the page */
+.script .el-note { background: var(--accent-tint); color: var(--ink); font-family: var(--font-ui); font-size: 11pt; border-radius: var(--radius-sm); box-sizing: border-box; padding: 0 var(--space-2); }
+.script .el-note::before { content: "[[ "; color: var(--ink-muted); }
+.script .el-note::after { content: " ]]"; color: var(--ink-muted); }
+.script .el-page_break { height: 12pt; border-top: 1px dashed var(--line-strong); margin-top: 6pt; box-sizing: border-box; }
+.script .el-page_break::after { content: var(--pb-label, "Page break"); position: absolute; top: -9px; left: 50%; transform: translateX(-50%); padding: 0 var(--space-3); background: var(--surface-content); color: var(--ink-muted); font: 11px/16px var(--font-ui); }
+.script .el-page_break.ProseMirror-selectednode { border-top-color: var(--accent); }
+/* scene summaries (synopses right after a scene heading) are never shown in the script: they live in the
+   Scenes panel and the Treatment view; summaries.js keeps the caret out of them */
+/* scene summaries, sections ("# Act One") and stray synopses are kept in the document (files keep them) but
+   never shown in the script; summaries.js keeps the caret out of them */
+.script .el-synopsis, .script .el-section { display: none; }
+/* scene numbers: once, in the left margin of the heading */
+.script .el.numbered::before { content: attr(data-num); position: absolute; top: 0; color: var(--ink); }
+.script .el.numbered::before { right: calc(100% + 2ch); }
+/* find */
+.script .find-match { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 2px; }
+.script .find-match.find-current { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+
+/* page breaks (pages.js): the rest of the page, the desk between two sheets, the next page's top */
+.script .pg-gap, .script .pg-end { display: block; position: relative; user-select: none; cursor: default; white-space: pre; }
+.script .pg-inline { text-transform: none; font-style: normal; font-weight: normal; }
+.script .pg-desk { background: var(--surface-window); margin: 0 -40px; box-shadow: inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line); }
+.script .pg-head { position: relative; }
+.script .pg-num { position: absolute; top: calc(var(--page-top, 1in) - 0.5in); left: 0; width: 7.5in; text-align: right; color: var(--ink); }
+.script .pg-line { height: 12pt; color: var(--ink-muted); text-transform: uppercase; }
+.script .dual-pull, .script .dual-push { display: block; height: 0; }
+
+/* Treatment view: scene cards on the desk */
+#treatment { padding: var(--space-3) var(--space-5) var(--space-6); }
+#treatment[hidden], #desk[hidden], #treatment-wrap[hidden] { display: none; }
+.tr-bar { width: 7in; max-width: 100%; margin: var(--space-3) auto 0; display: flex; justify-content: flex-end; padding: 0 var(--space-5); box-sizing: border-box; }
+.export-treatment { background: var(--surface-chrome); box-shadow: var(--shadow-panel); }
+.nav-actions { display: flex; padding: var(--space-2) var(--space-3) 0; }
+.nav-actions[hidden] { display: none; }
+.nav-actions .export-treatment { box-shadow: none; border: 1px solid var(--line); }
+.tr-column { width: 7in; max-width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3); }
+.tr-act { margin: var(--space-5) 0 var(--space-1); text-align: center; font-weight: 700; letter-spacing: 0.06em; color: var(--accent-strong); font-size: 13px; }
+.tr-card { padding: var(--space-4) var(--space-5) var(--space-5); box-shadow: var(--shadow-panel); border: 1px solid transparent; }
+.tr-card.drop-before { border-top-color: var(--accent); }
+.tr-card.drop-after { border-bottom-color: var(--accent); }
+.tr-card.dragging { opacity: 0.5; }
+.tr-head { display: flex; align-items: center; gap: var(--space-3); }
+.tr-grip { cursor: grab; color: var(--ink-muted); display: inline-flex; margin-left: -8px; }
+.tr-num { min-width: 28px; font: 700 12pt/16pt "Courier Prime", monospace; color: var(--ink-muted); text-align: right; }
+.tr-heading { flex: 1; min-width: 0; border: 0; border-bottom: 1px solid transparent; background: transparent; color: var(--ink); font: 700 12pt/20pt "Courier Prime", monospace; text-transform: uppercase; padding: 2px 0; outline: none; }
+.tr-heading:focus { border-bottom-color: var(--accent); }
+.tr-len { color: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tr-summary { display: block; width: 100%; box-sizing: border-box; margin-top: var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-content); color: var(--ink); font: 14px/21px var(--font-ui); resize: none; overflow: hidden; outline: none; }
+.tr-summary:focus { border-color: var(--accent); }
+.tr-summary::placeholder, .tr-heading::placeholder { color: var(--ink-muted); }
+.tr-add { align-self: center; color: var(--ink-muted); }
+.nav-list li .syn.add { display: none; font-style: italic; }
+.nav-list li:hover .syn.add, .nav-list li.current .syn.add { display: block; }
+.nav-list li .syn { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: text; }
+.nav-list .nav-edit { grid-column: 2 / 4; width: 100%; box-sizing: border-box; height: auto; padding: 4px 6px; resize: vertical; font: 12px/16px var(--font-ui); }
+
+/* autocomplete popup */
+#autocomplete {
+  position: fixed;
+  z-index: 950;
+  min-width: 180px;
+  max-width: 420px;
+  max-height: min(260px, calc(100vh - 16px));
+  overflow: auto;
+  padding: var(--space-2);
+  box-shadow: var(--shadow-pop);
+  font: 12pt/16pt "Courier Prime", ui-monospace, monospace;
+}
+#autocomplete[hidden] { display: none; }
+#autocomplete .ac-item { padding: 3px 8px; border-radius: var(--radius-sm); white-space: pre; cursor: default; color: var(--ink); }
+#autocomplete .ac-item[aria-selected="true"] { background: var(--accent-tint); color: var(--accent-strong); }
+
+/* status bar extras */
+#status-element { color: var(--ink); }
+
+/* dialogs */
+.modal .wide { width: 520px; }
+.modal .grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+.modal .grid .span2 { grid-column: 1 / -1; }
+.modal textarea.dk-input { height: auto; padding: 6px 8px; resize: vertical; font: inherit; line-height: 18px; }
+.modal .dk-field + .dk-field, .modal .hint + .dk-field { margin-top: var(--space-4); }
+.modal .check { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-4) 0 var(--space-5); }
+.modal .actions { gap: var(--space-3); }
+.modal h3 { margin: var(--space-5) 0 var(--space-2); font-size: 13px; line-height: 18px; font-weight: 600; }
+#statistics dl { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2) var(--space-4); margin: 0; }
+#statistics dt { color: var(--ink-muted); }
+#statistics dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+#statistics .hint { margin: var(--space-2) 0 0; }
+#statistics .st-split { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); }
+#statistics .st-table { max-height: 220px; overflow: auto; margin-bottom: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+#statistics table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+#statistics th, #statistics td { padding: 4px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+#statistics th:first-child, #statistics td:first-child { text-align: left; }
+#statistics th { position: sticky; top: 0; background: var(--surface-header); font-weight: 600; color: var(--ink-muted); }
+
+/* ------------------------------------------------------------------ print view (hidden window)
+   Only the sheets, each line absolutely placed (print.js). */
+
+#print-root[hidden] { display: none; }
+body.print-view > :not(#print-root) { display: none !important; }
+body.print-view { display: block; overflow: visible; height: auto; background: var(--surface-content); }
+html:has(body.print-view) { overflow: visible; height: auto; background: var(--surface-content); }
+body.print-view #print-root { display: block; }
+#print-root .sheet, .title-preview .sheet { position: relative; overflow: hidden; background: var(--surface-content); color: var(--ink); break-after: page; font-family: "Courier Prime", monospace; font-size: 12pt; line-height: 12pt; }
+#print-root .sheet:last-child { break-after: auto; }
+.title-preview .sheet { break-after: auto; }
+#print-root .ln, .title-preview .ln { position: absolute; white-space: pre; height: 12pt; font-variant-ligatures: none; }
+#print-root .ln.center, .title-preview .ln.center { text-align: center; }
+#print-root .ln.pgnum, #print-root .ln.right, .title-preview .ln.right { text-align: right; }
+#print-root .ln.lyrics { font-style: italic; }
+@media print {
+  html, body { background: var(--surface-content) !important; }
+}
+
+/* the navigator's in-place summary editor: never taller than part of the window; it scrolls itself */
+.nav-list textarea.nav-edit { max-height: 40vh; overflow: auto; }

@@ -1,0 +1,5 @@
+{
+  "_comment": "Reviewed licence decisions for packages whose licence cannot be read automatically or is outside the allow-list. Keys are name@version, so a version bump makes the build fail again until it is re-reviewed. overrides: licence + where its text comes from. exceptions: licences outside the allow-list accepted on purpose. Skripta ships ProseMirror (MIT) and the Courier Prime font (OFL-1.1, on the shared allow-list); there are no exceptions.",
+  "overrides": {},
+  "exceptions": {}
+}

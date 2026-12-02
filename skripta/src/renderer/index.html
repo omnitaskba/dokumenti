@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" class="dk-root dk-window" data-app="skripta">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'">
+  <title>Skripta</title>
+  <link rel="stylesheet" href="build/app.css">
+  <!-- shared Dokumenti look, copied from ../dokumenti-ui by scripts/sync-ui.js (generated, do not edit) -->
+  <link rel="stylesheet" href="generated/tokens.css">
+  <link rel="stylesheet" href="generated/components.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Icons come by name from the Dokumenti icon pack (generated/icons.js, attribute data-dk-icon). -->
+  <header id="bar" class="dk-toolbar">
+    <div id="filebar" class="dk-panel dk-toolbar__primary" role="toolbar">
+      <span class="dk-cluster">
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="new" data-dk-icon="new" data-i18n-label="toolbar.new" aria-describedby="tip-new"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-new"><span data-i18n="toolbar.new">New</span><kbd>⌘N</kbd></span>
+        </span>
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="open" data-dk-icon="open" data-i18n-label="toolbar.open" aria-describedby="tip-open"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-open"><span data-i18n="toolbar.open">Open…</span><kbd>⌘O</kbd></span>
+        </span>
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="save" data-dk-icon="save" data-i18n-label="toolbar.save" aria-describedby="tip-save"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-save"><span data-i18n="toolbar.save">Save</span><kbd>⌘S</kbd></span>
+        </span>
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="saveAs" data-dk-icon="save-as" data-i18n-label="toolbar.saveAs" aria-describedby="tip-saveAs"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-saveAs"><span data-i18n="toolbar.saveAs">Save As…</span><kbd>⇧⌘S</kbd></span>
+        </span>
+      </span>
+      <span class="dk-cluster">
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="print" data-dk-icon="print" data-i18n-label="toolbar.print" aria-describedby="tip-print"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-print"><span data-i18n="toolbar.print">Print…</span><kbd>⌘P</kbd></span>
+        </span>
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="exportPdf" data-dk-icon="export-pdf" data-i18n-label="toolbar.exportPdf" aria-describedby="tip-exportPdf"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-exportPdf"><span data-i18n="toolbar.exportPdf">Export as PDF…</span><kbd>⇧⌘E</kbd></span>
+        </span>
+      </span>
+      <span class="dk-cluster">
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="settings" data-dk-icon="settings" data-i18n-label="toolbar.settings" aria-describedby="tip-settings"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-settings"><span data-i18n="toolbar.settings">Settings</span><kbd>⌘,</kbd></span>
+        </span>
+        <span class="dk-tip">
+          <button type="button" class="dk-iconbtn" data-cmd="report" data-dk-icon="report" data-i18n-label="toolbar.report" aria-describedby="tip-report"></button>
+          <span class="dk-tooltip" role="tooltip" id="tip-report"><span data-i18n="toolbar.report">Report a problem or request a feature…</span></span>
+        </span>
+      </span>
+    </div>
+    <div id="groups" class="dk-toolbar__groups">
+      <div class="dk-tabs" role="tablist" data-i18n-label="group.label">
+        <button type="button" class="dk-tab" role="tab" id="tab-home" data-group="home" aria-controls="group-home" aria-selected="true" data-i18n="group.home">Home</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-insert" data-group="insert" aria-controls="group-insert" aria-selected="false" tabindex="-1" data-i18n="group.insert">Insert</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-page" data-group="page" aria-controls="group-page" aria-selected="false" tabindex="-1" data-i18n="group.page">Page</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-review" data-group="review" aria-controls="group-review" aria-selected="false" tabindex="-1" data-i18n="group.review">Review</button>
+      </div>
+      <div id="options" class="dk-panel">
+        <!-- filled in by app.js -->
+        <div class="dk-toolbar__options group" id="group-home" role="tabpanel" aria-labelledby="tab-home"></div>
+        <div class="dk-toolbar__options group" id="group-insert" role="tabpanel" aria-labelledby="tab-insert" hidden></div>
+        <div class="dk-toolbar__options group" id="group-page" role="tabpanel" aria-labelledby="tab-page" hidden></div>
+        <div class="dk-toolbar__options group" id="group-review" role="tabpanel" aria-labelledby="tab-review" hidden></div>
+      </div>
+    </div>
+  </header>
+  <div id="findbar" class="dk-panel" role="search" hidden>
+    <div class="row">
+      <input id="find-input" class="dk-input" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="find.find">
+      <span id="find-count" class="count" aria-live="polite"></span>
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="find-prev" data-dk-icon="chevron-up" data-i18n-label="find.prev" aria-describedby="tip-find-prev"></button><span class="dk-tooltip" role="tooltip" id="tip-find-prev"><span data-i18n="find.prev">Previous</span><kbd>⇧⌘G</kbd></span></span>
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="find-next" data-dk-icon="chevron-down" data-i18n-label="find.next" aria-describedby="tip-find-next"></button><span class="dk-tooltip" role="tooltip" id="tip-find-next"><span data-i18n="find.next">Next</span><kbd>⌘G</kbd></span></span>
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="find-case" data-dk-icon="match-case" aria-pressed="false" data-i18n-label="find.matchCase" aria-describedby="tip-find-case"></button><span class="dk-tooltip" role="tooltip" id="tip-find-case"><span data-i18n="find.matchCase">Match case</span></span></span>
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="find-word" data-dk-icon="match-whole-word" aria-pressed="false" data-i18n-label="find.wholeWord" aria-describedby="tip-find-word"></button><span class="dk-tooltip" role="tooltip" id="tip-find-word"><span data-i18n="find.wholeWord">Whole words</span></span></span>
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="find-toggle-replace" data-dk-icon="replace" aria-pressed="false" data-i18n-label="find.toggleReplace" aria-describedby="tip-find-toggle"></button><span class="dk-tooltip" role="tooltip" id="tip-find-toggle"><span data-i18n="find.toggleReplace">Replace</span><kbd>⌥⌘F</kbd></span></span>
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="find-close" data-dk-icon="close" data-i18n-label="find.close" aria-describedby="tip-find-close"></button><span class="dk-tooltip" role="tooltip" id="tip-find-close"><span data-i18n="find.close">Close</span><kbd>esc</kbd></span></span>
+    </div>
+    <div class="row" id="replace-row" hidden>
+      <input id="replace-input" class="dk-input" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="find.replaceWith">
+      <button type="button" class="dk-btn" id="replace-one" data-i18n="find.replaceOne">Replace</button>
+      <button type="button" class="dk-btn" id="replace-all" data-i18n="find.replaceAll">Replace All</button>
+    </div>
+  </div>
+  <div id="workspace">
+    <aside id="navigator" class="dk-panel">
+      <div class="nav-head">
+        <div class="dk-tabs" role="tablist">
+          <button type="button" class="dk-tab" role="tab" id="navtab-scenes" data-nav="scenes" aria-selected="true" data-i18n="nav.scenes">Scenes</button>
+          <button type="button" class="dk-tab" role="tab" id="navtab-characters" data-nav="characters" aria-selected="false" tabindex="-1" data-i18n="nav.characters">Characters</button>
+        </div>
+        <span class="dk-tip"><button type="button" class="dk-iconbtn" id="nav-close" data-dk-icon="close" data-i18n-label="nav.close" aria-describedby="tip-nav-close"></button><span class="dk-tooltip" role="tooltip" id="tip-nav-close"><span data-i18n="nav.close">Hide navigator</span></span></span>
+      </div>
+      <div class="nav-actions"><button type="button" class="dk-option export-treatment" id="nav-export" data-dk-icon="export-pdf"><span data-i18n="tr.export">Export treatment</span></button></div>
+      <ol id="nav-scenes" class="nav-list" role="listbox"></ol>
+      <ol id="nav-characters" class="nav-list" hidden></ol>
+    </aside>
+    <main id="editor">
+      <div id="desk"><div id="title-sheet" class="title-preview" role="button" tabindex="0" hidden></div><div id="sheet" spellcheck="true"></div></div>
+      <div id="treatment-wrap" hidden><div class="tr-bar"><button type="button" class="dk-option export-treatment" id="tr-export" data-dk-icon="export-pdf"><span data-i18n="tr.export">Export treatment</span></button></div><div id="treatment" hidden></div></div>
+    </main>
+  </div>
+  <footer id="status">
+    <span id="status-page" class="item"></span>
+    <span id="status-scene" class="item"></span>
+    <span id="status-element" class="item"></span>
+    <span class="spacer"></span>
+    <span class="zoom">
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="zoom-out" data-dk-icon="zoom-out" data-i18n-label="status.zoomOut" aria-describedby="tip-zoom-out"></button><span class="dk-tooltip" role="tooltip" id="tip-zoom-out"><span data-i18n="status.zoomOut">Zoom Out</span><kbd>⌘−</kbd></span></span>
+      <input id="zoom-range" type="range" min="50" max="200" step="5" value="100" data-i18n-label="status.zoom">
+      <span class="dk-tip"><button type="button" class="dk-iconbtn" id="zoom-in" data-dk-icon="zoom-in" data-i18n-label="status.zoomIn" aria-describedby="tip-zoom-in"></button><span class="dk-tooltip" role="tooltip" id="tip-zoom-in"><span data-i18n="status.zoomIn">Zoom In</span><kbd>⌘+</kbd></span></span>
+      <span class="dk-tip"><button type="button" id="zoom-value" class="item link" aria-describedby="tip-zoom-reset">100%</button><span class="dk-tooltip" role="tooltip" id="tip-zoom-reset"><span data-i18n="status.zoomReset">Actual Size</span><kbd>⌘0</kbd></span></span>
+    </span>
+  </footer>
+  <div id="loading" data-i18n="status.loading">Opening…</div>
+  <div id="popover" class="dk-panel" role="menu" hidden></div>
+  <div id="print-root" hidden></div>
+  <div id="settings" class="modal" hidden>
+    <div class="dk-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+      <div class="dk-field">
+        <label for="set-language" data-i18n="settings.language">Language</label>
+        <select id="set-language" class="dk-input"></select>
+      </div>
+      <p class="hint" data-i18n="settings.languageHint"></p>
+      <div class="dk-field">
+        <label for="set-paper" data-i18n="settings.paper">Paper size</label>
+        <select id="set-paper" class="dk-input"></select>
+      </div>
+      <!-- Updates block: shared, rendered by generated/update-settings.js -->
+      <div id="settings-updates"></div>
+      <!-- Diagnostics section: shared, rendered by generated/support-settings.js -->
+      <div id="settings-diagnostics"></div>
+      <div class="actions"><button type="button" class="dk-btn dk-btn--primary done" data-i18n="settings.done">Done</button></div>
+    </div>
+  </div>
+  <div id="titlepage" class="modal" hidden>
+    <form class="dk-panel wide" role="dialog" aria-modal="true" aria-labelledby="tp-title" novalidate>
+      <h2 id="tp-title" data-i18n="tp.title">Title Page</h2>
+      <div class="grid">
+        <div class="dk-field span2"><label for="tp-f-title" data-i18n="tp.field.title">Title</label><input id="tp-f-title" class="dk-input" data-key="title"></div>
+        <div class="dk-field"><label for="tp-f-credit" data-i18n="tp.field.credit">Credit</label><input id="tp-f-credit" class="dk-input" data-key="credit" data-i18n-placeholder="tp.field.creditPlaceholder"></div>
+        <div class="dk-field"><label for="tp-f-author" data-i18n="tp.field.author">Author</label><input id="tp-f-author" class="dk-input" data-key="author"></div>
+        <div class="dk-field span2"><label for="tp-f-source" data-i18n="tp.field.source">Source</label><input id="tp-f-source" class="dk-input" data-key="source" data-i18n-placeholder="tp.field.sourcePlaceholder"></div>
+        <div class="dk-field"><label for="tp-f-version" data-i18n="tp.field.version">Version</label><input id="tp-f-version" class="dk-input" data-key="version"></div>
+        <div class="dk-field"><label for="tp-f-draftDate" data-i18n="tp.field.draftDate">Draft date</label><input id="tp-f-draftDate" class="dk-input" data-key="draftDate"></div>
+        <div class="dk-field span2"><label for="tp-f-contact" data-i18n="tp.field.contact">Contact</label><textarea id="tp-f-contact" class="dk-input" rows="3" data-key="contact"></textarea></div>
+      </div>
+      <p class="hint" data-i18n="tp.hint"></p>
+      <div class="actions"><button type="button" class="dk-btn cancel" data-i18n="dialog.cancel">Cancel</button><button type="submit" class="dk-btn dk-btn--primary done" data-i18n="dialog.ok">OK</button></div>
+    </form>
+  </div>
+  <div id="statistics" class="modal" hidden>
+    <div class="dk-panel wide" role="dialog" aria-modal="true" aria-labelledby="st-title">
+      <h2 id="st-title" data-i18n="st.title">Statistics</h2>
+      <div id="st-body"></div>
+      <div class="actions"><button type="button" class="dk-btn dk-btn--primary done" data-i18n="dialog.done">Done</button></div>
+    </div>
+  </div>
+  <div id="rename" class="modal" hidden>
+    <form class="dk-panel" role="dialog" aria-modal="true" aria-labelledby="rn-title" novalidate>
+      <h2 id="rn-title" data-i18n="rn.title">Rename Character</h2>
+      <div class="dk-field"><label for="rn-from" data-i18n="rn.from">Character</label><select id="rn-from" class="dk-input"></select></div>
+      <div class="dk-field"><label for="rn-to" data-i18n="rn.to">New name</label><input id="rn-to" class="dk-input" autocomplete="off"></div>
+      <p class="hint" data-i18n="rn.hint"></p>
+      <div class="actions"><button type="button" class="dk-btn cancel" data-i18n="dialog.cancel">Cancel</button><button type="submit" class="dk-btn dk-btn--primary done" data-i18n="rn.apply">Rename</button></div>
+    </form>
+  </div>
+  <script src="generated/icons.js"></script>
+  <script src="generated/toolbar.js"></script>
+  <script src="generated/support-settings.js"></script>
+  <script src="generated/update-settings.js"></script>
+  <script src="build/app.js"></script>
+</body>
+</html>
