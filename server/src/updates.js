@@ -2,12 +2,18 @@
 // GET /api/updates/<app>/squirrel (Electron autoUpdater / Squirrel.Mac format).
 //
 // The source of truth is the GitHub releases list of GITHUB_REPO, cached in
-// memory. Nothing about the requests is stored: no install id, no counters.
-// An update check must never break an app, so when GitHub is unreachable the
-// last good data is served, and with no data at all the answer is "no update".
+// memory. An update check must never break an app, so when GitHub is
+// unreachable the last good data is served, and with no data at all the answer
+// is "no update".
+//
+// Anonymous counting: a check may carry first=1 (the copy has never been
+// counted) and/or daily=1 (its first check of the UTC day). They only add 1 to
+// a daily total per app, version, platform and arch (install_counts); no install
+// id, IP address, User-Agent or time of day is stored with them.
 
 import { sendJson, SECURITY_HEADERS } from './http.js';
 import { APPS, cleanMultiline } from './feedback.js';
+import { dayOf } from './db.js';
 
 const USER_AGENT = 'dokumenti-updates';
 const NOTES_MAX = 4000;
@@ -153,7 +159,11 @@ export function normalizeReleases(list, repo) {
       if (a.state !== undefined && a.state !== 'uploaded') continue;
       const c = classifyAsset(a.name);
       if (!c) continue;
-      assets.push({ name: a.name, url: a.browser_download_url, size: Number.isSafeInteger(a.size) ? a.size : null, ...c });
+      assets.push({
+        name: a.name, url: a.browser_download_url, size: Number.isSafeInteger(a.size) ? a.size : null,
+        downloads: Number.isSafeInteger(a.download_count) && a.download_count >= 0 ? a.download_count : 0, // GitHub's counter, admin only
+        ...c,
+      });
     }
     const published = typeof r.published_at === 'string' && !Number.isNaN(Date.parse(r.published_at))
       ? new Date(r.published_at).toISOString() : null;
@@ -324,13 +334,35 @@ async function releasesFor(ctx, app) {
   }
 }
 
+/** The count flags of a check: only the exact value "1" counts, anything else is ignored. */
+export function countFlags(url) {
+  return { first: url.searchParams.get('first') === '1', daily: url.searchParams.get('daily') === '1' };
+}
+
+const COUNT_SQL = `INSERT INTO install_counts (day, app, version, platform, arch, first, daily) VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT (day, app, version, platform, arch) DO UPDATE SET first = first + excluded.first, daily = daily + excluded.daily`;
+
+/** Adds one valid check's flags to the day's totals. Never throws: counting must not affect the answer. */
+export function countCheck(ctx, { app, version, platform, arch }, { first, daily }) {
+  if (!first && !daily) return;
+  try {
+    ctx.db.prepare(COUNT_SQL).run(dayOf(ctx.now()), app, version.text, platform, arch, first ? 1 : 0, daily ? 1 : 0);
+  } catch (e) {
+    ctx.log(`updates: counting failed: ${String(e?.message || e).slice(0, 200)}`);
+  }
+}
+
 export async function handleUpdateCheck(ctx, req, res, ipKey, app, url) {
   if (!ctx.limits.updates.hit(ipKey)) return sendJson(res, 429, { ok: false, error: 'rate_limited' });
   const { value, field } = readQuery(app, url, true);
   if (!value) return sendJson(res, 400, { ok: false, error: 'invalid', field });
+  const flags = countFlags(url);
+  const counting = req.method === 'GET' && (flags.first || flags.daily);
   const releases = await releasesFor(ctx, app);
   const out = findUpdate(releases, { ...value, feedBase: ctx.config.publicUrl });
-  sendJson(res, 200, out, { 'cache-control': UPDATE_CACHE_CONTROL });
+  // A counted check must reach this server, so no shared cache (Cloudflare) may answer it from a stored copy.
+  sendJson(res, 200, out, { 'cache-control': counting ? 'no-store' : UPDATE_CACHE_CONTROL });
+  if (counting) countCheck(ctx, value, flags); // after the answer is sent: never slows or fails it
 }
 
 export async function handleSquirrel(ctx, req, res, ipKey, app, url) {

@@ -6,7 +6,8 @@ Companion web service for the Dokumenti apps (Tabele, Tekst, later Prezentacije)
 - `POST /api/feedback` — problem reports and requests from the apps become GitHub issues.
 - `POST /api/diagnostics`, `DELETE /api/diagnostics/<installId>` — opt-in anonymous diagnostics.
 - `GET /api/updates/<app>`, `GET /api/updates/<app>/squirrel` — update feed from the GitHub releases
-  (stores nothing).
+  (stores only anonymous daily totals of new and active installs, from the checks' `first=1` / `daily=1` flags;
+  no identifier).
 - `GET /`, `GET /privacy` — public landing and privacy pages (English and Bosnian).
 - `GET /admin` — dashboard for the maintainers (password login).
 - `GET /healthz`.
@@ -90,8 +91,10 @@ but not on other plain-HTTP hosts.
 4. DNS: `dokumenti` A/AAAA record to the server, proxied (orange cloud). SSL mode "Full (strict)".
 5. Optional: Cloudflare does not cache JSON by default. To let it absorb update checks, add a Cache Rule
    for `dokumenti.omnitask.ba/api/updates/*` ("Eligible for cache", respect origin `Cache-Control`); the
-   origin sends `public, max-age=300` there and `no-store` everywhere else under `/api/`.
-6. Check: `curl https://dokumenti.omnitask.ba/healthz` → `{"ok":true}`; log in at `/admin` (the Releases
+   origin sends `public, max-age=300` there and `no-store` everywhere else under `/api/` (and on update checks that
+   carry a `first=1` / `daily=1` count flag, so those always reach the origin and are counted).
+6. Check: `curl https://dokumenti.omnitask.ba/healthz` → `{"ok":true}`; log in at `/admin` (the Installs
+   section shows new and active installs from update checks and GitHub's download counters; the Releases
    table shows whether each app's latest release has its dmg / zip / setup.exe);
    `curl 'https://dokumenti.omnitask.ba/api/updates/tabele?version=0.0.1&platform=darwin&arch=arm64'`.
 
@@ -118,7 +121,7 @@ src/main.js         entry point, retention timer
 src/app.js          routing
 src/feedback.js     /api/feedback (validation/sanitising ported from ../relay)
 src/diagnostics.js  /api/diagnostics: validation, scrubbing, grouping, storage, delete, retention
-src/updates.js      /api/updates: GitHub releases cache, version/asset selection, Squirrel feed
+src/updates.js      /api/updates: GitHub releases cache, version/asset selection, Squirrel feed, install counting
 src/admin.js        login/logout, dashboard, error detail
 src/auth.js         scrypt hashes, sessions, CSRF
 src/pages.js        landing and privacy pages (en/bs)

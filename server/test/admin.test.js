@@ -65,7 +65,7 @@ test('wrong password is refused; right password sets a strict session cookie', a
 
     const dash = await s.req('/admin', { headers: { cookie: pair(sc) } });
     assert.equal(dash.status, 200);
-    assert.match(await dash.text(), /Active installs per day/);
+    assert.match(await dash.text(), /<h2>Active installs per day, diagnostics only<\/h2>\s*<p class="muted">Only installs that send diagnostics/);
 
     // tampered cookie is refused
     const tampered = pair(sc).replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'));
@@ -175,5 +175,74 @@ test('dashboard shows a Releases table with missing assets', async () => {
     assert.match(section, /<td>Tekst<\/td>.*1\.0\.1.*<td>universal<\/td><td><strong>missing<\/strong><\/td><td><strong>missing<\/strong><\/td>/s);
     assert.match(section, /<td>Prezentacije<\/td><td colspan="5" class="muted">No release<\/td>/);
     assert.match(section, /GitHub data from/);
+  } finally { await s.close(); }
+});
+
+test('dashboard shows anonymous install counts and GitHub downloads', async () => {
+  const D = 'https://github.com/omnitaskba/dokumenti/releases/download';
+  const rel = (tag, assets) => ({
+    tag_name: tag, draft: false, prerelease: false, published_at: '2026-11-25T09:30:00Z',
+    html_url: `https://github.com/omnitaskba/dokumenti/releases/tag/${tag}`, body: '',
+    assets: assets.map(([name, n]) => ({ name, state: 'uploaded', size: 1, download_count: n, browser_download_url: `${D}/${tag}/${name}` })),
+  });
+  const fetch = async () => new Response(JSON.stringify([
+    rel('tabele-v1.0.2', [['Tabele-1.0.2-universal.dmg', 40], ['Tabele-1.0.2-universal.zip', 25], ['Tabele-1.0.2-win-x64-setup.exe', 2]]),
+    rel('tabele-v1.0.1', [['Tabele-1.0.1-universal.dmg', 100]]),
+    rel('tekst-v1.0.1', [['Tekst-1.0.1-universal.dmg', 9], ['Tekst-1.0.1-universal.zip', 1]]),
+  ]), { status: 200 });
+  const s = await start({ env: env(), fetch });
+  try {
+    const check = async (at, query) => {
+      s.clock.t = Date.parse(at);
+      assert.equal((await s.req(`/api/updates/tabele?${query}`)).status, 200);
+    };
+    const MAC = 'version=1.0.1&platform=darwin&arch=arm64';
+    for (let i = 0; i < 5; i++) await check('2026-09-01T10:00:00Z', `${MAC}&first=1`); // outside the 30-day range
+    await check('2026-11-29T08:00:00Z', `${MAC}&first=1&daily=1`);
+    await check('2026-11-29T09:00:00Z', `${MAC}&first=1&daily=1`);
+    await check('2026-11-30T08:00:00Z', `${MAC}&daily=1`);
+    await check('2026-11-30T09:00:00Z', `${MAC}&daily=1`);
+    await check('2026-11-30T23:59:59Z', 'version=1.0.2&platform=win32&arch=x64&daily=1');
+    await check('2026-12-01T11:00:00Z', `${MAC}&first=1&daily=1`);
+    s.clock.t = Date.parse('2026-12-01T12:00:00Z');
+
+    const sc = pair(cookiesOf(await login(s)).find((c) => c.startsWith('__Host-dk_session=')));
+    const dash = await (await s.req('/admin', { headers: { cookie: sc } })).text();
+    const section = dash.slice(dash.indexOf('<h2>Installs and active copies, from update checks</h2>'), dash.indexOf('<h2>Active installs per day, diagnostics only</h2>'));
+    assert.ok(section.length > 100, 'Installs section before the diagnostics charts');
+    // per app: new all time, new in range, active latest full day + its date, average per full day
+    assert.match(section, /<td>Tabele<\/td><td class="num">8<\/td><td class="num">3<\/td>\s*<td class="num">3<\/td><td>2026-11-30<\/td><td class="num">2\.5<\/td>/);
+    assert.match(section, /<td>Tekst<\/td><td class="num">0<\/td><td class="num">0<\/td>\s*<td class="num">–<\/td><td>–<\/td><td class="num">0<\/td>/);
+    assert.match(section, /Average over 2 full days in the range \(counting since 2026-11-29\)/);
+    // splits by system and by version (range totals)
+    assert.match(section, /<td>Tabele<\/td><td>darwin arm64<\/td><td class="num">3<\/td><td class="num">5<\/td>/);
+    assert.match(section, /<td>Tabele<\/td><td>win32 x64<\/td><td class="num">0<\/td><td class="num">1<\/td>/);
+    assert.match(section, /<td>Tabele<\/td><td>1\.0\.1<\/td><td class="num">3<\/td><td class="num">5<\/td>/);
+    assert.match(section, /<td>Tabele<\/td><td>1\.0\.2<\/td><td class="num">0<\/td><td class="num">1<\/td>/);
+    // per day: new / active
+    assert.match(section, /<tr><td>2026-12-01<\/td><td class="num">1 \/ 1<\/td><td class="num">0 \/ 0<\/td>/);
+    assert.match(section, /<tr><td>2026-11-30<\/td><td class="num">0 \/ 3<\/td>/);
+    assert.match(section, /<tr><td>2026-11-29<\/td><td class="num">2 \/ 2<\/td>/);
+    // GitHub downloads, clearly not installs: installers (dmg + exe) vs updates (zip), over all releases
+    assert.match(section, /GitHub downloads \(downloads, not installs\)/);
+    assert.match(section, /<td>Tabele<\/td><td class="num">142<\/td><td class="num">25<\/td>/);
+    assert.match(section, /<td>Tekst<\/td><td class="num">9<\/td><td class="num">1<\/td>/);
+    assert.match(section, /<td>Prezentacije<\/td><td class="num">0<\/td><td class="num">0<\/td>/);
+
+    // 90 days: the September installs are still outside; nothing breaks without data
+    const d90 = await (await s.req('/admin?range=90', { headers: { cookie: sc } })).text();
+    assert.match(d90, /<td>Tabele<\/td><td class="num">8<\/td><td class="num">3<\/td>/);
+  } finally { await s.close(); }
+});
+
+test('dashboard Installs section without any counts or release data', async () => {
+  const s = await start({ env: env() });
+  try {
+    const sc = pair(cookiesOf(await login(s)).find((c) => c.startsWith('__Host-dk_session=')));
+    const dash = await (await s.req('/admin', { headers: { cookie: sc } })).text();
+    const section = dash.slice(dash.indexOf('<h2>Installs and active copies, from update checks</h2>'), dash.indexOf('<h2>Active installs per day, diagnostics only</h2>'));
+    assert.match(section, /<td>Tabele<\/td><td class="num">0<\/td><td class="num">0<\/td>\s*<td class="num">–<\/td><td>–<\/td><td class="num">–<\/td>/);
+    assert.match(section, /Average over 0 full days in the range\./);
+    assert.match(section, /<h3>GitHub downloads \(downloads, not installs\)<\/h3>\s*<p class="muted">No release data/);
   } finally { await s.close(); }
 });

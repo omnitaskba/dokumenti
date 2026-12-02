@@ -6,6 +6,8 @@
 // per-version counters are anonymous aggregates; the one sample message/stack
 // per group remembers which install it came from so it can be deleted too.
 // No table has a column for an IP address or a User-Agent.
+// install_counts is filled by the update check (GET /api/updates/<app>?…&first=1&daily=1): anonymous daily
+// totals only, keyed by the server's UTC day, app, version, platform and arch; no install id, no time of day.
 
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -83,6 +85,12 @@ CREATE TABLE IF NOT EXISTS feedback_log (
   app TEXT NOT NULL, type TEXT NOT NULL, number INTEGER NOT NULL, url TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS feedback_day ON feedback_log (day);
+
+CREATE TABLE IF NOT EXISTS install_counts (
+  day TEXT, app TEXT, version TEXT, platform TEXT, arch TEXT,
+  first INTEGER NOT NULL DEFAULT 0, daily INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, app, version, platform, arch)
+);
 `;
 
 export function openDb(path) {

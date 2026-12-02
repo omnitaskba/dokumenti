@@ -217,7 +217,8 @@ DELETE /api/diagnostics/3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b
 
 A job runs at start-up and every 24 hours. Rows tied to an install id older than `RETENTION_DAYS`
 (default 90) are rolled up into daily aggregates without any install id and deleted; error samples older
-than that are cleared (the next occurrence becomes the new sample).
+than that are cleared (the next occurrence becomes the new sample). The anonymous update-check totals
+(`install_counts`, §4) hold no install id and are kept.
 
 ---
 
@@ -236,9 +237,29 @@ GET /api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64
 | `version` | the running app's version, semver `MAJOR.MINOR.PATCH` with optional `-prerelease` and `+build` (`/^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/`), no leading `v`. Electron: `app.getVersion()`. |
 | `platform` | `darwin` \| `win32` (Electron: `process.platform`) |
 | `arch` | `arm64` \| `x64` (Electron: `process.arch`; a Mac app built as universal sends the arch it is running on) |
+| `first` | optional, anonymous counting: `1` while this copy of the app has never had a check answered (a new install). |
+| `daily` | optional, anonymous counting: `1` on the copy's first answered check of the current UTC day (an active install). |
 
 Validation is in the order app, version, platform, arch:
 `400 {"ok":false,"error":"invalid","field":"version"}`.
+
+### Anonymous counting (`first`, `daily`)
+
+The app keeps `counted: { first, day }` in its own settings and adds `first=1` until a check with it got a valid
+answer, and `daily=1` until a check with it got a valid answer on that UTC day (the app's clock). A failed check
+(network, `429`, `5xx`, malformed answer) changes nothing on the app's side, so the flag goes again next time. The
+Squirrel feed (endpoint 5) never carries them; the server ignores them there.
+
+- Only the exact value `1` counts; anything else (`true`, `2`, empty, other case) is ignored and the request is answered
+  as without it. Unknown parameters are ignored as before.
+- Counted only for a `GET` that passed the rate limit and validation. Each flag adds 1 to a daily total in
+  `install_counts(day, app, version, platform, arch, first, daily)`; `day` is the server's UTC date. Nothing else is
+  stored with it: no install id, IP address, User-Agent or time of day. Counting happens after the answer is sent and
+  never changes or fails it.
+- An answer to a request with a counted flag carries `Cache-Control: no-store` (instead of `public, max-age=300`), so
+  that a shared cache (Cloudflare) cannot answer it without the server seeing it.
+- "New installs" are the sum of `first`, "active installs" on a day the sum of `daily` for that day. Copies with update
+  checks turned off are not counted.
 
 ### Responses
 
@@ -343,13 +364,15 @@ as above; `400` with `field` on invalid input).
 ### Caching, limits, privacy
 
 - `200` and `204` answers carry `Cache-Control: public, max-age=300` (Cloudflare may cache them per full
-  URL); errors carry `no-store`. A new release can therefore take up to about 15 minutes to be offered.
+  URL), except an endpoint 4 answer to a request with a counted `first=1` / `daily=1` flag, which carries `no-store`;
+  errors carry `no-store`. A new release can therefore take up to about 15 minutes to be offered.
 - Rate limit: 120 requests per hour per client (`UPDATES_PER_IP`), shared by endpoints 4 and 5, then
   `429 {"ok":false,"error":"rate_limited"}`. Treat `429`, `5xx` and network errors as "no update" and try
   again at the next scheduled check. Electron's `autoUpdater` reports them as an `error` event: handle it
   quietly.
-- Nothing is stored: no install id, no counters, no version statistics. The request log has method, path
-  (`/api/updates/tabele`) and status only, no query string.
+- Stored: only the anonymous daily totals of the `first` / `daily` flags (see "Anonymous counting" above), per UTC
+  day, app, version, platform and arch. No install id, IP address, User-Agent or time of day; requests without a flag
+  store nothing. The request log has method, path (`/api/updates/tabele`) and status only, no query string.
 
 ## Other endpoints
 

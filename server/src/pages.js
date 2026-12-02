@@ -141,7 +141,7 @@ function privacyBody(lang, days) {
 <p>Dijagnostiku možete isključiti u postavkama aplikacije, kad god želite. Tamo je i dugme za brisanje vaših dijagnostičkih podataka: ono briše sve što je na serveru spremljeno uz vaš ID instalacije. Ostaju samo zbirne brojke koje ne sadrže nijedan ID.</p>
 
 <h2>Provjera novih verzija</h2>
-<p>Aplikacije provjeravaju ima li nova verzija tako što ovaj server pitaju za broj najnovije verzije. Pri tome šalju samo naziv aplikacije, njenu verziju i vrstu sistema (macOS ili Windows, arm64 ili x64). Provjeru možete isključiti u postavkama aplikacije. Ništa od toga se ne sprema. Nove verzije se preuzimaju s GitHuba.</p>
+<p>Aplikacije provjeravaju ima li nova verzija tako što ovaj server pitaju za broj najnovije verzije. Pri tome šalju samo naziv aplikacije, njenu verziju i vrstu sistema (macOS ili Windows, arm64 ili x64), te da li je to prva provjera te aplikacije uopšte i njena prva provjera tog dana. Provjeru možete isključiti u postavkama aplikacije. Server čuva samo dnevne zbirne brojke: koliko je aplikacija provjeravalo, po aplikaciji, verziji i vrsti sistema, i koliko ih je provjeravalo prvi put. Uz te brojke se ne čuva nijedan identifikator, IP adresa ni vrijeme, samo datum. Nove verzije se preuzimaju s GitHuba.</p>
 
 <h2>Prijava problema i prijedlozi postaju javni</h2>
 <p>Ono što pošaljete kroz obrazac „Prijavi problem“ u aplikaciji postaje <strong>javni issue na GitHubu</strong> u repozitoriju <a href="${ISSUES}">omnitaskba/dokumenti</a>: naslov, opis, verzija aplikacije, operativni sistem i jezik. Ne upisujte lične podatke. Naš server ne čuva tekst prijave, samo broj issuea. Ako želite da se prijava ukloni, pišite nam.</p>
@@ -177,7 +177,7 @@ function privacyBody(lang, days) {
 <p>You can turn diagnostics off in the app’s settings at any time. The same place has a button to delete your diagnostics data: it deletes everything the server stored with your install ID. Only the totals that contain no ID remain.</p>
 
 <h2>Checking for new versions</h2>
-<p>The apps check for updates by asking this server for the latest version number. They send only the app name, its version and the system type (macOS or Windows, arm64 or x64). You can turn this off in the app’s settings. Nothing of this is stored. New versions are downloaded from GitHub.</p>
+<p>The apps check for updates by asking this server for the latest version number. They send only the app name, its version and the system type (macOS or Windows, arm64 or x64), and whether this is the app’s first check ever and its first check of the day. You can turn this off in the app’s settings. The server keeps only daily totals: how many apps checked, by app, version and system type, and how many of them were checking for the first time. No identifier, IP address or time is stored with them, only the date. New versions are downloaded from GitHub.</p>
 
 <h2>Problem reports and requests are public</h2>
 <p>What you send through “Report a problem” in the app becomes a <strong>public GitHub issue</strong> in <a href="${ISSUES}">omnitaskba/dokumenti</a>: the title, description, app version, operating system and language. Do not include personal details. Our server does not keep the text, only the issue number. If you want a report removed, write to us.</p>

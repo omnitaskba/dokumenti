@@ -422,6 +422,105 @@ test('update endpoints have a generous per-client limit', async () => {
   assert.equal(loadConfig({}).updatesCacheSeconds, 600);
 });
 
+// ---------- anonymous install counting ----------
+
+const countRows = (s) => s.db.prepare('SELECT day, app, version, platform, arch, first, daily FROM install_counts ORDER BY day, app, version, platform, arch').all().map((r) => ({ ...r }));
+
+test('update check counts first=1 / daily=1 into anonymous daily totals', async () => {
+  const s = await start({ fetch: releasesFetch() });
+  try {
+    const q = (extra, base = 'version=1.0.1&platform=darwin&arch=arm64') => s.req(`/api/updates/tabele?${base}${extra}`);
+    const r = await q('&first=1&daily=1');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('cache-control'), 'no-store', 'a counted check is never answered from a shared cache');
+    const body = await r.json();
+    assert.equal(body.update, true);
+    assert.ok(!/first|daily/.test(body.auto.feed), 'the Squirrel feed URL carries no flag');
+    await q('&daily=1');
+    await q('&daily=1');
+    await q('&first=1');
+    await q('&daily=1', 'version=1.0.2&platform=win32&arch=x64');
+    const plain = await q('');
+    assert.equal(plain.headers.get('cache-control'), 'public, max-age=300', 'an uncounted check stays cacheable');
+    assert.deepEqual(countRows(s), [
+      { day: '2026-12-01', app: 'tabele', version: '1.0.1', platform: 'darwin', arch: 'arm64', first: 2, daily: 3 },
+      { day: '2026-12-01', app: 'tabele', version: '1.0.2', platform: 'win32', arch: 'x64', first: 0, daily: 1 },
+    ]);
+    // the day is the server's UTC date
+    s.clock.t = Date.parse('2026-12-02T00:00:05Z');
+    await q('&daily=1');
+    assert.deepEqual(countRows(s).filter((x) => x.day === '2026-12-02'),
+      [{ day: '2026-12-02', app: 'tabele', version: '1.0.1', platform: 'darwin', arch: 'arm64', first: 0, daily: 1 }]);
+    // nothing else is stored: no IP, user agent or time, no other table touched
+    const cols = s.db.prepare("SELECT name FROM pragma_table_info('install_counts')").all().map((c) => c.name);
+    assert.deepEqual(cols, ['day', 'app', 'version', 'platform', 'arch', 'first', 'daily']);
+    for (const t of s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((x) => x.name)) {
+      if (t.startsWith('sqlite_') || t === 'install_counts') continue;
+      assert.equal(s.db.prepare(`SELECT count(*) AS n FROM "${t}"`).get().n, 0, t);
+    }
+    assert.ok(!s.logs.some((l) => /first|daily|version=/.test(l)), 'the query string is not logged');
+  } finally { await s.close(); }
+});
+
+test('count flags other than exactly 1, on invalid requests, on HEAD and on the Squirrel feed are ignored', async () => {
+  const s = await start({ fetch: releasesFetch() });
+  try {
+    const B = '/api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64';
+    for (const extra of ['&first=true', '&first=2', '&first=', '&daily=01', '&daily=1.0', '&daily= 1', '&first', '&First=1', '&DAILY=1', '&first=yes&daily=on']) {
+      const r = await s.req(B + extra);
+      assert.equal(r.status, 200, extra);
+      assert.equal(r.headers.get('cache-control'), 'public, max-age=300', extra);
+    }
+    for (const path of [
+      '/api/updates/tabele?version=1.0&platform=darwin&arch=arm64&first=1&daily=1',
+      '/api/updates/tabele?version=1.0.1&platform=linux&arch=arm64&first=1&daily=1',
+      '/api/updates/tabele?version=1.0.1&platform=darwin&first=1&daily=1',
+      '/api/updates/word?version=1.0.1&platform=darwin&arch=arm64&first=1&daily=1',
+    ]) assert.equal((await s.req(path)).status, 400, path);
+    assert.equal((await s.req('/api/updates/tabele/squirrel?version=1.0.1&arch=arm64&first=1&daily=1')).status, 200);
+    assert.equal((await s.req(B + '&first=1&daily=1', { method: 'HEAD' })).status, 200);
+    assert.equal((await s.req(B + '&first=1&daily=1', { method: 'POST' })).status, 405);
+    assert.deepEqual(countRows(s), []);
+  } finally { await s.close(); }
+});
+
+test('a rate-limited check is not counted', async () => {
+  const s = await start({ fetch: releasesFetch(), env: { UPDATES_PER_IP: '2' } });
+  try {
+    const h = { headers: { 'cf-connecting-ip': '1.1.1.1' } };
+    const B = '/api/updates/tekst?version=1.0.0&platform=darwin&arch=x64&first=1&daily=1';
+    assert.equal((await s.req(B, h)).status, 200);
+    assert.equal((await s.req(B, h)).status, 200);
+    const limited = await s.req(B, h);
+    assert.equal(limited.status, 429);
+    assert.deepEqual(countRows(s), [{ day: '2026-12-01', app: 'tekst', version: '1.0.0', platform: 'darwin', arch: 'x64', first: 2, daily: 2 }]);
+  } finally { await s.close(); }
+});
+
+test('counting never fails the answer', async () => {
+  const s = await start({ fetch: releasesFetch() });
+  try {
+    s.db.exec('DROP TABLE install_counts');
+    const r = await s.req('/api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64&first=1&daily=1');
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).update, true);
+    assert.ok(s.logs.some((l) => l.startsWith('updates: counting failed')));
+    assert.ok(!s.logs.some((l) => / 500 /.test(l)));
+  } finally { await s.close(); }
+});
+
+test('release assets keep GitHub download counts (admin only, never in an answer)', async () => {
+  const list = fixture();
+  list[2].assets[0].download_count = 7;
+  list[2].assets[1].download_count = 3;
+  list[2].assets[2].download_count = -1;
+  const r = normalizeReleases(list, REPO);
+  assert.deepEqual(r.tabele[0].assets.map((a) => [a.kind, a.downloads]), [['dmg', 7], ['zip', 3], ['exe', 0]]);
+  const out = findUpdate(r.tabele, { version: v('1.0.1'), platform: 'win32', arch: 'x64', feedBase: 'https://x', app: 'tabele' });
+  assert.ok(!JSON.stringify(out).includes('downloads'));
+  assert.ok(!JSON.stringify(findSquirrel(r.tabele, { version: v('1.0.1'), arch: 'arm64' })).includes('downloads'));
+});
+
 // ---------- pages ----------
 
 test('landing links straight to the newest universal DMG per app', async () => {
@@ -453,11 +552,17 @@ test('privacy page explains update checks in both languages', async () => {
     assert.match(en, /Checking for new versions/);
     assert.match(en, /They send only the app name, its version and the system type/);
     assert.match(en, /turn this off in the app’s settings/);
-    assert.match(en, /Nothing of this is stored/);
+    assert.match(en, /whether this is the app’s first check ever and its first check of the day/);
+    assert.match(en, /The server keeps only daily totals: how many apps checked, by app, version and system type, and how many of them were checking for the first time\./);
+    assert.match(en, /No identifier, IP address or time is stored with them, only the date\./);
+    assert.doesNotMatch(en, /Nothing of this is stored/);
     const bs = await (await s.req('/privacy?lang=bs')).text();
     assert.match(bs, /Provjera novih verzija/);
     assert.match(bs, /šalju samo naziv aplikacije, njenu verziju i vrstu sistema/);
     assert.match(bs, /isključiti u postavkama aplikacije/);
-    assert.match(bs, /Ništa od toga se ne sprema/);
+    assert.match(bs, /prva provjera te aplikacije uopšte i njena prva provjera tog dana/);
+    assert.match(bs, /Server čuva samo dnevne zbirne brojke: koliko je aplikacija provjeravalo, po aplikaciji, verziji i vrsti sistema, i koliko ih je provjeravalo prvi put\./);
+    assert.match(bs, /Uz te brojke se ne čuva nijedan identifikator, IP adresa ni vrijeme, samo datum\./);
+    assert.doesNotMatch(bs, /Ništa od toga se ne sprema/);
   } finally { await s.close(); }
 });

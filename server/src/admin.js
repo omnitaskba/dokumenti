@@ -166,7 +166,23 @@ export function dashboardData(db, now, range) {
   );
 
   const feedback = q(`SELECT created_at, app, type, number, url FROM feedback_log ORDER BY id DESC LIMIT 25`);
-  return { days, activeDaily, byVersion, byOs, byArch, totalInstalls, errors, usage, files, fileErrors, feedback };
+
+  // anonymous update-check counts (install_counts): new installs (first=1) and active installs (daily=1)
+  const installs = {
+    allTime: q(`SELECT app, sum(first) AS first FROM install_counts GROUP BY app`),
+    daily: q(`SELECT day, app, sum(first) AS first, sum(daily) AS daily FROM install_counts WHERE day >= ? GROUP BY day, app`, from),
+    bySystem: q(
+      `SELECT app, platform || ' ' || arch AS k, sum(first) AS first, sum(daily) AS daily FROM install_counts WHERE day >= ?
+       GROUP BY app, platform, arch ORDER BY app, daily DESC, first DESC`,
+      from,
+    ),
+    byVersion: q(
+      `SELECT app, version AS k, sum(first) AS first, sum(daily) AS daily FROM install_counts WHERE day >= ?
+       GROUP BY app, version ORDER BY daily DESC, first DESC LIMIT 60`,
+      from,
+    ),
+  };
+  return { days, activeDaily, byVersion, byOs, byArch, totalInstalls, errors, usage, files, fileErrors, feedback, installs };
 }
 
 function splitTable(title, rows, withApp = false) {
@@ -202,12 +218,83 @@ function releasesSection(feed) {
 </section>`;
 }
 
+/** GitHub's download counters per app over the cached releases: installers (dmg, exe) and update payloads (zip). */
+export function downloadCounts(apps) {
+  const out = {};
+  for (const app of Object.keys(APPS)) {
+    const c = { installers: 0, updates: 0 };
+    for (const r of apps?.[app] || []) {
+      for (const a of r.assets) {
+        if (a.kind === 'zip') c.updates += a.downloads || 0;
+        else c.installers += a.downloads || 0;
+      }
+    }
+    out[app] = c;
+  }
+  return out;
+}
+
+function installsSection(d, range, feed) {
+  const I = d.installs;
+  const today = d.days[d.days.length - 1];
+  // averages over the full days of the range since counting started (today is still running)
+  const firstDay = I.daily.reduce((m, r) => (m === null || r.day < m ? r.day : m), null);
+  const fullDays = firstDay ? d.days.filter((day) => day >= firstDay && day < today).length : 0;
+  const avg = (sum) => (fullDays ? fmtNum(sum / fullDays) : '–');
+  const sumBy = (rows, app, k) => rows.filter((r) => r.app === app).reduce((n, r) => n + r[k], 0);
+  // the latest full day with checks; today (still running) only when there is nothing before it
+  const latest = (app) => {
+    const rows = I.daily.filter((r) => r.app === app && r.daily > 0).sort((a, b) => (a.day < b.day ? 1 : -1));
+    return rows.find((r) => r.day < today) || rows[0] || null;
+  };
+  const fullSum = (app) => I.daily.filter((r) => r.app === app && r.day < today).reduce((n, r) => n + r.daily, 0);
+  const apps = Object.keys(APPS);
+
+  const splitRows = (rows, title) => html`<div class="split"><h3>${title}</h3>
+<table><thead><tr><th>App</th><th>${title}</th><th class="num">New</th><th class="num">Active checks</th></tr></thead><tbody>
+${rows.length ? rows.map((r) => html`<tr><td>${appName(r.app)}</td><td>${r.k}</td><td class="num">${fmtNum(r.first)}</td><td class="num">${fmtNum(r.daily)}</td></tr>`) : html`<tr><td colspan="4" class="muted">No data</td></tr>`}
+</tbody></table></div>`;
+
+  const dl = feed?.data ? downloadCounts(feed.data.apps) : null;
+  const perDay = new Map(I.daily.map((r) => [`${r.day} ${r.app}`, r]));
+  return html`<section class="card">
+  <h2>Installs and active copies, from update checks</h2>
+  <p class="muted">Counted from update checks: “new” is a copy’s first answered check, “active” a copy that checked on that UTC day. Copies with update checks turned off are not counted. Anonymous daily totals only.</p>
+  <div class="scroll"><table><thead><tr><th>App</th><th class="num">New, all time</th><th class="num">New, ${range} days</th><th class="num">Active, latest day</th><th>Latest day</th><th class="num">Active, avg per full day</th></tr></thead><tbody>
+  ${apps.map((app) => {
+    const all = I.allTime.find((r) => r.app === app)?.first || 0;
+    const l = latest(app);
+    return html`<tr><td>${appName(app)}</td><td class="num">${fmtNum(all)}</td><td class="num">${fmtNum(sumBy(I.daily, app, 'first'))}</td>
+    <td class="num">${l ? fmtNum(l.daily) : '–'}</td><td>${l ? html`${l.day}${l.day === today ? html` <span class="muted">(today, so far)</span>` : ''}` : '–'}</td><td class="num">${avg(fullSum(app))}</td></tr>`;
+  })}
+  </tbody></table></div>
+  <p class="muted">Average over ${fullDays} full ${fullDays === 1 ? 'day' : 'days'} in the range${firstDay ? html` (counting since ${firstDay})` : ''}. In the splits below, “Active checks” adds up the daily counts over the range (one copy active on 5 days counts 5).</p>
+  <div class="splits">
+    ${splitRows(I.bySystem, 'System')}
+    ${splitRows(I.byVersion, 'Version')}
+  </div>
+  <details><summary>Per day (new / active)</summary>
+  <div class="scroll"><table><thead><tr><th>Day</th>${apps.map((app) => html`<th class="num">${appName(app)}</th>`)}</tr></thead><tbody>
+  ${[...d.days].reverse().map((day) => html`<tr><td>${day}</td>${apps.map((app) => {
+    const r = perDay.get(`${day} ${app}`);
+    return html`<td class="num">${r ? `${fmtNum(r.first)} / ${fmtNum(r.daily)}` : '0 / 0'}</td>`;
+  })}</tr>`)}
+  </tbody></table></div></details>
+  <h3>GitHub downloads (downloads, not installs)</h3>
+  ${dl ? html`<table><thead><tr><th>App</th><th class="num">Installers (.dmg, .exe)</th><th class="num">Updates (.zip)</th></tr></thead><tbody>
+  ${apps.map((app) => html`<tr><td>${appName(app)}</td><td class="num">${fmtNum(dl[app].installers)}</td><td class="num">${fmtNum(dl[app].updates)}</td></tr>`)}
+  </tbody></table>
+  <p class="muted">GitHub’s download counters, all time, over the published releases the update feed reads (drafts and prereleases left out). Every download counts, including repeats and automated ones.</p>`
+    : html`<p class="muted">No release data${feed?.lastError ? html` (GitHub: ${feed.lastError})` : ''}</p>`}
+</section>`;
+}
+
 export function renderDashboard(d, range, session, feed = null) {
   const series = Object.keys(APPS).map((app) => {
     const values = new Map();
     for (const r of d.activeDaily) if (r.app === app) values.set(r.day, (values.get(r.day) || 0) + r.n);
     const total = d.totalInstalls.find((t) => t.app === app)?.n || 0;
-    return { name: APPS[app], color: ACCENTS[app], values, note: `${fmtNum(total)} installs in ${range} days` };
+    return { name: APPS[app], color: ACCENTS[app], values, note: `${fmtNum(total)} sending diagnostics in ${range} days` };
   });
 
   const usageByApp = Object.keys(APPS).map((app) => ({ app, rows: d.usage.filter((u) => u.app === app).slice(0, 25) }));
@@ -222,10 +309,13 @@ export function renderDashboard(d, range, session, feed = null) {
 <h1>Dashboard</h1>
 ${rangeNav(range)}
 
+${installsSection(d, range, feed)}
+
 <section class="card">
-  <h2>Active installs per day</h2>
+  <h2>Active installs per day, diagnostics only</h2>
+  <p class="muted">Only installs that send diagnostics (opted in). The active copies counted from update checks are in the section above.</p>
   ${legend(series)}
-  ${lineChart(d.days, series.filter((s) => s.values.size), { label: 'Active installs per day by app' })}
+  ${lineChart(d.days, series.filter((s) => s.values.size), { label: 'Active installs sending diagnostics per day by app' })}
   <details><summary>Table</summary>
   <div class="scroll"><table><thead><tr><th>Day</th>${series.map((s) => html`<th class="num">${s.name}</th>`)}</tr></thead><tbody>
   ${[...d.days].reverse().map((day) => html`<tr><td>${day}</td>${series.map((s) => html`<td class="num">${s.values.get(day) || 0}</td>`)}</tr>`)}
