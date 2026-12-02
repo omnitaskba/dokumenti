@@ -40,7 +40,7 @@
     "settings.switch": "Check for updates automatically",
     "settings.version": "Installed version: {version}",
     "settings.check": "Check Now",
-    "settings.hint": "Only the app’s name and version, the operating system and the processor type are sent. Nothing is stored on the server."
+    "settings.hint": "Only the app’s name and version, the operating system and the processor type are sent, and whether this is its first check ever and its first check of the day. The server keeps only daily totals, with nothing that identifies you or this computer."
   },
   "bs": {
     "menu.check": "Provjeri ažuriranja…",
@@ -83,6 +83,6 @@
     "settings.switch": "Automatski provjeravaj ažuriranja",
     "settings.version": "Instalirana verzija: {version}",
     "settings.check": "Provjeri sada",
-    "settings.hint": "Šalju se samo naziv i verzija programa, operativni sistem i vrsta procesora. Na serveru se ništa ne pohranjuje."
+    "settings.hint": "Šalju se samo naziv i verzija programa, operativni sistem i vrsta procesora, te da li je to prva provjera uopšte i prva provjera tog dana. Server čuva samo dnevne zbirne brojke, bez ičega po čemu bi se mogli prepoznati vi ili ovaj računar."
   }
 }

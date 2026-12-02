@@ -2,7 +2,8 @@
 // Persistent app settings: <userData>/settings.json, e.g.
 // { "language": "bs", "spelling": true, "recent": ["/path/a.docx", …],
 //   "diagnostics": { "asked": true, "enabled": false, "installId": null },  (the shared support module's opt-in)
-//   "updates": { "auto": true, "skipped": null, "prompted": null } }       (the shared updater's state)
+//   "updates": { "auto": true, "skipped": null, "prompted": null,          (the shared updater's state, incl. the
+//                "counted": { "first": false, "day": null } } }            anonymous counting state)
 // Add new settings to DEFAULTS and validate them in sanitize().
 const { app } = require('electron');
 const fs = require('fs');

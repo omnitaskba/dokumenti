@@ -8,6 +8,7 @@
 //   stub.latest = null;                    // "up to date" ({ok, update:false, latest: <the asked version>})
 //   stub.next.updates = 503 | 429 | 'garbage' | 'html';   // one-shot answer
 //   stub.requests -> [{ method, path, query }]            await stub.close()
+//   stub.counts -> { first, daily }: count flags of the valid checks it answered (like the server's install_counts)
 const http = require('http');
 
 const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta'];
@@ -15,14 +16,18 @@ const SEMVER = /^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+
 const REL = 'https://github.com/omnitaskba/dokumenti/releases';
 const cap = s => s[0].toUpperCase() + s.slice(1);
 
-// -> null when valid, else the first bad field (API.md §4: app, version, platform, arch)
+// -> null when valid, else the first bad field (API.md §4: app, version, platform, arch). Stricter than the server
+// (which ignores anything else) so that tests notice a client sending more: the check may carry the anonymous count
+// flags first=1 / daily=1 (each at most once, value exactly "1"); the Squirrel feed carries none.
 function checkQuery(app, q, { squirrel = false } = {}) {
   if (!APPS.includes(app)) return 'app';
   if (!SEMVER.test(q.get('version') || '')) return 'version';
   if (!squirrel && !['darwin', 'win32'].includes(q.get('platform'))) return 'platform';
   if (!['arm64', 'x64'].includes(q.get('arch'))) return 'arch';
-  // only these parameters, nothing else (privacy: the client sends app, version, platform, arch only)
-  for (const k of q.keys()) if (!['version', 'platform', 'arch'].includes(k)) return k;
+  // only these parameters, nothing else (privacy: the client sends app, version, platform, arch and the count flags only)
+  const allowed = squirrel ? ['version', 'platform', 'arch'] : ['version', 'platform', 'arch', 'first', 'daily'];
+  for (const k of q.keys()) if (!allowed.includes(k)) return k;
+  for (const k of ['first', 'daily']) if (q.has(k) && (q.getAll(k).length !== 1 || q.get(k) !== '1')) return k;
   return null;
 }
 
@@ -33,7 +38,7 @@ function newer(a, b) { // numeric MAJOR.MINOR.PATCH only (enough for the stub)
 }
 
 function start({ port = 0, latest = null, notes = 'Faster opening of large files.\nFixes printing.', sha256 = 'a'.repeat(64), size = 123456 } = {}) {
-  const stub = { requests: [], next: {}, latest, notes, sha256, size, published: '2026-11-25T09:30:00.000Z' };
+  const stub = { requests: [], counts: { first: 0, daily: 0 }, next: {}, latest, notes, sha256, size, published: '2026-11-25T09:30:00.000Z' };
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     stub.requests.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams) });
@@ -49,6 +54,7 @@ function start({ port = 0, latest = null, notes = 'Faster opening of large files
     if (forced === 'html') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html>maintenance</html>'); }
     const field = checkQuery(app, url.searchParams, { squirrel: !!squirrel });
     if (field) return send(400, { ok: false, error: 'invalid', field });
+    if (!squirrel) for (const k of ['first', 'daily']) if (url.searchParams.get(k) === '1') stub.counts[k]++;
     const version = url.searchParams.get('version');
     const arch = url.searchParams.get('arch');
     const L = stub.latest;

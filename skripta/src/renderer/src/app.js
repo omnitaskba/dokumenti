@@ -13,6 +13,7 @@ const { EditorState, Selection, TextSelection, AllSelection } = require('prosemi
 const { EditorView } = require('prosemirror-view');
 const { keymap } = require('prosemirror-keymap');
 const { baseKeymap, toggleMark } = require('prosemirror-commands');
+const helpCard = require('./help-card');
 const { history, undo, redo, closeHistory, undoDepth, redoDepth } = require('prosemirror-history');
 const { Slice, Fragment } = require('prosemirror-model');
 const i18n = require('../../i18n/index.js');
@@ -48,7 +49,7 @@ const track = id => { if (support && id) support.track(api.invoke, id); };
 const USAGE = {
   save: 'file.save', saveAs: 'file.save-as', print: 'file.print', exportPdf: 'file.export-pdf',
   printTreatment: 'file.print-treatment', exportTreatmentPdf: 'file.export-treatment-pdf', exportTreatment: 'file.export-treatment-pdf',
-  settings: 'app.settings', report: 'app.report', undo: 'edit.undo', redo: 'edit.redo', find: 'edit.find', findReplace: 'edit.find-replace',
+  settings: 'app.settings', report: 'app.report', requestFeature: 'app.request-feature', checkUpdates: 'app.check-updates', about: 'app.about', undo: 'edit.undo', redo: 'edit.redo', find: 'edit.find', findReplace: 'edit.find-replace',
   findNext: 'edit.find-next', findPrevious: 'edit.find-previous', renameCharacter: 'edit.rename-character',
   bold: 'format.bold', italic: 'format.italic', underline: 'format.underline', dual: 'format.dual-dialogue', centered: 'format.centered',
   pageBreak: 'insert.page-break', note: 'insert.note', addSummary: 'scene.edit-summary', titlePage: 'titlepage.open',
@@ -466,13 +467,17 @@ function elementMenu(p) {
   p.classList.add('element-menu');
 }
 
+// The groups (.dk-cluster) of each tab, built once; the selected tab's are in the strip (#options), the others wait in
+// #strip-store (hidden, still in the document, so their buttons keep their ids and state).
+const GROUPS = {};
 function buildGroups() {
-  $('group-home').append(
-    cluster(makeButton({ id: 'btn-element', iconName: 'styles', label: 'el.action', tip: 'el.pickerTip', option: true, menu: elementMenu })),
+  // the first tab starts with undo / redo, as in Tabele and Tekst
+  GROUPS.home = [
     cluster(
       makeButton({ id: 'btn-undo', iconName: 'undo', label: 'fmt.undo', kbd: '⌘Z', onClick: () => run(undo) }),
       makeButton({ id: 'btn-redo', iconName: 'redo', label: 'fmt.redo', kbd: '⇧⌘Z', onClick: () => run(redo) }),
     ),
+    cluster(makeButton({ id: 'btn-element', iconName: 'styles', label: 'el.action', tip: 'el.pickerTip', option: true, menu: elementMenu })),
     cluster(
       makeButton({ id: 'btn-bold', iconName: 'bold', label: 'fmt.bold', kbd: '⌘B', pressed: false, onClick: () => run(toggleMark(schema.marks.bold)) }),
       makeButton({ id: 'btn-italic', iconName: 'italic', label: 'fmt.italic', kbd: '⌘I', pressed: false, onClick: () => run(toggleMark(schema.marks.italic)) }),
@@ -482,15 +487,15 @@ function buildGroups() {
       makeButton({ id: 'btn-dual', iconName: 'dual-dialogue', label: 'fmt.dual', tip: 'fmt.dualTip', kbd: '⌘D', pressed: false, option: true, onClick: () => run(flow.toggleDual) }),
       makeButton({ id: 'btn-centered', iconName: 'align-center', label: 'fmt.centered', tip: 'fmt.centeredTip', pressed: false, option: true, onClick: () => run(flow.toggleCentered) }),
     ),
-  );
-  $('group-insert').append(
+  ];
+  GROUPS.insert = [
     cluster(makeButton({ id: 'btn-pagebreak', iconName: 'page-break', label: 'ins.pageBreak', kbd: '⌘↩', option: true, onClick: () => run(flow.insertPageBreak) })),
     cluster(
       makeButton({ id: 'btn-note', iconName: 'comment', label: 'ins.note', option: true, onClick: () => run(flow.insertElement('note')) }),
     ),
     cluster(makeButton({ id: 'btn-titlepage', iconName: 'title-page', label: 'ins.titlePage', tip: 'ins.titlePageTip', option: true, onClick: openTitlePage })),
-  );
-  $('group-page').append(
+  ];
+  GROUPS.page = [
     cluster(
       makeButton({ id: 'btn-mode-script', iconName: 'file', label: 'mode.script', tip: 'mode.scriptTip', kbd: '⇧⌘T', option: true, pressed: true, onClick: () => setMode('script') }),
       makeButton({ id: 'btn-mode-treatment', iconName: 'list-numbered', label: 'mode.treatment', tip: 'mode.treatmentTip', kbd: '⇧⌘T', option: true, pressed: false, onClick: () => setMode('treatment') }),
@@ -501,8 +506,8 @@ function buildGroups() {
     cluster(
       makeButton({ id: 'btn-navigator', iconName: 'sidebar', label: 'page.navigator', tip: 'page.navigatorTip', option: true, pressed: ui.navigator, onClick: () => setNavigator(!ui.navigator) }),
     ),
-  );
-  $('group-review').append(
+  ];
+  GROUPS.review = [
     cluster(makeButton({ id: 'btn-spelling', iconName: 'spelling', label: 'review.spelling', tip: 'review.spellingTip', option: true, pressed: settings.spelling, onClick: () => api.invoke('settings:set', { spelling: !settings.spelling }) })),
     cluster(
       makeButton({ id: 'btn-find', iconName: 'find', label: 'review.find', kbd: '⌘F', option: true, onClick: () => openFind(true) }),
@@ -513,7 +518,31 @@ function buildGroups() {
       makeCheckbox({ id: 'chk-titlesheet', label: 'review.showTitlePage', checked: settings.showTitlePage, onChange: on => api.invoke('settings:set', { showTitlePage: on }) }),
     ),
     cluster(makeButton({ id: 'btn-statistics', iconName: 'statistics', label: 'review.statistics', option: true, onClick: openStatistics })),
-  );
+  ];
+  // Help (last tab): help-card.js
+  GROUPS.help = helpCard.HELP_CLUSTERS.map(items => cluster(...items.map(makeLabelButton)));
+  // priorities for More (higher leaves first), only used when a tab would need a fourth row
+  for (const list of Object.values(GROUPS)) list.forEach((c, i) => { if (i > 0) c.dataset.dkDrop = String(i); });
+  $('strip-store').append(...Object.values(GROUPS).flat());
+}
+
+// A labelled Help button: icon + visible text (shared class .dk-labelbtn from components.css)
+function makeLabelButton({ id, icon, label, command, action }) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.id = id;
+  b.className = 'dk-labelbtn';
+  if (icon) b.dataset.dkIcon = icon;
+  const span = document.createElement('span');
+  span.dataset.i18n = label;
+  b.append(span);
+  b.addEventListener('mousedown', e => e.preventDefault()); // keep the script's selection
+  b.addEventListener('click', () => {
+    closePopover();
+    if (command) track(USAGE[command]);
+    Promise.resolve(api.invoke(...helpCard.helpInvoke(action))).catch(err => console.error('[skripta] help action failed: ' + describe(err)));
+  });
+  return b;
 }
 
 let pressedTimer = null;
@@ -552,18 +581,37 @@ function refreshPressed() {
   }, 60);
 }
 
-const tabs = [...document.querySelectorAll('#groups [role=tab]')];
+// ------------------------------------------------------------------ primary menu
+// The menu strip (#options) shows the selected tab's groups; its height follows the tab (one to three rows, balanced,
+// groups never split; beyond three rows the lowest-priority groups go into "More"). Shared: generated/toolbar.js.
+const strip = $('options');
+const grouptabs = $('grouptabs');
+const tabs = [...grouptabs.querySelectorAll('[role=tab]')];
+const toolbarLayout = window.DokumentiToolbar.attach(strip, { maxRows: 3, moreLabel: () => t('toolbar.more') });
+
 function selectGroup(name, { focusTab = false } = {}) {
   ui.group = name;
+  closePopover();
+  toolbarLayout.closeMore();
+  // every group to its place (out of the strip, out of More), then the selected tab's in order
+  const store = $('strip-store');
+  for (const [g, list] of Object.entries(GROUPS)) if (g !== name) store.append(...list);
+  strip.replaceChildren(...(GROUPS[name] || []));
   for (const tab of tabs) {
     const on = tab.dataset.group === name;
     tab.setAttribute('aria-selected', String(on));
     tab.tabIndex = on ? 0 : -1;
-    $('group-' + tab.dataset.group).hidden = !on;
+    if (on) strip.setAttribute('aria-labelledby', tab.id);
     if (on && focusTab) tab.focus();
   }
-  closePopover();
   toolbarLayout.refresh();
+  // the tabs scroll sideways when the row is narrow: keep the selected one in view (without scrolling the page)
+  const on = tabs.find(x => x.dataset.group === name);
+  if (on && grouptabs.scrollWidth > grouptabs.clientWidth) {
+    const l = on.offsetLeft - grouptabs.offsetLeft, r = l + on.offsetWidth;
+    if (l < grouptabs.scrollLeft) grouptabs.scrollLeft = l;
+    else if (r > grouptabs.scrollLeft + grouptabs.clientWidth) grouptabs.scrollLeft = r - grouptabs.clientWidth;
+  }
 }
 for (const tab of tabs) {
   tab.addEventListener('mousedown', e => e.preventDefault());
@@ -578,7 +626,31 @@ for (const tab of tabs) {
     selectGroup(tabs[j].dataset.group, { focusTab: true });
   });
 }
-const toolbarLayout = window.DokumentiToolbar.attach($('bar'));
+
+// The file menu: the File button's dropdown (shared generated/filemenu.js). Every action of the old file panel (New,
+// Open, Save, Save As, Print, Export as PDF, Settings) plus the native File menu's treatment print / export; shortcuts in
+// macOS glyphs (Windows: Ctrl+…). Open… also imports Final Draft (.fdx); Save As… exports it (by extension).
+const FILE_MENU = [
+  { id: 'new', icon: 'new', labelKey: 'menu.file.new', shortcut: '⌘N' },
+  { id: 'open', icon: 'open', labelKey: 'menu.file.open', shortcut: '⌘O' },
+  { id: 'save', icon: 'save', labelKey: 'menu.file.save', shortcut: '⌘S' },
+  { id: 'saveAs', icon: 'save-as', labelKey: 'menu.file.saveAs', shortcut: '⇧⌘S' },
+  { id: 'print', icon: 'print', labelKey: 'menu.file.print', shortcut: '⌘P', separatorBefore: true },
+  { id: 'exportPdf', icon: 'export-pdf', labelKey: 'menu.file.exportPdf', shortcut: '⇧⌘E' },
+  { id: 'printTreatment', icon: 'print', labelKey: 'menu.file.printTreatment' },
+  { id: 'exportTreatmentPdf', icon: 'export-pdf', labelKey: 'filemenu.exportTreatmentPdf' },
+  { id: 'settings', icon: 'settings', labelKey: 'menu.app.settings', shortcut: '⌘,', separatorBefore: true },
+];
+// New / Open go to main (they open a window); everything else is the renderer's own command
+function fileCommand(cmd) {
+  if (cmd === 'new' || cmd === 'open') return api.invoke('file', cmd); // counted in main.js
+  return command(cmd);
+}
+const fileMenu = window.DokumentiFileMenu.attach($('filebtn'), {
+  items: FILE_MENU, t: k => t(k), shortcutLabel: k => shortcuts.label(k, PLATFORM),
+  onSelect: id => { Promise.resolve(fileCommand(id)).catch(err => console.error('[skripta] file menu: ' + describe(err))); },
+});
+$('filebtn').addEventListener('mousedown', () => closePopover());
 
 function applyLabels() {
   document.documentElement.lang = i18n.getLanguage();
@@ -594,6 +666,7 @@ function applyLabels() {
   renderNavigator(true);
   closePopover();
   toolbarLayout.refresh();
+  if (fileMenu.isOpen) fileMenu.refresh(); // an open file menu switches language live
 }
 
 function eighths(n) {
@@ -896,6 +969,8 @@ const replaceInput = $('replace-input');
 const findOpts = { caseSensitive: false, wholeWord: false };
 
 function placeFindbar() { const top = Math.round($('bar').getBoundingClientRect().bottom); findbar.style.top = top + 'px'; findbar.style.setProperty('--findbar-top', top + 'px'); }
+// the strip's height follows the selected tab (and the window width) without a window resize: keep the find bar below it
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => { if (!findbar.hidden) placeFindbar(); }).observe($('bar'));
 window.addEventListener('resize', () => { if (!findbar.hidden) placeFindbar(); closePopover(); });
 
 function openFind(withReplace) {
@@ -1297,14 +1372,6 @@ window.addEventListener('drop', (e) => {
 api.on('menu', (cmd) => { Promise.resolve(command(cmd)).catch(e => console.error('[skripta] menu command failed: ' + describe(e))); });
 api.on('settings:changed', s => { applySettings(s).catch(e => console.error('[skripta] settings change failed: ' + describe(e))); });
 
-for (const btn of document.querySelectorAll('#filebar button[data-cmd]')) {
-  btn.addEventListener('mousedown', e => e.preventDefault());
-  btn.addEventListener('click', () => {
-    const cmd = btn.dataset.cmd;
-    if (cmd === 'new' || cmd === 'open') api.invoke('file', cmd);
-    else Promise.resolve(command(cmd)).finally(() => { if (cmd !== 'settings' && cmd !== 'report') focusEditor(); });
-  });
-}
 
 // ------------------------------------------------------------------ print view (hidden window)
 

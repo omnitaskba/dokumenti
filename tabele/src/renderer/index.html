@@ -10,33 +10,15 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="dk-root dk-window">
+  <!-- primary menu (shared dokumenti-ui: components.css .dk-toolbar / .dk-tabrow, toolbar.js, filemenu.js): the tab row
+       (File button = the file menu, the tabs) above the menu strip the tabs are attached to -->
   <div id="chrome" class="dk-toolbar">
-    <!-- primary commands: icon-only, styled tooltips (data-tip = i18n key, data-kbd = shortcut) -->
-    <div id="toolbar" class="panel dk-toolbar__primary" role="toolbar" data-i18n-aria="toolbar.aria">
-      <span class="dk-cluster" data-cluster="file">
-        <button data-cmd="new" data-tip="toolbar.new" data-kbd="⌘N" data-i18n-aria="toolbar.new" data-dk-icon="new"></button>
-        <button data-cmd="open" data-tip="toolbar.open" data-kbd="⌘O" data-i18n-aria="toolbar.open" data-dk-icon="open"></button>
-        <button data-cmd="save" data-tip="toolbar.save" data-kbd="⌘S" data-i18n-aria="toolbar.save" data-dk-icon="save"></button>
-        <button data-cmd="saveAs" data-tip="toolbar.saveAs" data-kbd="⇧⌘S" data-i18n-aria="toolbar.saveAs" data-dk-icon="save-as"></button>
-        <!-- Report a problem or request a feature (the shared support window, same as Help > Report…). In the file
-             cluster rather than a cluster of its own: one more cluster would add a separator too and move the one-row
-             layout's threshold above 1440 px -->
-        <button data-cmd="report" data-tip="toolbar.report" data-i18n-aria="toolbar.report" data-dk-icon="report"></button>
-      </span>
-      <span class="dk-cluster" data-cluster="history">
-        <button data-cmd="undo" data-tip="toolbar.undo" data-kbd="⌘Z" data-i18n-aria="toolbar.undo" data-dk-icon="undo"></button>
-        <button data-cmd="redo" data-tip="toolbar.redo" data-kbd="⇧⌘Z" data-i18n-aria="toolbar.redo" data-dk-icon="redo"></button>
-      </span>
-      <span class="dk-cluster" data-cluster="format">
-        <button data-cmd="bold" id="btn-bold" aria-pressed="false" data-tip="toolbar.bold" data-kbd="⌘B" data-i18n-aria="toolbar.bold" data-dk-icon="bold"></button>
-        <button data-cmd="italic" id="btn-italic" aria-pressed="false" data-tip="toolbar.italic" data-kbd="⌘I" data-i18n-aria="toolbar.italic" data-dk-icon="italic"></button>
-      </span>
+    <div id="tabrow" class="dk-tabrow">
+      <button id="filebtn" class="dk-filebtn" type="button"><span data-dk-icon="file"></span><span data-i18n="menu.file">File</span><span class="dk-filebtn__chev" data-dk-icon="chevron-down"></span></button>
+      <!-- option groups: filled from OPTION_GROUPS in app.js -->
+      <div id="grouptabs" class="dk-tabs" role="tablist"></div>
     </div>
-    <!-- option groups: tabs on top of a card with the active group's options; filled from OPTION_GROUPS in app.js -->
-    <div id="groupbar" class="dk-toolbar__groups">
-      <div id="grouptabs" role="tablist"></div>
-      <div id="options" class="panel dk-toolbar__options" role="toolbar"></div>
-    </div>
+    <div id="options" class="panel dk-toolbar__options" role="toolbar"></div>
   </div>
   <div id="sheet">
     <div id="fbar">
@@ -88,6 +70,7 @@
   <div id="arghint" hidden></div>
   <script src="generated/icons.js"></script>
   <script src="generated/toolbar.js"></script>
+  <script src="generated/filemenu.js"></script>
   <script src="../i18n/t.js"></script>
   <script src="../core/autofit.js"></script>
   <script src="../core/shortcuts.js"></script>

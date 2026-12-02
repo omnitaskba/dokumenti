@@ -12,7 +12,7 @@ const path = require('path');
 const settings = require('./settings');
 
 const MARKER = 'Tekst smoke marker čćžšđ ČĆŽŠĐ.';
-const { featureChecks, paintedTextPoint } = require('./smoke-features');
+const { featureChecks, paintedTextPoint, focusPage } = require('./smoke-features');
 const EXPECT = ['Tekst Sample Document', 'Introduction', 'čćžšđ', 'Sarajevo', 'First bullet point', 'Step two', 'header text', 'Footer text'];
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -29,17 +29,17 @@ async function clickAtEndOf(wc, js, needle) {
   if (!(await js(rectAtEndOf(needle)))) return false;
   await wait(300);
   const pos = await js(rectAtEndOf(needle));
-  wc.focus();
+  focusPage(wc); // keyboard focus for the page, without bringing the app to the front
   wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
   wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
   await wait(300);
   return true;
 }
 
-// Labels visible in the UI for a given language: our toolbar, SuperDoc's toolbar, the native menu.
+// Labels visible in the UI for a given language: the File button, the status bar's Zoom In, SuperDoc's toolbar, the native menu.
 const UI_LABELS = `(() => {
-  return { saveAs: document.querySelector('#filebar [data-i18n="toolbar.saveAs"]').textContent,
-    newTip: document.querySelector('#filebar [data-cmd=new]').getAttribute('aria-label'),
+  return { file: document.getElementById('filebtn').textContent.trim(),
+    zoomIn: document.getElementById('zoom-in').getAttribute('aria-label'),
     // SuperDoc tooltips (shown on hover) come from ui.toolbar.strings; its aria-labels are fixed English
     superdoc: ['bold', 'italic', 'undo', 'list'].map(n => { const it = window.__tekst.superdoc.toolbar.getToolbarItemByName(n); return it && it.tooltip && (it.tooltip.value ?? it.tooltip); }),
     lang: window.__tekst.language(), ready: window.__tekst.isReady() };
@@ -55,145 +55,48 @@ function menuLabels() {
 }
 
 
-// ------------------------------------------------------------------ Dokumenti look checks
+// ------------------------------------------------------------------ Dokumenti look checks: the primary menu
 
-// Root, accent and the five icon-only primary buttons.
+// Root, accent, the filled File button, no quick-access icons in the tab row; no old file panel.
 const CHROME_FACTS = `(() => {
   const root = document.documentElement;
   const resolve = v => { const d = document.createElement('div'); d.style.color = v; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
-  const buttons = [...document.querySelectorAll('#filebar button[data-cmd]')].map(b => ({
-    cmd: b.dataset.cmd, cls: b.className, aria: b.getAttribute('aria-label') || '', title: b.hasAttribute('title'),
-    text: b.innerText.trim(), svg: !!b.querySelector('svg'), tip: !!(b.closest('.dk-tip') && b.closest('.dk-tip').querySelector('.dk-tooltip')) }));
+  const f = document.getElementById('filebtn');
+  const quick = !!document.querySelector('#quick, .dk-quick, [data-dk-quick], #tabrow [data-cmd]');
   return { app: root.dataset.app, rootClass: root.className, accent: resolve('var(--accent)'), indigo: resolve('var(--tekst)'),
-    accentVar: getComputedStyle(root).getPropertyValue('--accent').trim(), filebarPanel: document.getElementById('filebar').className,
-    toolbarPanel: document.getElementById('options').className, buttons };
+    file: { cls: f.className, label: f.textContent.trim(), filled: getComputedStyle(f).backgroundColor === resolve('var(--accent)'), popup: f.getAttribute('aria-haspopup'), expanded: f.getAttribute('aria-expanded') },
+    oldPanel: !!document.querySelector('#filebar, .dk-toolbar__primary, .dk-toolbar__groups'),
+    strips: [...document.querySelectorAll('#bar > .group')].map(g => g.id + ':' + /dk-panel/.test(g.className) + '/' + /dk-toolbar__options/.test(g.className)).join(','),
+    tabs: [...document.querySelectorAll('#groups [role=tab]')].map(t => t.dataset.group).join(), quick };
 })()`;
-
-const BOXES = `(() => {
-  const r = s => { const b = document.querySelector(s).getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
-  const sd = document.querySelector('#toolbar .superdoc-toolbar');
-  const opt = document.getElementById('options');
-  return { w: innerWidth, filebar: r('#filebar'), toolbar: r('#options'), tabs: r('#groups .dk-tabs'), editor: r('#editor'), status: r('#status'),
-    sdOverflow: sd ? sd.scrollWidth - sd.clientWidth : null, optOverflow: opt.scrollWidth - opt.clientWidth, docOverflow: document.documentElement.scrollWidth - innerWidth };
-})()`;
-
-// Rows of the toolbar (dk-cluster / data-multirow): the primary panel's icon rows, the visual rows of
-// the selected group's options, whether any row starts with a separator, whether a cluster broke apart.
-const TOOLBAR_ROWS = `(() => {
-  const R = e => { const b = e.getBoundingClientRect(); return { t: Math.round(b.top), b: Math.round(b.bottom), l: Math.round(b.left), r: Math.round(b.right) }; };
-  const rowsOf = items => { const rows = [];
-    for (const el of items) { const b = el.getBoundingClientRect(); if (!b.width) continue; const cy = b.top + b.height / 2;
-      let row = rows.find(r => Math.abs(r.cy - cy) < b.height / 2); if (!row) rows.push(row = { cy, items: [] }); row.items.push({ el, l: b.left }); }
-    rows.sort((a, b) => a.cy - b.cy); for (const r of rows) r.items.sort((a, b) => a.l - b.l); return rows.map(r => r.items.map(i => i.el)); };
-  const isSep = el => el.matches('.dk-sep, .toolbar-separator, [role=separator]');
-  // wrap units: clusters, loose buttons, SuperDoc's items and any separator element
-  const units = root => [...root.querySelectorAll('.dk-cluster, .dk-sep, .dk-tip, .sd-toolbar-item-ctn, .toolbar-separator, [role=separator]')]
-    .filter(e => e.matches('.dk-cluster') || !e.parentElement.closest('.dk-cluster, .sd-toolbar-item-ctn'));
-  const bar = document.getElementById('bar'), fb = document.getElementById('filebar');
-  const opts = document.querySelector('#options > .group:not([hidden])');
-  const optRows = rowsOf(units(opts)), fbRows = rowsOf(units(fb));
-  const clusters = [...bar.querySelectorAll('.dk-cluster')].filter(c => c.getBoundingClientRect().width);
-  // a visible separator (a cluster's ::after) must never end a visual row (toolbar.js marks those clusters .dk-eol)
-  const sepShown = c => { const a = getComputedStyle(c, '::after'); return a.content !== 'none' && a.content !== 'normal' && a.backgroundColor !== 'rgba(0, 0, 0, 0)'; };
-  const nextShown = c => { let n = c.nextElementSibling; while (n && !n.getClientRects().length) n = n.nextElementSibling; return n; };
-  const rowEndsWithSep = clusters.some(c => { if (!sepShown(c)) return false; const n = nextShown(c); return !n || n.getBoundingClientRect().left < c.getBoundingClientRect().right - 1; });
-  // the primary panel is as narrow as its widest line of buttons (plus its padding)
-  const btnRows = rowsOf([...fb.querySelectorAll('button[data-cmd]')]);
-  const widest = Math.max(...btnRows.map(r => r[r.length - 1].getBoundingClientRect().right - r[0].getBoundingClientRect().left));
-  const fcs = getComputedStyle(fb);
-  const primarySlack = Math.round(fb.getBoundingClientRect().width - parseFloat(fcs.paddingLeft) - parseFloat(fcs.paddingRight) - widest);
-  return { w: innerWidth, group: opts.id, multirow: bar.hasAttribute('data-multirow'), filebar: R(fb), options: R(document.getElementById('options')),
-    stacked: document.getElementById('options').getBoundingClientRect().top >= fb.getBoundingClientRect().bottom,
-    // how much of each panel its content fills: the widest line of buttons / the widest row of options
-    primaryFill: widest / (fb.getBoundingClientRect().width - parseFloat(fcs.paddingLeft) - parseFloat(fcs.paddingRight)),
-    optionsFill: (() => { const ocs = getComputedStyle(opts); const inner = opts.getBoundingClientRect().width - parseFloat(ocs.paddingLeft) - parseFloat(ocs.paddingRight);
-      return Math.max(...optRows.map(r => r[r.length - 1].getBoundingClientRect().right - r[0].getBoundingClientRect().left)) / inner; })(),
-    primaryLines: btnRows.map(r => r.map(b => b.dataset.cmd).join(',')), primarySlack,
-    optionRows: optRows.length, rowStartsWithSep: [...optRows, ...fbRows].some(r => isSep(r[0])), rowEndsWithSep,
-    sepElements: bar.querySelectorAll('.dk-sep, .toolbar-separator').length,
-    brokenClusters: clusters.filter(c => c.getClientRects().length > 1 || c.getBoundingClientRect().height > 40).length };
-})()`;
-// data-multirow must hold still once set (no toggling back and forth): sample it over 20 frames.
-const MULTIROW_STABLE = `new Promise(res => { const seen = new Set(); let n = 0;
-  const tick = () => { seen.add(document.getElementById('bar').hasAttribute('data-multirow')); if (++n < 20) requestAnimationFrame(tick); else res(seen.size === 1); };
-  requestAnimationFrame(tick); })`;
-// The band of window widths with the two-line primary panel beside the card (Home): above `hi` Home fits in
-// one row beside the one-line panel; below `lo` the card no longer fits beside the panel (stacked). Home
-// takes two rows below `hi2` (it no longer fits in one row beside the two-line panel). Three widths.
-const TWO_ROW_WIDTHS = `(() => {
-  window.__tekst.selectGroup('home');
-  const bar = document.getElementById('bar'), cs = getComputedStyle(bar), fb = document.getElementById('filebar');
-  const w = e => e.getBoundingClientRect().width;
-  const mc = el => { const p = el.style.width; el.style.width = 'max-content'; const v = w(el); el.style.width = p; return v; };
-  const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), gap = parseFloat(cs.columnGap);
-  const fcs = getComputedStyle(fb), padX = parseFloat(fcs.paddingLeft) + parseFloat(fcs.paddingRight), cgap = parseFloat(fcs.columnGap);
-  const cl = [...fb.children].map(w);
-  const one = cl.reduce((a, b) => a + b, 0) + (cl.length - 1) * cgap + padX;
-  const two = Math.max(cl[0], cl.slice(1).reduce((a, b) => a + b, 0) + (cl.length - 2) * cgap) + padX;
-  const home = mc(document.getElementById('group-home'));
-  const lo = pad + one + gap + parseFloat(getComputedStyle(document.getElementById('groups')).flexBasis);
-  const hi = pad + one + gap + home, hi2 = pad + two + gap + home;
-  return { lo: Math.round(lo), hi2: Math.round(hi2), hi: Math.round(hi),
-    widths: hi - lo >= 200 && hi2 - lo >= 60 ? [lo + 25, (lo + hi) / 2, hi - 25].map(Math.round) : null };
-})()`;
-const aligned = r => Math.abs(r.filebar.t - r.options.t) <= 1 && Math.abs(r.filebar.b - r.options.b) <= 1;
-// two lines exactly while data-multirow is set; then both panels share top and bottom and the primary panel
-// is as narrow as its widest line; on one line the options take one row unless the card wrapped below
-const consistent = r => r.primaryLines.length === (r.multirow ? 2 : 1) &&
-  (r.multirow ? aligned(r) && r.primarySlack <= 1 && r.options.l >= r.filebar.r : r.optionRows === 1 || r.stacked);
-const twoLineHome = r => r.multirow && r.optionRows <= 2 && consistent(r) &&
-  JSON.stringify(r.primaryLines) === JSON.stringify(['new,open,save,saveAs', 'print,exportPdf,settings,report']);
-const twoRowHome = r => twoLineHome(r) && r.optionRows === 2;
-// The user's usual window width: never stacked, every group on one row or beside the two-line panel, and the
-// SAME layout on every tab (mode, primary panel, tabs, card and the page below do not move when switching;
-// toolbar.js decides it from all groups at once); a group on one row sits level with the panel's first line.
-// Checked in English and Bosnian.
-const USUAL_WIDTH = 1204;
-const ONE_ROW_H = 46, TWO_LINE_H = 84; // primary top to card bottom: one-line panel / two-line panel
-const layoutOf = r => r.stacked ? 'stacked' : r.multirow ? 'two-line panel beside the card' : 'one row';
-async function usualWidthChecks(win, js, wc, lang) {
-  const failures = [], res = {};
-  await settleAt(win, js, USUAL_WIDTH);
-  let first = null;
-  for (const g of ['home', 'insert', 'page', 'review']) {
-    await js(`window.__tekst.selectGroup('${g}')`);
-    await wait(250);
-    const r = await js(TOOLBAR_ROWS);
-    r.stable = await js(MULTIROW_STABLE);
-    const m = await js(MEASURE_BOXES);
-    const same = JSON.stringify([m.primary, m.tabs, m.card, m.content, m.multirow]);
-    if (!first) first = same;
-    const height = r.options.b - r.filebar.t;
-    res[g] = { layout: layoutOf(r), height, rows: r.optionRows, fill: [r.primaryFill, r.optionsFill].map(f => Math.round(f * 100)) };
-    const ok = !r.stacked && consistent(r) && r.stable && !r.rowStartsWithSep && !r.rowEndsWithSep && !r.brokenClusters &&
-      height <= (r.multirow ? TWO_LINE_H : ONE_ROW_H) + 1 && (r.multirow || r.optionRows === 1) && same === first && m.optionsTop === m.primaryTop;
-    if (!ok) failures.push(`${lang} ${USUAL_WIDTH}px ${g}: ` + JSON.stringify({ r, m }));
-    await shot(wc, `usual-${USUAL_WIDTH}-${lang}-${g}`);
-  }
-  return { failures, res };
-}
 
 const centerOf = sel => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null;
   const b = e.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`;
+async function clickAt(wc, js, sel) {
+  const p = await js(centerOf(sel));
+  if (!p) throw new Error('not visible: ' + sel);
+  wc.sendInputEvent({ type: 'mouseMove', x: p.x, y: p.y });
+  wc.sendInputEvent({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+  wc.sendInputEvent({ type: 'mouseUp', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+  await wait(250);
+}
+async function press(wc, keyCode, modifiers = []) {
+  wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+  if (keyCode === 'Space') wc.sendInputEvent({ type: 'char', keyCode: ' ', modifiers });
+  wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+  await wait(150);
+}
 
-// Hover a primary button with a real mouse move into this webContents; read its tooltip.
-async function tooltipOf(wc, js, cmd) {
-  const pos = await js(centerOf(`#filebar [data-cmd=${cmd}]`));
+// Hover a button with a real mouse move into this webContents; read its tooltip (.dk-tip).
+async function tooltipOf(wc, js, sel) {
+  const pos = await js(centerOf(sel));
   wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
   await wait(900); // the tooltip fades in after 0.4 s
-  const read = () => js(`(() => { const t = document.querySelector('#filebar [data-cmd=${cmd}]').closest('.dk-tip').querySelector('.dk-tooltip');
+  const tip = await js(`(() => { const t = document.querySelector('${sel}').closest('.dk-tip').querySelector('.dk-tooltip');
     const b = t.getBoundingClientRect();
     return { name: t.querySelector('[data-i18n]').textContent, key: t.querySelector('kbd').textContent, opacity: getComputedStyle(t).opacity,
-      box: [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)], hovered: !!document.querySelector('#filebar [data-cmd=${cmd}]:hover') }; })()`);
-  let tip = await read();
-  if (!tip.hovered) { // the panel can still have been settling (two-line toolbar): aim at where the button is now
-    const now = await js(centerOf(`#filebar [data-cmd=${cmd}]`));
-    wc.sendInputEvent({ type: 'mouseMove', x: now.x, y: now.y });
-    await wait(900);
-    tip = await read();
-    tip.retried = true;
-  }
-  wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y + 400 });
+      inWindow: b.left >= 0 && b.right <= innerWidth, hovered: !!document.querySelector('${sel}:hover') }; })()`);
+  wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y - 400 });
   await wait(200);
   return tip;
 }
@@ -206,164 +109,181 @@ async function shot(wc, name) {
   fs.writeFileSync(path.join(dir, name + '.png'), img.toPNG());
 }
 
-// Dev aid (TEKST_MEASURE=<dir>): the boxes of the primary panel, the tabs, the options card and the content
-// below for every group at MEASURE_WIDTHS, in English and Bosnian; a group's first-row control top beside the
-// primary panel's; screenshots <dir>/tekst-<w>-<group>[-bs].png at 1130/1204; JSON in <dir>/tekst-measure.json.
-// ok when every box is identical across the groups at each width and language.
-const MEASURE_WIDTHS = [1000, 1130, 1204, 1440];
-const MEASURE_BOXES = `(() => {
-  const R = e => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); };
-  const bar = document.getElementById('bar'), g = document.querySelector('#options > .group:not([hidden])');
-  const top = el => Math.min(...[...el.querySelectorAll('button, input')].filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().top)));
-  const p = g.style.width; g.style.width = 'max-content'; const natural = Math.round(g.getBoundingClientRect().width); g.style.width = p;
-  return { group: g.id.replace('group-', ''), primary: R(document.getElementById('filebar')), tabs: R(document.querySelector('#groups .dk-tabs')),
-    card: R(document.getElementById('options')), content: R(document.getElementById('editor')),
-    multirow: bar.hasAttribute('data-multirow'), stacked: bar.hasAttribute('data-stacked'),
-    primaryTop: top(document.getElementById('filebar')), optionsTop: top(g), natural, optionsWidth: Math.round(g.getBoundingClientRect().width) };
+const BOXES = `(() => {
+  const r = s => { const b = document.querySelector(s).getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
+  return { w: innerWidth, file: r('#filebtn'), tabs: r('#groups'), strip: r('#bar > .group:not([hidden])'), editor: r('#editor'), status: r('#status'),
+    docOverflow: document.documentElement.scrollWidth - innerWidth };
 })()`;
-async function measureToolbar(win, js, wc, applySettings, dir) {
-  fs.mkdirSync(dir, { recursive: true });
-  const rows = [], bad = [];
-  for (const lang of ['en', 'bs']) {
-    if (lang !== 'en') {
-      applySettings({ language: lang });
-      for (let i = 0; i < 100; i++) { await wait(100); const l = await js(UI_LABELS); if (l.lang === lang && l.ready) break; }
-      await wait(1000);
-    }
-    for (const w of MEASURE_WIDTHS) {
-      await settleAt(win, js, w);
-      const at = [];
-      for (const g of ['home', 'insert', 'page', 'review']) {
-        await js(`window.__tekst.selectGroup('${g}')`);
-        await wait(300);
-        const r = { lang, w, ...(await js(MEASURE_BOXES)) };
-        at.push(r);
-        rows.push(r);
-        if (w === 1130 || w === 1204) fs.writeFileSync(path.join(dir, `tekst-${w}-${g}${lang === 'en' ? '' : '-bs'}.png`), (await wc.capturePage()).toPNG());
-      }
-      const key = r => JSON.stringify([r.primary, r.tabs, r.card, r.content]);
-      if (new Set(at.map(key)).size > 1) bad.push(`${lang} ${w}px`);
-      if (at.some(r => r.optionsTop !== at[0].primaryTop)) bad.push(`${lang} ${w}px top`);
-    }
-  }
-  fs.writeFileSync(path.join(dir, 'tekst-measure.json'), JSON.stringify(rows, null, 1));
-  return { ok: !bad.length, summary: bad.length ? 'boxes differ across groups at ' + bad.join(', ') : 'boxes identical across groups at every width (en, bs)' };
-}
-
 async function settleAt(win, js, w) {
   win.setContentSize(w, 860);
   let last = null;
-  for (let i = 0; i < 30; i++) { // wait for the layout to settle at the new width
+  for (let i = 0; i < 30; i++) { // wait for the layout to settle at the new width (SuperDoc remounts its toolbar on a resize)
     await wait(100);
     const b = await js(BOXES);
     if (b.w === w && last && JSON.stringify(b) === JSON.stringify(last)) break;
     last = b;
   }
-  await wait(300);
+  await wait(400);
   return js(BOXES);
 }
 
-// Primary panel and SuperDoc's panel at a wide and a narrow window; dropdown and Settings screenshots.
-async function layoutChecks(win, js, wc) {
-  const out = {};
-  const original = win.getContentSize();
-  const at = w => settleAt(win, js, w);
-  out.wide = await at(1300);
-  // the groups card (tabs + options panel) right of the primary panel, options panel level with it
-  out.wideRight = out.wide.toolbar.l >= out.wide.filebar.r && Math.abs(out.wide.toolbar.b - out.wide.filebar.b) <= 2 && out.wide.optOverflow <= 1;
-  await shot(wc, 'wide-1300');
-  // rows and separators in every group (wide: one row, primary panel on one line)
-  const rowFailures = [];
-  const groupRows = async (label, expect) => {
-    const res = {};
-    for (const g of ['home', 'insert', 'page', 'review']) {
-      await js(`window.__tekst.selectGroup('${g}')`);
+// One tab's strip: rows by the controls' tops (controls of one row differ in height, so a new row starts 12 px
+// lower), groups split across rows, separators only between groups on a row, More, the tab row and the document area.
+const STRIP_STATE = `(() => {
+  const R = el => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v)); };
+  const o = document.querySelector('#bar > .group:not([hidden])');
+  const shown = e => e.getClientRects().length > 0;
+  const ctlOf = root => [...root.querySelectorAll('button, input, [role=button]')].filter(shown).filter(e => e.getBoundingClientRect().width > 4 && !e.closest('.dk-more__pop') && !(e.parentElement && e.parentElement.closest('button, [role=button]')));
+  const clusters = [...o.querySelectorAll(':scope > .dk-cluster')].filter(shown);
+  const ctl = ctlOf(o);
+  const tops = []; for (const t of ctl.map(e => e.getBoundingClientRect().top).sort((a, b) => a - b)) if (!tops.length || t > tops[tops.length - 1] + 12) tops.push(t);
+  const rowOf = e => { const t = e.getBoundingClientRect().top; let k = 0; while (k + 1 < tops.length && t > tops[k + 1] - 0.5) k++; return k; };
+  const split = clusters.filter(k => new Set(ctlOf(k).map(rowOf)).size > 1).length;
+  const rowW = tops.map((_, k) => { const rs = ctl.filter(e => rowOf(e) === k).map(e => e.getBoundingClientRect()); return Math.round(Math.max(...rs.map(r => r.right)) - Math.min(...rs.map(r => r.left))); });
+  const sepOk = clusters.every(k => {
+    let n = k.nextElementSibling; while (n && !shown(n)) n = n.nextElementSibling;
+    const a = getComputedStyle(k, '::after');
+    const visible = a.content !== 'none' && a.content !== 'normal' && a.display !== 'none' && a.backgroundColor !== 'rgba(0, 0, 0, 0)';
+    if (!n || n.classList.contains('dk-more')) return !visible;
+    return (n.getBoundingClientRect().left > k.getBoundingClientRect().left) === visible;
+  });
+  const home = document.getElementById('group-home');
+  return { w: innerWidth, g: o.id.replace('group-', ''), file: R(document.getElementById('filebtn')), tabs: R(document.getElementById('groups')),
+    strip: R(o), editor: R(document.getElementById('editor')), rows: tops.length, dataRows: +o.dataset.rows || 0, more: o.querySelectorAll('.dk-more__pop > .dk-cluster').length,
+    split, rowW, sepOk, overflow: o.scrollWidth - o.clientWidth,
+    // Type: SuperDoc's 20 controls adopted into Tekst's groups, none left in its hidden mount, all from the live toolbar
+    adopted: home.querySelectorAll('.tk-sd > .sd-toolbar-item-ctn').length, leftInMount: document.querySelectorAll('#toolbar .sd-toolbar-item-ctn').length,
+    live: [...home.querySelectorAll('.tk-sd > .sd-toolbar-item-ctn')].every(c => c.tkOwner && c.tkOwner.isConnected) };
+})()`;
+// the strip's height must hold still within a tab: sampled over 20 frames (no frames within 5 s: FAIL, not a hang)
+const STRIP_STABLE = `new Promise(res => { const seen = new Set(); let n = 0; setTimeout(() => res(false), 5000);
+  const tick = () => { const o = document.querySelector('#bar > .group:not([hidden])'); seen.add(Math.round(o.getBoundingClientRect().height) + '/' + o.style.paddingRight); if (++n < 20) requestAnimationFrame(tick); else res(seen.size === 1); };
+  requestAnimationFrame(tick); })`;
+const MENU_STATE = `(() => { const m = document.querySelector('.dk-menu'); const a = document.activeElement; const b = m && m.getBoundingClientRect();
+  return { open: !!m, role: m && m.getAttribute('role'), expanded: document.getElementById('filebtn').getAttribute('aria-expanded'),
+    items: m ? [...m.querySelectorAll('[role=menuitem]')].map(e => e.dataset.id).join() : '',
+    labels: m ? [...m.querySelectorAll('.dk-menu__label')].map(e => e.textContent).join('|') : '',
+    kbd: m ? [...m.querySelectorAll('.dk-menu__item')].map(e => (e.querySelector('kbd') || {}).textContent || '').join('|') : '',
+    icons: m ? m.querySelectorAll('.dk-menu__icon svg').length : 0, seps: m ? m.querySelectorAll('.dk-menu__sep').length : 0,
+    inWindow: !m || (b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight),
+    focus: a === document.getElementById('filebtn') ? 'button' : a && a.classList.contains('dk-menu__item') ? a.dataset.id : a === m ? 'menu' : a && (a.id || a.tagName) }; })()`;
+
+// The primary menu at 1200 / 830 / 640 px (640: Tekst's minimum window width), every tab, in the current language: the File button and the tab row
+// never move; the strip's top never moves and it takes one to three rows (data-rows agrees), groups
+// never split, separators only between groups on a row, no horizontal overflow, the height holds still within a tab,
+// rows balanced; the document area starts right below the strip on every tab; the File menu (opened with a real
+// click) stays inside the window. Screenshots (en): <w>-type.png, <w>-help.png, <w>-filemenu.png.
+const ROW_WIDTHS = [1200, 830, 640];
+async function stripChecks(win, js, wc, lang) {
+  const results = [], rows = {};
+  const check = (name, cond, extra) => results.push(`${name}:${cond ? 'ok' : 'FAIL [' + JSON.stringify(extra) + ']'}`);
+  const sfx = lang === 'en' ? '' : '-' + lang;
+  for (const w of ROW_WIDTHS) {
+    await settleAt(win, js, w);
+    const seen = {};
+    for (const g of ['home', 'insert', 'page', 'review', 'help']) {
+      await js(`document.getElementById('tab-${g}').click()`);
       await wait(250);
-      const r = await js(TOOLBAR_ROWS);
-      r.stable = await js(MULTIROW_STABLE);
-      res[g] = r;
-      // every tab: the same panels, tabs, card and page position (decided from all groups at once)
-      const m = await js(MEASURE_BOXES);
-      r.boxes = JSON.stringify([m.primary, m.tabs, m.card, m.content]);
-      r.levelTop = m.optionsTop === m.primaryTop || r.stacked;
-      const bad = r.rowStartsWithSep || r.rowEndsWithSep || r.sepElements || r.brokenClusters || !r.stable || !expect(r, g) ||
-        r.boxes !== res.home.boxes || !r.levelTop;
-      if (bad) rowFailures.push(label + '/' + g + ': ' + JSON.stringify(r));
+      const s = await js(STRIP_STATE);
+      s.stable = await js(STRIP_STABLE);
+      seen[g] = s;
+      if (g === 'home') await shot(wc, `${w}-type${sfx}`);
+      if (g === 'help') await shot(wc, `${w}-help${sfx}`);
     }
-    await js("window.__tekst.selectGroup('home')");
+    const all = Object.values(seen), ref = seen.home;
+    const tabRow = s => JSON.stringify([s.file, s.tabs]);
+    check(`${lang}-${w}-tab-row-still`, all.every(s => tabRow(s) === tabRow(ref)), all.map(tabRow));
+    check(`${lang}-${w}-strip-top-still`, all.every(s => s.strip[0] === ref.strip[0] && s.strip[1] === ref.strip[1] && s.strip[2] === ref.strip[2]), all.map(s => s.strip));
+    check(`${lang}-${w}-rows`, all.every(s => s.rows >= 1 && s.rows <= 3 && s.dataRows === s.rows && !s.split && s.sepOk && s.stable && s.overflow <= 1),
+      Object.entries(seen).map(([g, s]) => [g, s.rows, s.dataRows, s.split, s.sepOk, s.stable, s.overflow]));
+    check(`${lang}-${w}-balanced`, all.every(s => s.rows === 1 || Math.min(...s.rowW) >= 0.25 * Math.max(...s.rowW)), all.map(s => s.rowW));
+    const gap = ref.editor[1] - ref.strip[3];
+    check(`${lang}-${w}-document-follows`, gap >= 0 && gap <= 16 && all.every(s => s.editor[1] - s.strip[3] === gap), all.map(s => [s.strip[3], s.editor[1]]));
+    check(`${lang}-${w}-no-overlap`, ref.file[2] <= ref.tabs[0] && ref.tabs[2] <= ref.w - 8 && ref.w === w, [ref.w, ref.file, ref.tabs]);
+    check(`${lang}-${w}-superdoc-adopted`, ref.adopted === 20 && ref.leftInMount === 0 && ref.live, [ref.adopted, ref.leftInMount, ref.live]);
+    rows[w] = Object.fromEntries(Object.entries(seen).map(([g, s]) => [g, s.rows + (s.more ? '+more' : '')]));
+    await js("document.getElementById('tab-home').click()");
     await wait(200);
-    return res;
-  };
-  const oneLine = r => !r.multirow && r.primaryLines.length === 1;
-  out.rowsWide = await groupRows('wide', (r, g) => g === 'home' ? oneLine(r) && r.optionRows === 1 && !r.stacked : consistent(r));
-  await js("window.__tekst.selectGroup('review')");
-  await wait(200);
-  await shot(wc, 'wide-1300-review');
-  await js("window.__tekst.selectGroup('home')");
-  // the two-line primary panel beside the card across a broad band of widths (three widths)
-  out.band = await js(TWO_ROW_WIDTHS);
-  out.twoRow = [];
-  if (!out.band.widths) rowFailures.push('no broad band of widths with the two-line primary panel beside the card: ' + JSON.stringify(out.band));
-  else {
-    for (const w of out.band.widths) {
-      await at(w);
-      const first = w === out.band.widths[0]; // below hi2: Home in two rows; above it one row beside the two-line panel
-      const rows = await groupRows('two-line ' + w, (r, g) => g === 'home' ? (first ? twoRowHome(r) : twoLineHome(r)) : consistent(r));
-      out.twoRow.push({ w, home: rows.home });
-      await shot(wc, `two-rows-${w}-home`);
-    }
-    await js("window.__tekst.selectGroup('review')");
-    await wait(200);
-    await shot(wc, `two-rows-${out.band.widths[2]}-review`);
-    await js("window.__tekst.selectGroup('home')");
-    await at(1300);
+    await clickAt(wc, js, '#filebtn');
+    const m = await js(MENU_STATE);
+    check(`${lang}-${w}-file-menu-in-window`, m.open && m.inWindow, m);
+    await shot(wc, `${w}-filemenu${sfx}`);
+    await press(wc, 'Escape');
   }
-  // a SuperDoc dropdown, opened with a real click
-  const caret = await js(centerOf('#toolbar [data-item="btn-fontFamily-toggle"]'));
-  if (caret) {
-    wc.sendInputEvent({ type: 'mouseDown', x: caret.x, y: caret.y, button: 'left', clickCount: 1 });
-    wc.sendInputEvent({ type: 'mouseUp', x: caret.x, y: caret.y, button: 'left', clickCount: 1 });
-    await wait(600);
-    out.dropdown = await js(`(() => { const m = document.querySelector('.sd-font-combobox__listbox, .toolbar-dropdown-menu'); if (!m) return null; const cs = getComputedStyle(m);
-      return { radius: cs.borderTopLeftRadius, bg: cs.backgroundColor, shadow: cs.boxShadow !== 'none' }; })()`);
-    await shot(wc, 'dropdown-open');
-    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-    await wait(300);
-    if (await js("!!document.querySelector('.sd-font-combobox__listbox, .toolbar-dropdown-menu')")) {
-      wc.sendInputEvent({ type: 'mouseDown', x: 10, y: 600, button: 'left', clickCount: 1 });
-      wc.sendInputEvent({ type: 'mouseUp', x: 10, y: 600, button: 'left', clickCount: 1 });
-      await wait(300);
-    }
+  return { ok: !results.join(' ').includes('FAIL'), report: results.join(' '), rows };
+}
+
+// The File menu (shared filemenu.js) by mouse and keyboard, as in Tabele: ARIA, seven items with icons and shortcuts in
+// three groups, arrows / Home / End, Escape returns focus to the File button, Enter / Space / ArrowDown open it, a click
+// outside closes it, an item runs its command (Settings… opens the Settings dialog, by key and by mouse); a SuperDoc dropdown in the Type strip opens and closes on its own trigger.
+async function fileMenuChecks(win, js, wc) {
+  const results = [];
+  const check = (name, cond, extra) => results.push(`${name}:${cond ? 'ok' : 'FAIL [' + JSON.stringify(extra) + ']'}`);
+  await settleAt(win, js, 1200);
+  await js("document.getElementById('tab-home').click()");
+  wc.sendInputEvent({ type: 'mouseMove', x: 600, y: 600 }); // not hovering the File button (its hover colour differs)
+  focusPage(wc);
+  await clickAt(wc, js, '#filebtn');
+  const m1 = await js(MENU_STATE);
+  check('menu-opens-on-click', m1.open && m1.role === 'menu' && m1.expanded === 'true' && m1.focus === 'menu' &&
+    m1.items === 'new,open,save,saveAs,print,exportPdf,settings' && m1.labels === 'New|Open…|Save|Save As…|Print…|Export as PDF…|Settings…' &&
+    m1.kbd === '⌘N|⌘O|⌘S|⇧⌘S|⌘P|⇧⌘E|⌘,' && m1.icons === 7 && m1.seps === 2, m1);
+  const seq = [];
+  for (const k of ['Down', 'Down', 'End', 'Home', 'Up']) { await press(wc, k); seq.push((await js(MENU_STATE)).focus); }
+  check('menu-arrows', seq.join() === 'new,open,settings,new,settings', seq.join());
+  await press(wc, 'Escape');
+  const m2 = await js(MENU_STATE);
+  check('menu-escape', !m2.open && m2.expanded === 'false' && m2.focus === 'button', m2);
+  const opened = [];
+  for (const k of ['Return', 'Space', 'Down']) {
+    await press(wc, k);
+    const s = await js(MENU_STATE);
+    opened.push(`${k}:${s.open && s.focus === 'new' ? 'ok' : JSON.stringify(s)}`);
+    await press(wc, 'Escape');
   }
-  await js('window.__tekst.openSettings()');
+  check('menu-opens-by-key', opened.every(x => x.endsWith(':ok')), opened);
+  await clickAt(wc, js, '#filebtn');
+  await clickAt(wc, js, '#status');
+  check('menu-click-outside', !(await js(MENU_STATE)).open);
+  const settingsOpen = () => js("!document.getElementById('settings').hidden");
+  await js("document.getElementById('filebtn').focus()");
+  await press(wc, 'Return');
+  await press(wc, 'End');
+  await press(wc, 'Return');
   await wait(300);
+  const byKey = await settingsOpen();
+  const afterKey = await js(MENU_STATE);
+  await js('window.__tekst.closeSettings()');
+  await clickAt(wc, js, '#filebtn');
+  await clickAt(wc, js, '.dk-menu [data-id=settings]');
+  await wait(300);
+  const byMouse = await settingsOpen();
+  const afterMouse = await js(MENU_STATE);
   await shot(wc, 'settings-open');
   await js('window.__tekst.closeSettings()');
-  await wait(200);
-  out.usual = await usualWidthChecks(win, js, wc, 'en');
-  rowFailures.push(...out.usual.failures);
-  await js("window.__tekst.selectGroup('home')");
-  out.narrow = await at(700);
-  // stacked: two tight rows, the tabs right of the primary panel on its row, the card full width below both
-  out.narrowBelow = out.narrow.toolbar.t >= out.narrow.filebar.b && out.narrow.tabs.l >= out.narrow.filebar.r && out.narrow.tabs.t < out.narrow.filebar.b &&
-    Math.abs(out.narrow.tabs.b - out.narrow.toolbar.t) <= 1 && out.narrow.toolbar.r <= out.narrow.w && out.narrow.sdOverflow <= 1 && out.narrow.optOverflow <= 1 && out.narrow.docOverflow <= 0;
-  out.rowsNarrow = await groupRows('narrow', r => oneLine(r) && r.stacked); // stacked: the primary panel is back on one line
-  out.rowFailures = rowFailures;
-  for (const g of ['insert', 'page', 'review']) { // every group fits the narrow window too
-    await js(`window.__tekst.selectGroup('${g}')`);
-    await wait(200);
-    const b = await js(BOXES);
-    out['narrow-' + g] = { ok: b.optOverflow <= 1 && b.toolbar.r <= b.w, overflow: b.optOverflow };
-    if (!out['narrow-' + g].ok) out.narrowBelow = false;
-    await shot(wc, 'narrow-700-' + g);
-  }
-  await js("window.__tekst.selectGroup('home')");
-  await wait(200);
-  await shot(wc, 'narrow-700');
-  win.setContentSize(original[0], original[1]);
-  await wait(500);
-  return out;
+  check('menu-activates', byKey && byMouse && !afterKey.open && !afterMouse.open && afterKey.focus === 'set-language' && afterMouse.focus === 'set-language',
+    { byKey, byMouse, afterKey: afterKey.focus, afterMouse: afterMouse.focus });
+  // a SuperDoc dropdown in the Type strip, opened with a real click, closes on a second click on its trigger
+  const ddOpen = () => js("!!document.querySelector('.sd-toolbar-dropdown-menu')");
+  await clickAt(wc, js, '#group-home [data-item="btn-textAlign"]');
+  await wait(300);
+  const dd1 = await ddOpen();
+  const dd = await js(`(() => { const m = document.querySelector('.sd-toolbar-dropdown-menu'); if (!m) return null; const cs = getComputedStyle(m); return { radius: cs.borderTopLeftRadius, shadow: cs.boxShadow !== 'none' }; })()`);
+  await shot(wc, 'dropdown-open');
+  await clickAt(wc, js, '#group-home [data-item="btn-textAlign"]');
+  await wait(300);
+  const dd2 = await ddOpen();
+  if (dd2) await press(wc, 'Escape');
+  check('superdoc-dropdown', dd1 && !dd2 && dd && dd.radius === '12px', { dd1, dd2, dd });
+  return { ok: !results.join(' ').includes('FAIL'), report: results.join(' ') };
+}
+
+// A test run never brings the app to the front: windows are shown inactive (main.js reveal / ready-to-show) and input
+// goes to the page only (focusPage). No Tekst window is the focused (key) window, while the page has keyboard focus.
+async function stayedBehind(js) {
+  const { BrowserWindow } = require('electron');
+  const focused = BrowserWindow.getFocusedWindow();
+  return { ok: !focused, focusedWindow: focused ? focused.getTitle() : null, pageFocus: await js('document.hasFocus()') };
 }
 
 async function runSmoke({ files, openPath, docs, applySettings, about, support, updater }) {
@@ -442,26 +362,25 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       return finish(true, 'probe done');
     }
 
-    if (process.env.TEKST_MEASURE) { // dev aid: toolbar boxes of every group at several widths, en + bs, then exit
-      const res = await measureToolbar(doc.win, js, wc, applySettings, process.env.TEKST_MEASURE);
-      return finish(res.ok, 'measure ' + res.summary);
-    }
-
-    // 1b. the Dokumenti look: root, accent, icon-only buttons, tooltip, panel layout
+    // 1b. the Dokumenti look: root, accent, the primary menu (File button, tabs, no quick access, one strip per tab)
     const chrome = await js(CHROME_FACTS);
     const chromeOk = chrome.app === 'tekst' && /\bdk-root\b/.test(chrome.rootClass) && /\bdk-window\b/.test(chrome.rootClass) &&
-      chrome.accent === chrome.indigo && chrome.accent === 'rgb(79, 70, 229)' &&
-      /dk-panel/.test(chrome.filebarPanel) && /dk-toolbar__primary/.test(chrome.filebarPanel) && /dk-panel/.test(chrome.toolbarPanel) &&
-      chrome.buttons.length === 8 && chrome.buttons.every(b => /dk-iconbtn/.test(b.cls) && b.aria && !b.title && b.text === '' && b.svg && b.tip);
+      chrome.accent === chrome.indigo && chrome.accent === 'rgb(79, 70, 229)' && !chrome.oldPanel &&
+      /dk-filebtn/.test(chrome.file.cls) && chrome.file.label === 'File' && chrome.file.filled && chrome.file.popup === 'menu' && chrome.file.expanded === 'false' &&
+      chrome.tabs === 'home,insert,page,review,help' && chrome.strips.split(',').every(x => x.endsWith(':true/true')) &&
+      !chrome.quick;
     if (!chromeOk) return fail('Dokumenti chrome check failed: ' + JSON.stringify(chrome));
-    const tipEn = await tooltipOf(wc, js, 'save');
-    if (!(tipEn.name === 'Save' && tipEn.key === '⌘S' && Number(tipEn.opacity) === 1)) return fail('tooltip check (en) failed: ' + JSON.stringify(tipEn));
+    doc.win.setContentSize(1300, 860);
+    await wait(500);
+    const tipEn = await tooltipOf(wc, js, '#zoom-in');
+    if (!(tipEn.name === 'Zoom In' && tipEn.key === '⌘+' && Number(tipEn.opacity) === 1 && tipEn.inWindow)) return fail('tooltip check (en) failed: ' + JSON.stringify(tipEn));
     const skipLayout = !!process.env.TEKST_SMOKE_SKIP_LAYOUT; // dev aid
-    const layout = skipLayout ? null : await layoutChecks(doc.win, js, wc);
-    if (layout && (!layout.wideRight || !layout.narrowBelow)) return fail('panel layout check failed: ' + JSON.stringify(layout));
-    if (layout && layout.rowFailures.length) return fail('toolbar rows check failed: ' + layout.rowFailures.join(' | '));
-    if (layout && (!layout.dropdown || layout.dropdown.radius !== '12px')) return fail('SuperDoc dropdown theming check failed: ' + JSON.stringify(layout.dropdown));
-    if (!layout) doc.win.setContentSize(1300, 860);
+    const strips = skipLayout ? null : await stripChecks(doc.win, js, wc, 'en');
+    if (strips && !strips.ok) return fail('primary menu check (en) failed: ' + strips.report);
+    const menuRes = skipLayout ? null : await fileMenuChecks(doc.win, js, wc);
+    if (menuRes && !menuRes.ok) return fail('file menu check failed: ' + menuRes.report);
+    doc.win.setContentSize(1300, 860);
+    await wait(500);
 
     // 2. click at the end of the last paragraph, then type a new paragraph with real input events
     if (!(await clickAtEndOf(wc, js, 'The end of the sample document'))) return fail('could not locate the last paragraph');
@@ -492,6 +411,9 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     for (let i = 0; i < 20 && !doc.dirty; i++) await wait(50);
     if (!doc.dirty) return fail('document did not become dirty after typing');
     const titleDirty = doc.win.getTitle();
+    // the typing landed in the test document through its page only: the app never came to the front
+    const behind = await stayedBehind(js);
+    if (!behind.ok || !behind.pageFocus) return fail('the test run took the focus: ' + JSON.stringify(behind));
 
     // 2b. the word-processor features, through the real UI (see smoke-features.js)
     doc.win.setContentSize(1300, 860);
@@ -527,48 +449,30 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       zoom: Math.round(window.__tekst.ui.zoom.getSnapshot().value), layout: window.__tekst.commentsLayout(),
       tabs: [...document.querySelectorAll('#groups [role=tab]')].map(t => t.textContent) }))()`);
     if (JSON.stringify(viewAfter) !== JSON.stringify(viewBefore) || bsChrome.tab !== 'Pregled' || bsChrome.zoom !== viewBefore.zoom || !/^Stranica \d+ od \d+$/.test(bsChrome.status) || bsChrome.status.split(' od ')[1] !== String((await js('window.__tekst.counts()')).pages) ||
-      JSON.stringify(bsChrome.tabs) !== '["Početna","Umetni","Stranica","Pregled"]' || bsChrome.layout !== 'sidebar') {
+      JSON.stringify(bsChrome.tabs) !== '["Tekst","Umetni","Stranica","Pregled","Pomoć"]' || bsChrome.layout !== 'sidebar') {
       return fail('state across the language rebuild: ' + JSON.stringify({ viewBefore, viewAfter, bsChrome }));
     }
-    const bsOk = bs.ui.saveAs === 'Sačuvaj kao…' && bs.ui.newTip.startsWith('Novo') && bs.ui.superdoc.includes('Podebljano') &&
+    // the File menu in Bosnian (opened with a real click on its button, read, closed with Escape)
+    focusPage(wc);
+    await clickAt(wc, js, '#filebtn');
+    const bsMenuState = await js(MENU_STATE);
+    await press(wc, 'Escape');
+    const bsMenu = { labels: bsMenuState.open ? bsMenuState.labels : null, closed: !(await js(MENU_STATE)).open };
+    const bsOk = bs.ui.file === 'Datoteka' && bs.ui.zoomIn === 'Uvećaj' && bs.ui.superdoc.includes('Podebljano') &&
+      bsMenu.labels === 'Novo|Otvori…|Sačuvaj|Sačuvaj kao…|Štampaj…|Izvezi kao PDF…|Postavke…' && bsMenu.closed &&
       bs.menu.file === 'Datoteka' && bs.menu.edit === 'Uredi' && bs.menu.save === 'Sačuvaj' && bs.menu.saveAs === 'Sačuvaj kao…' &&
       bs.menu.settings === 'Postavke…' && bs.menu.openRecent === 'Otvori nedavno' && bs.menu.print === 'Štampaj…' && bs.menu.exportPdf === 'Izvezi kao PDF…' &&
       bs.menu.findReplace === 'Pronađi i zamijeni…' && bs.menu.pageBreak === 'Prijelom stranice' && bs.title.endsWith('Izmijenjeno') && bs.text.includes(MARKER) && doc.dirty;
-    const tipBs = await tooltipOf(wc, js, 'save');
-    if (!(tipBs.name === 'Sačuvaj' && tipBs.key === '⌘S' && Number(tipBs.opacity) === 1)) return fail('tooltip check (bs) failed: ' + JSON.stringify(tipBs));
-    if (process.env.TEKST_SMOKE_SHOTS) { // Bosnian, with a tooltip held open for the picture
-      await js("document.querySelector('#filebar [data-cmd=saveAs]').closest('.dk-tip').querySelector('.dk-tooltip').setAttribute('data-open', '')");
-      await wait(600);
-      await shot(wc, 'bosnian');
-      await js("window.__tekst.selectGroup('insert')");
-      await wait(300);
-      await shot(wc, 'bosnian-insert');
-      await js("window.__tekst.selectGroup('review')");
-      await js("document.querySelector('#filebar [data-cmd=saveAs]').closest('.dk-tip').querySelector('.dk-tooltip').removeAttribute('data-open')");
-    }
-    if (!bsOk) return fail('Bosnian UI check failed: ' + JSON.stringify({ ui: { ...bs.ui, superdoc: bs.ui.superdoc.slice(0, 12) }, menu: bs.menu, title: bs.title, marker: bs.text.includes(MARKER), dirty: doc.dirty }));
-    // the two-row toolbar after the rebuild in Bosnian (SuperDoc's toolbar was replaced)
-    let bsTwoRow = null;
-    if (layout && layout.band.widths) {
-      const w = layout.band.widths[0];
-      await js("window.__tekst.selectGroup('home')");
-      await settleAt(doc.win, js, w);
-      bsTwoRow = await js(TOOLBAR_ROWS);
-      bsTwoRow.stable = await js(MULTIROW_STABLE);
-      await shot(wc, `bosnian-two-rows-${w}`);
-      await js("window.__tekst.selectGroup('review')");
-      await settleAt(doc.win, js, 1300);
-      if (!twoRowHome(bsTwoRow) || !bsTwoRow.stable || bsTwoRow.rowStartsWithSep || bsTwoRow.rowEndsWithSep || bsTwoRow.brokenClusters) return fail('two-row toolbar after the language switch: ' + JSON.stringify(bsTwoRow));
-    }
-    let bsUsual = null;
-    if (layout) {
-      bsUsual = await usualWidthChecks(doc.win, js, wc, 'bs');
-      await js("window.__tekst.selectGroup('review')");
-      await settleAt(doc.win, js, 1300);
-      if (bsUsual.failures.length) return fail('usual width in Bosnian: ' + bsUsual.failures.join(' | '));
-    }
+    const tipBs = await tooltipOf(wc, js, '#zoom-in');
+    if (!(tipBs.name === 'Uvećaj' && tipBs.key === '⌘+' && Number(tipBs.opacity) === 1)) return fail('tooltip check (bs) failed: ' + JSON.stringify(tipBs));
+    if (!bsOk) return fail('Bosnian UI check failed: ' + JSON.stringify({ ui: { ...bs.ui, superdoc: bs.ui.superdoc.slice(0, 12) }, bsMenu, menu: bs.menu, title: bs.title, marker: bs.text.includes(MARKER), dirty: doc.dirty }));
+    // the primary menu after the rebuild in Bosnian (SuperDoc's toolbar was replaced; longer labels): same checks
+    const stripsBs = strips ? await stripChecks(doc.win, js, wc, 'bs') : null;
+    await js("window.__tekst.selectGroup('review')");
+    await settleAt(doc.win, js, 1300);
+    if (stripsBs && !stripsBs.ok) return fail('primary menu check (bs) failed: ' + stripsBs.report);
     const en = await switchTo('en');
-    const enOk = en.ui.saveAs === 'Save As…' && en.ui.superdoc.includes('Bold') && !en.ui.superdoc.includes('Podebljano') &&
+    const enOk = en.ui.file === 'File' && en.ui.superdoc.includes('Bold') && !en.ui.superdoc.includes('Podebljano') &&
       en.menu.file === 'File' && en.menu.edit === 'Edit' && en.menu.save === 'Save' && en.menu.settings === 'Settings…' &&
       en.menu.openRecent === 'Open Recent' && en.menu.clearRecent === 'Clear Menu' && en.menu.print === 'Print…' && en.menu.exportPdf === 'Export as PDF…' && en.menu.findReplace === 'Find and Replace…' &&
       en.text.includes(MARKER) && doc.dirty;
@@ -618,7 +522,7 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     if (!diagSettings.ok) return fail('diagnostics settings: ' + diagSettings.report);
     // In-app updater (shared update module) against a local update stub: the update window in en/bs, Download… /
     // Later / Skip This Version (no Install in an ad-hoc build), automatic prompt once per day, skip persisted, up to
-    // date, 503; then Settings ▸ Updates in en/bs (switch off -> no request, Check Now). The toolbar's report button.
+    // date, 503; then Settings ▸ Updates in en/bs (switch off -> no request, Check Now). The Help tab's buttons.
     const upd = await require('./generated/update-smoke')(updater, { setLanguage: switchTo, shot: supShot });
     let updSettings;
     try {
@@ -626,27 +530,23 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     } finally { await upd.restore(); }
     if (!upd.ok) return fail('update: ' + upd.report);
     if (!updSettings.ok) return fail('updates settings: ' + updSettings.report);
-    const reportBtn = await reportButtonCheck({ wc, js, support });
-    if (!reportBtn.ok) return fail('report button: ' + reportBtn.report);
+    const helpTab = await helpTabCheck({ wc, js, support });
+    if (!helpTab.ok) return fail('help tab: ' + helpTab.report);
     // 5. close prompt on a dirty window (dialog stubbed: first Cancel, then Don't Save)
+    const finalBehind = await stayedBehind(js); // after the shared About / support / update checks too (reported)
     const closePrompt = await closePromptCheck(doc, js, key);
     if (!closePrompt.ok) return fail('close prompt check failed: ' + JSON.stringify(closePrompt));
     await wait(300); // let late console errors arrive
     const size = fs.statSync(out).size;
-    const look = `look: data-app=${chrome.app}, --accent ${chrome.accent} (= --tekst), 8 icon-only buttons with aria-labels (Report a problem next to Settings); ` +
+    const look = `look: data-app=${chrome.app}, --accent ${chrome.accent} (= --tekst), filled File button, no quick-access icons; ` +
       `tooltip "${tipEn.name} ${tipEn.key}" -> "${tipBs.name} ${tipBs.key}" (opacity ${tipEn.opacity}/${tipBs.opacity}); ` +
-      (layout ? `panels at 1300px: primary ${JSON.stringify(layout.wide.filebar)} / groups card ${JSON.stringify(layout.wide.toolbar)} (right of it); ` +
-      `at 700px: primary ${JSON.stringify(layout.narrow.filebar)} / groups card ${JSON.stringify(layout.narrow.toolbar)} (below, overflow ${layout.narrow.sdOverflow}px, every group fits); ` +
-      `dropdown radius ${layout.dropdown.radius}; ` +
-      `toolbar rows: no row starts or ends with a separator, no cluster broken, data-multirow stable over 20 frames (4 groups x 1300/${layout.twoRow.map(t => t.w).join('/')}/700px); ` +
-      `two-line band ${layout.band.lo}-${layout.band.hi}px (Home two rows below ${layout.band.hi2}px): ` + layout.twoRow.map(t => `at ${t.w}px Home ${t.home.optionRows} rows, primary 2 lines ${t.home.filebar.r - t.home.filebar.l}px wide, top/bottom ${t.home.filebar.t}/${t.home.filebar.b} = ${t.home.options.t}/${t.home.options.b}`).join('; ') +
-      (bsTwoRow ? `; in Bosnian at ${bsTwoRow.w}px Home ${bsTwoRow.optionRows} rows, primary ${JSON.stringify(bsTwoRow.primaryLines)}` : '') + `; one line at 1300 and 700px (stacked); ` +
-      `at ${USUAL_WIDTH}px en ${JSON.stringify(layout.usual.res)} bs ${JSON.stringify(bsUsual && bsUsual.res)}; ` : 'layout checks skipped; ') +
+      (strips ? `primary menu en: ${strips.report} rows ${JSON.stringify(strips.rows)}; bs: ${stripsBs.report} rows ${JSON.stringify(stripsBs.rows)}; file menu: ${menuRes.report}; ` : 'layout checks skipped; ') +
+      `test focus: no Tekst window focused after typing, page focus ${behind.pageFocus}${finalBehind.ok ? '' : ' (at the end: ' + JSON.stringify(finalBehind) + ')'}; ` +
       `features: ${Object.keys(features.notes).length} checks ok (state kept across rebuild: group ${viewAfter.group}, zoom ${viewAfter.zoom}%, comments ${viewAfter.commentsPanel ? 'sidebar' : 'inline'}); PDF ${features.notes.pdfPages} pages -> ${pdfOut}; `;
     const summary = look + `opened ${path.basename(input)}, editor ready in ${tReady}ms; ${EXPECT.length} text probes visible (incl. header/footer); ` +
       `pages ${facts.pages}, images drawn ${facts.imgs}; typed "${MARKER}" via input events; title while dirty "${titleDirty}"; ` +
-      `bs UI: menu ${bs.menu.file}/${bs.menu.edit}/${bs.menu.saveAs}, toolbar "${bs.ui.saveAs}" + SuperDoc tooltips ${bs.ui.superdoc.join('/')}; back to en: ${en.menu.file}/${en.menu.edit}, "${en.ui.saveAs}"; ` +
-      `support: ${sup.report}; settings: ${diagSettings.report}; update: ${upd.report}; updates settings: ${updSettings.report}; report button: ${reportBtn.report}; ` +
+      `bs UI: menu ${bs.menu.file}/${bs.menu.edit}/${bs.menu.saveAs}, File "${bs.ui.file}", file menu "${bsMenu.labels}" + SuperDoc tooltips ${bs.ui.superdoc.join('/')}; back to en: ${en.menu.file}/${en.menu.edit}, "${en.ui.file}"; ` +
+      `support: ${sup.report}; settings: ${diagSettings.report}; update: ${upd.report}; updates settings: ${updSettings.report}; help tab: ${helpTab.report}; ` +
       `settings in temp profile; close prompt "${closePrompt.message}" (Cancel keeps window, Don't Save closes); saved ${size} bytes to ${out}; about: ${aboutRes.report}; blocked network requests ${doc.blocked.length}; renderer errors ${errors.length}`;
     const ok = errors.length === 0 && doc.blocked.length === 0 && !interactive.includes('FAIL') && features.ok;
     finish(ok, featureFailure + summary + interactive + (errors.length ? ' ' + JSON.stringify(errors) : '') + (doc.blocked.length ? ' ' + JSON.stringify(doc.blocked) : ''));
@@ -763,25 +663,45 @@ async function updateSettingsCheck({ wc, js, updater, switchTo, shot, stub }) {
   return { ok: !fails.length, report: notes.join('; ') + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
 }
 
-// The primary panel's "Report a problem or request a feature" button (next to Settings): tooltip text = the Help item,
-// a click opens the shared report window (counted as usage app.report).
-async function reportButtonCheck({ wc, js, support }) {
+// The Help tab (last tab): Report a problem / Request a feature (the shared report window), a separator, then
+// Check for updates… and About Tekst, as labelled buttons (.dk-labelbtn) with icons (report, idea, update, info). Real clicks: the report window and About
+// open (Check for Updates is wired through the shared 'update:check-now' and only its presence is checked here, so no
+// update request is made outside the update stub run).
+async function helpTabCheck({ wc, js, support }) {
   const fails = [];
-  const pos = await js(`(() => { const b = document.querySelector('#filebar [data-cmd=report]'); if (!b) return null; const r = b.getBoundingClientRect();
-    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), aria: b.getAttribute('aria-label'),
-      tip: document.querySelector('#tip-report span').textContent, cluster: [...b.closest('.dk-cluster').querySelectorAll('button')].map(x => x.dataset.cmd).join(',') }; })()`);
-  if (!pos) return { ok: false, report: 'no button' };
-  const want = support.t('menu.report');
-  if (pos.aria !== want || pos.tip !== want) fails.push(`label ${JSON.stringify(pos)} != ${want}`);
-  if (pos.cluster !== 'settings,report') fails.push('cluster ' + pos.cluster);
-  wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
-  wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
-  wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
-  let w = null;
-  for (let i = 0; i < 80 && !w; i++) { await wait(100); w = support.windows.feedback; }
-  if (!w) fails.push('report window not opened');
-  else { w.close(); for (let i = 0; i < 30 && support.windows.feedback; i++) await wait(100); }
-  return { ok: !fails.length, report: `"${pos.tip}" in [${pos.cluster}] opens the report window` + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
+  await js(`window.__tekst.selectGroup('help')`);
+  await wait(250);
+  const info = await js(`(() => { const g = document.getElementById('group-help'); if (g.hidden) return null;
+    return { clusters: [...g.querySelectorAll('.dk-cluster')].map(c => [...c.querySelectorAll('button')].map(b => b.id + ':' + b.className + ':' + b.innerText.trim() + ':' + !!b.querySelector('svg')).join(',')),
+      tab: document.getElementById('tab-help').textContent, last: [...document.querySelectorAll('#groups [role=tab]')].pop().id }; })()`);
+  if (!info) return { ok: false, report: 'no help group' };
+  const ids = info.clusters.map(c => c.split(',').map(x => x.split(':')[0]).join(','));
+  if (JSON.stringify(ids) !== '["btn-report-problem,btn-request-feature","btn-check-updates,btn-about"]') fails.push('buttons ' + JSON.stringify(info.clusters));
+  if (!info.clusters.join(',').split(',').every(x => x.split(':')[1] === 'dk-labelbtn' && x.split(':')[2])) fails.push('not labelled ' + JSON.stringify(info.clusters));
+  if (!info.clusters.join(',').split(',').every(x => x.split(':')[3] === 'true')) fails.push('missing icon ' + JSON.stringify(info.clusters));
+  if (info.last !== 'tab-help') fails.push('help is not the last tab');
+  const click = async (id) => {
+    const pos = await js(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
+    wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+  };
+  for (const id of ['btn-report-problem', 'btn-request-feature']) {
+    await click(id);
+    let w = null;
+    for (let i = 0; i < 80 && !w; i++) { await wait(100); w = support.windows.feedback; }
+    if (!w) fails.push(id + ': report window not opened');
+    else { w.close(); for (let i = 0; i < 30 && support.windows.feedback; i++) await wait(100); }
+  }
+  const { BrowserWindow } = require('electron');
+  const before = new Set(BrowserWindow.getAllWindows());
+  await click('btn-about');
+  let aboutWin = null;
+  for (let i = 0; i < 50 && !aboutWin; i++) { await wait(100); aboutWin = BrowserWindow.getAllWindows().find(w => !before.has(w) && !w.isDestroyed()); }
+  if (!aboutWin) fails.push('about window not opened');
+  else aboutWin.close();
+  await js(`window.__tekst.selectGroup('home')`);
+  return { ok: !fails.length, report: `"${info.tab}" [${ids.join(' | ')}]; report, request and About open` + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
 }
 
 async function closePromptCheck(doc, js, key) {
@@ -935,7 +855,7 @@ async function runSaveAllHost({ files, openPath, docs, createWindow, applySettin
         }
         if (!pos) return fail('no page in the untitled window');
         await wait(300);
-        wc.focus();
+        focusPage(wc); // keyboard focus for the page, without bringing the app to the front
         wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
         wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
         await wait(300);

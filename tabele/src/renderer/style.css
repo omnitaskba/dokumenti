@@ -17,30 +17,17 @@ button { font: inherit; color: inherit; cursor: default; }
 svg { flex: none; }
 
 /* ---------------------------------------------------------------- floating panels */
-#chrome { flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 12px; }
+#chrome { flex: none; display: flex; flex-direction: column; padding: 8px 12px 12px; }
 .panel { background: var(--surface-chrome); border-radius: var(--radius-lg); box-shadow: var(--shadow-panel); }
 
-#toolbar { flex: none; display: flex; align-items: center; column-gap: 2px; padding-left: 6px; padding-right: 6px; }
-#toolbar button { width: var(--size-iconbtn); height: var(--size-iconbtn); display: inline-flex; align-items: center; justify-content: center;
-  padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); }
-#toolbar button:hover { background: var(--surface-hover); }
-#toolbar button:active { background: var(--line); }
-#toolbar button.on { background: var(--accent-tint); color: var(--accent-strong); }
-#toolbar button:focus-visible, #options button:focus-visible, .gtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-#toolbar svg, #quickbar svg { width: var(--size-icon); height: var(--size-icon); fill: none; stroke: currentColor; stroke-width: 1.7;
+/* primary menu: shared generated/components.css (.dk-tabrow, .dk-filebtn, .dk-tabs, .dk-toolbar__options,
+   .dk-more, .dk-menu) and generated/toolbar.js (the strip's rows, .dk-eol, More), generated/filemenu.js (the File menu).
+   Keep #options free of padding-right, flex-wrap and align-content rules so the shared layout applies. */
+#options button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#quickbar svg { width: var(--size-icon); height: var(--size-icon); fill: none; stroke: currentColor; stroke-width: 1.7;
   stroke-linecap: round; stroke-linejoin: round; }
 /* clusters (shared .dk-cluster: separator after each cluster but the last); Tabele's button gap is 2px */
-#toolbar .dk-cluster, #options .dk-cluster { gap: 2px; }
-/* two-line chrome: shared generated/toolbar.js + components.css (.dk-toolbar[data-multirow], .dk-eol). Keep
-   #toolbar / #options free of row-gap, vertical padding, flex-wrap and align-content so the shared rules apply. */
-
-/* option groups: tabs sitting on the options card; wraps under the icon panel when narrow */
-#groupbar { flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column; }
-#grouptabs { display: flex; gap: 2px; padding-left: 12px; }
-.gtab { position: relative; z-index: 1; height: 30px; padding: 0 16px; border: 0; border-radius: 10px 10px 0 0; background: transparent;
-  color: var(--ink-muted); font-weight: 600; white-space: nowrap; }
-.gtab:hover { color: var(--ink); }
-.gtab.active { background: var(--surface-chrome); color: var(--accent-strong); }
+#options .dk-cluster { gap: 2px; }
 #options { min-height: calc(var(--size-iconbtn) + 12px); display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 10px; }
 #options button { display: inline-flex; align-items: center; gap: 7px; flex: none; height: var(--size-iconbtn); padding: 0 10px; border: 0;
   border-radius: var(--radius-md); background: transparent; color: var(--ink); white-space: nowrap; }
@@ -63,6 +50,15 @@ svg { flex: none; }
 #options .split > .split-main.ib { width: auto; padding: 0 4px 0 8px; }
 #options .split-main .ico { display: inline-flex; }
 #options button.on, #options .split > button.on { background: var(--accent-tint); color: var(--accent-strong); }
+/* Help tab: shared .dk-labelbtn (icon + text); the #options rules above outrank it, so give back its padding and icon */
+#options .dk-labelbtn { padding: 0 10px 0 8px; }
+#options .dk-labelbtn svg { width: var(--size-icon); height: var(--size-icon); stroke: currentColor; stroke-width: 1.7; }
+/* the shared More button (toolbar.js, when a tab needs more than three rows) sits in #options: the #options rules above
+   outrank its shared look, so give it back */
+#options .dk-more__btn { gap: 4px; height: 30px; padding: 0 8px 0 6px; border: 1px solid var(--line); background: var(--surface-content); font-weight: 600; }
+#options .dk-more__btn:hover, #options .dk-more__btn[aria-expanded=true] { background: var(--surface-hover); }
+#options .dk-more__btn svg { width: var(--size-icon); height: var(--size-icon); stroke: currentColor; stroke-width: 1.7; }
+#options .dk-more__btn svg:last-child { width: 12px; height: 12px; stroke: var(--ink-muted); stroke-width: 2.2; }
 #options .dd { gap: 6px; height: 30px; padding: 0 6px 0 10px; border: 1px solid var(--line); background: var(--surface-content); }
 #options .dd[data-menu=fontName] { width: 138px; }
 #options .dd[data-menu=numFmt] { width: 118px; }

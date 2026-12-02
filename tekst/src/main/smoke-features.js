@@ -51,6 +51,16 @@ function paintedTextPoint(needle, where = 'center', nth = 0) {
   })()`;
 }
 
+// Test input goes to one window's web contents only (sendInputEvent). Typed keys need the page to have keyboard focus,
+// but a test run must never bring the app to the front (the owner works on this Mac; typing went into the test
+// document): BrowserWindow.focusOnWebView() focuses the renderer widget without activating the app or ordering the
+// window front. Never wc.focus() or win.focus(): on macOS they activate the app.
+function focusPage(wc) {
+  const { BrowserWindow } = require('electron');
+  const win = BrowserWindow.fromWebContents(wc);
+  if (win && !win.isDestroyed()) win.focusOnWebView();
+}
+
 function makeDriver(wc, js, shot) {
   const click = async (x, y, { button = 'left', count = 1, pause = 250 } = {}) => {
     wc.sendInputEvent({ type: 'mouseMove', x, y });
@@ -139,18 +149,19 @@ async function featureChecks({ doc, wc, js, shot, marker, expectWords, pdfOut, c
   const step = async (name, fn) => {
     try { await fn(); } catch (e) { check(name, false, 'exception ' + (e && e.message || e)); }
   };
-  wc.focus();
+  // keyboard focus for the page only (never wc.focus(): on macOS it brings the app to the front; see smoke.js focusPage)
+  focusPage(wc);
 
-  // 1. option groups: four tabs, Home selected, real clicks switch them; one screenshot per group
+  // 1. option groups: five tabs, Type (id home) selected, real clicks switch them; one screenshot per group
   await step('groups', async () => {
     const tabs = await js("[...document.querySelectorAll('#groups [role=tab]')].map(t => ({ g: t.dataset.group, sel: t.getAttribute('aria-selected'), cls: t.className }))");
-    check('groups: four tabs in order, Home selected', JSON.stringify(tabs.map(t => t.g)) === '["home","insert","page","review"]' && tabs[0].sel === 'true' && tabs.every(t => /dk-tab/.test(t.cls)), tabs);
+    check('groups: five tabs in order, Type selected', JSON.stringify(tabs.map(t => t.g)) === '["home","insert","page","review","help"]' && tabs[0].sel === 'true' && tabs.every(t => /dk-tab/.test(t.cls)), tabs);
     const seen = {};
-    for (const g of ['insert', 'page', 'review', 'home']) {
+    for (const g of ['insert', 'page', 'review', 'help', 'home']) {
       await d.clickSel(`#tab-${g}`);
       await wait(250);
       seen[g] = await js(`(() => ({ sel: document.getElementById('tab-${g}').getAttribute('aria-selected'), shown: !document.getElementById('group-${g}').hidden,
-        others: [...document.querySelectorAll('#options > .group')].filter(x => !x.hidden).length, focusInEditor: window.__tekst.editorHasFocus() }))()`);
+        others: [...document.querySelectorAll('#bar > .group')].filter(x => !x.hidden).length, focusInEditor: window.__tekst.editorHasFocus() }))()`);
       await shot('group-' + g);
     }
     check('groups: clicking a tab shows only its group and keeps focus in the document',
@@ -384,13 +395,14 @@ async function featureChecks({ doc, wc, js, shot, marker, expectWords, pdfOut, c
     check('⌘= ⌘- zoom (110 → 100 → 125) and status label', !!z1 && !!z2 && !!z3 && label === '125%', { z1, z2, z3, label });
   });
 
-  // 12. Export as PDF through the toolbar button (file target preset instead of the save panel)
+  // 12. Export as PDF through the File menu (file target preset instead of the save panel)
   await step('pdf', async () => {
     fs.rmSync(pdfOut, { force: true });
     doc.smokePdfTarget = pdfOut;
     doc.lastPrint = null;
     const pagesNow = (await js('window.__tekst.counts()')).pages;
-    await d.clickSel('#filebar [data-cmd=exportPdf]');
+    await d.clickSel('#filebtn');
+    await d.clickSel('.dk-menu [data-id=exportPdf]');
     const r = await d.until(() => doc.lastPrint, 60000, 250);
     check('Export as PDF', !!r && r.ok && fs.existsSync(pdfOut) && r.pages === pagesNow, { r, pagesNow });
     notes.pdfPages = r && r.pages;
@@ -398,4 +410,4 @@ async function featureChecks({ doc, wc, js, shot, marker, expectWords, pdfOut, c
   return { ok: failures.length === 0, failures, notes };
 }
 
-module.exports = { featureChecks, makeDriver, paintedTextPoint };
+module.exports = { featureChecks, makeDriver, paintedTextPoint, focusPage };

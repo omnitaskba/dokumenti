@@ -1,7 +1,7 @@
 'use strict';
 // Copies the shared Dokumenti look (../dokumenti-ui: tokens.css = CSS variables, components.css = dk-
-// classes, icons/icons.js = the suite's icon pack, global DokumentiIcons; toolbar.js = the two-line toolbar
-// layout, global DokumentiToolbar; about/about.html + about.js = the About window; support/support.html, support.js,
+// classes, icons/icons.js = the suite's icon pack, global DokumentiIcons; toolbar.js = the primary menu's strip
+// layout, global DokumentiToolbar; filemenu.js = the File button's dropdown, global DokumentiFileMenu; about/about.html + about.js = the About window; support/support.html, support.js,
 // support-settings.js = the report form, the diagnostics prompt and the Settings section) into src/renderer/generated/, and
 // about/about-main.js + about-preload.js (its main-process side) into src/main/generated/. Run by scripts/bundle.js (so by `npm start`, `npm run bundle`
 // and `npm run build`). The copies are GENERATED: never edit them here; change dokumenti-ui and re-run
@@ -13,7 +13,7 @@ const root = path.join(__dirname, '..');
 const SOURCE = path.join(root, '..', 'dokumenti-ui');
 const TARGET = path.join(root, 'src', 'renderer', 'generated');
 // paths inside ../dokumenti-ui; each is copied to generated/<basename>
-const FILES = ['tokens.css', 'components.css', 'icons/icons.js', 'toolbar.js', 'about/about.html', 'about/about.js',
+const FILES = ['tokens.css', 'components.css', 'icons/icons.js', 'toolbar.js', 'filemenu.js', 'about/about.html', 'about/about.js',
   'support/support.html', 'support/support.js', 'support/support-settings.js',
   'update/update.html', 'update/update.js', 'update/update-settings.js'];
 const copyName = f => path.basename(f);

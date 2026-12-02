@@ -23,7 +23,8 @@
 // primary display); an open one is brought there instead of opening another.
 //   updater.refresh()         after a language change
 // The app's Settings window talks to it through its own invoke bridge (channels update:settings:*, see update-settings.js).
-// Network: main-process fetch with only app, version, platform and arch in the URL; never in test mode unless
+// Network: main-process fetch with only app, version, platform and arch in the URL, plus the anonymous count flags
+// first=1 / daily=1 (update-core countFlags: once per copy, once per UTC day; no identifier); never in test mode unless
 // DOKUMENTI_SERVER points at a local stub. macOS installs through Electron's autoUpdater (Squirrel.Mac), which only works
 // in a packaged app signed with a Developer ID; anything else gets "Download…" only. Windows downloads the setup .exe
 // (sha256 required) and runs it after saving and quitting.
@@ -53,6 +54,7 @@ module.exports = function createUpdater(opts) {
   const platform = opts.platform || process.platform;
   const current = () => electronApp.getVersion();
   const allowNet = () => server.networkAllowed({ testMode, env });
+  const clock = () => (typeof opts.clock === 'function' ? opts.clock() : Date.now()); // injectable for tests
   const rendererDir = path.join(__dirname, '..', '..', 'renderer', 'generated');
   const preload = path.join(__dirname, 'update-preload.js');
   const windows = { update: null };
@@ -92,14 +94,20 @@ module.exports = function createUpdater(opts) {
     return true;
   }
 
-  // ---- the check
-  async function fetchCheck() {
+  // ---- the check (automatic or manual). The count flags go only on this request (never on the Squirrel feed) and are
+  // marked as sent only after a valid answer; a failed check sends them again next time.
+  async function fetchCheck(now = clock()) {
     if (!allowNet()) return { ok: false, reason: 'unavailable' };
+    const count = core.countFlags(getState(), now);
     let url;
-    try { url = core.checkUrl({ app: appId, version: current(), platform, arch: process.arch }, env); } catch (e) { return { ok: false, reason: 'invalid' }; }
+    try { url = core.checkUrl({ app: appId, version: current(), platform, arch: process.arch, count }, env); } catch (e) { return { ok: false, reason: 'invalid' }; }
     requests.push(url);
     const r = await server.request('GET', url, undefined, { timeoutMs: 15000 });
-    return core.parseResponse(r, { app: appId, current: current(), platform }, env);
+    const res = core.parseResponse(r, { app: appId, current: current(), platform }, env);
+    if (res.ok && (count.first || count.daily)) {
+      try { setState({ counted: core.countedAfter(getState(), now) }); } catch (e) { /* settings not writable: sent again next time */ }
+    }
+    return res;
   }
 
   function dispatch(ev) {
@@ -149,11 +157,11 @@ module.exports = function createUpdater(opts) {
 
   // An automatic check: silent unless there is an update the user has not skipped or seen today.
   let autoRunning = false;
-  async function autoCheck({ now = Date.now() } = {}) {
+  async function autoCheck({ now = clock() } = {}) {
     if (!getState().auto || !allowNet() || autoRunning || busy) return { shown: false, reason: 'off' };
     autoRunning = true;
     try {
-      const res = await fetchCheck();
+      const res = await fetchCheck(now);
       if (!res.ok || !res.update) return { shown: false, reason: res.ok ? 'uptodate' : res.reason };
       if (!core.shouldPrompt(getState(), res.latest, now)) return { shown: false, reason: 'policy' };
       const w = windows.update;

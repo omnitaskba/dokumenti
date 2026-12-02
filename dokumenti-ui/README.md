@@ -4,27 +4,81 @@ Shared look for the Dokumenti apps (Tabele, Tekst, Prezentacije).
 
 - `tokens.json` — the source of truth for colours (light and dark), type, spacing, radii, shadows and sizes.
 - `tokens.css` — generated from it (`python3 build-tokens.py`). Light values on `:root`; dark values apply only under `[data-theme="dark"]`, which no app sets yet.
-- `components.css` — the shared components (`dk-` classes): window, panels, toolbar, icon button, tooltip, group tabs, option button, quick bar, button, field.
-- `toolbar.js` — the two-line toolbar layout (global `DokumentiToolbar`); see below.
+- `components.css` — the shared components (`dk-` classes): window, panels, primary menu (tab row, File button, menu strip, More), file menu, icon button, label button (`.dk-labelbtn`: icon + text, same states as the icon button), tooltip, group tabs, option button, quick bar, button, field.
+- `toolbar.js` — the primary menu's strip layout (global `DokumentiToolbar`); `filemenu.js` — the File button's dropdown (global `DokumentiFileMenu`); see below. Tests: `node toolbar.test.js`.
 
 Each app sets `data-app` on its root element to pick its accent: none for Tabele (emerald), `tekst` (indigo), `prezentacije` (plum), `skripta` (terracotta). Apps copy these files in at build time; do not edit the copies.
 
 The browsable style guide with previews and usage rules is the "Dokumenti" design system artifact.
 
-## Toolbar layout (`toolbar.js`, end of `components.css`)
+## Toolbar: file menu and primary menu (`filemenu.js`, `toolbar.js`, `components.css`)
 
-Markup: `.dk-toolbar` > `.dk-toolbar__primary` (clusters) + `.dk-toolbar__groups` (tabs, then the card with the options row `.dk-toolbar__options`; several may exist, hidden ones are skipped). Controls sit in `.dk-cluster` runs; the separator is the cluster's `::after`, so a wrapped row never starts with one.
+Two parts. The **file menu** is the dropdown of the filled File / Datoteka button that starts the tab row. The
+**primary menu** is the tab row (tabs, Help last) plus the **menu strip** (options card) the tabs are attached to; the
+strip shows the selected tab's controls. There is no separate file panel any more: file actions are in the file menu,
+editing actions (undo, redo, bold, …) in the strip (the first tab's, undo / redo first).
 
-`const layout = DokumentiToolbar.attach(toolbarEl, {primary, groups, options, otherGroups})` (each optional: element, selector or function; defaults are the classes above; `otherGroups(measure)` calls `measure(el)` for each group that is not shown, with `el` laid out with that group's content — needed only by an app that renders just the shown group, otherwise the toolbar's other options elements are measured). Call `layout.refresh()` after a group switch or relabelling; everything else (resize, fonts, a group re-rendered or a third-party toolbar rebuilt) is picked up by ResizeObserver / MutationObserver in the next frame. A hidden or not-yet-built toolbar is skipped. It owns:
+Markup:
 
-- The layout is decided from ALL groups at once, so switching the tab never moves or resizes the panels, the tabs, the card or the content below (`DokumentiToolbar.decide()` is the rule as a pure function).
-- `data-multirow` on `.dk-toolbar`: set while any group's options need more than one row beside a ONE-line primary panel and the groups sit beside it (they wrap below when narrower than their flex-basis, 560px). Width-only inputs, so it cannot flip itself back.
-- two-line mode: line 1 = first cluster, line 2 = the rest; the panel's width = its widest line, its height = the options card (inline styles), so tops and bottoms match.
-- the options' `min-height` (inline): the tallest group at the current width, at least the panel's two-line height in two-line mode; rows sit at the top of the card, level with the panel's first line.
-- `data-stacked` on `.dk-toolbar` while the groups are wrapped below the primary panel (no shared rule uses it; an app may restyle the stacked layout with it, e.g. Tekst puts its tabs beside the panel).
-- `.dk-eol` on every cluster (primary panel and visible options) that ends a visual row: its separator becomes transparent but keeps its width.
+```html
+<div class="dk-toolbar">                                   <!-- column: tab row, then strip -->
+  <div class="dk-tabrow">
+    <button class="dk-filebtn" type="button"><span data-dk-icon="file"></span><span>File</span><span class="dk-filebtn__chev" data-dk-icon="chevron-down"></span></button>
+    <div class="dk-tabs" role="tablist"><button class="dk-tab" role="tab" aria-selected="true">Home</button>…</div>
+  </div>
+  <div class="dk-panel dk-toolbar__options" role="toolbar">     <!-- the strip: one .dk-cluster per group -->
+    <span class="dk-cluster" data-dk-drop="2">…</span> …
+  </div>
+</div>
+```
 
-Apps must not override `flex-wrap`, `row-gap`, `padding-top/bottom`, `order` or `::after` of the primary panel, or `align-content` of the options, with `#id` rules (they outrank the shared ones); use `column-gap` and `padding-left/right` instead.
+The tab row holds only the File button and the tabs, and never changes with the selected tab; the tabs scroll sideways
+(no scrollbar) when the row is too narrow and never cover the File button. File actions live only in the file menu
+(and their keyboard shortcuts); there are no quick-access icons. Keep the selected tab scrolled into view after a
+switch (the app does it; see Tabele `renderGroups`).
+
+**File menu** — `const fm = DokumentiFileMenu.attach(fileButton, { items, t, onSelect, icon?, shortcutLabel?, returnFocus?, ariaLabel? })`
+
+- `items`: array or function returning `{ id (or cmd), icon, labelKey (or label), shortcut?, disabled? (boolean or
+  function), separatorBefore? }` in order: New, Open…, Save, Save as… | Print…, Export… | Settings…. Every action the app's
+  old file panel had must be here or in the strip. `shortcut` in macOS glyphs; `shortcutLabel(s)` converts for display
+  (Windows `Ctrl+…`). `t(labelKey)` translates; `onSelect(id, item)` runs after the menu closed and focus is back.
+- Sets `aria-haspopup="menu"`, `aria-expanded`, `aria-controls` on the button; builds `.dk-menu[role=menu]` with
+  `.dk-menu__item[role=menuitem]` (icon, label, `<kbd>`), `.dk-menu__sep` between groups, appended to `<body>`
+  (position fixed, kept inside the window, scrolls when the window is short), rebuilt on every open (so labels and
+  `disabled` are current). Disabled items: `aria-disabled="true"`, dimmed, skipped by the arrows, not activatable.
+- Keys: Enter / Space / ArrowDown on the button open it with the first item focused (ArrowUp: last); a click opens it
+  with the menu focused (arrows then start at the first / last item). ArrowUp / ArrowDown (wrapping), Home / End,
+  Enter / Space activate, Escape or Tab close and focus the File button; a click outside, a window blur or resize close
+  it. The button's mousedown is prevented, so a mouse user's focus (a grid, an editor) is restored after a choice.
+- `fm.open({ focus })`, `fm.close()`, `fm.isOpen`, `fm.element`, `fm.refresh()` (after a language change, when open),
+  `fm.destroy()`. Pure helpers (unit-tested): `normalize(items, t)`, `nextIndex(items, from, dir)`, `place(...)`.
+
+**Menu strip** — `const layout = DokumentiToolbar.attach(stripEl, { maxRows = 3, moreLabel, icon?, keepOpen? })`
+
+- The strip's height may differ per tab: one, two or three rows. Groups (`.dk-cluster`, or any child element) never
+  split across rows. Rows are balanced: the strip is filled at the narrowest width that still needs the same number of
+  rows (toolbar.js narrows the content box with an inline `padding-right`), so no row holds a lone stray group that
+  could move down. A tab that would need a fourth row at this width puts its lowest-priority groups (`data-dk-drop="n"`,
+  higher leaves first; none = 0; ties: the later group) into a labelled **More** button at the end of the last row
+  (`moreLabel`: string or function, e.g. `() => t('toolbar.more')` = More / Više). The groups are moved into its popover
+  (`.dk-more__pop`, inside the strip, so delegated listeners still work; a comment marks their place) and back on the
+  next evaluation. `keepOpen`: selector of the app's popovers that may open from a control inside More without closing
+  it (default `[role=menu], [role=listbox], [role=dialog]`).
+- Stable: the decision uses only the strip's width and the groups' widths (never its own output), so one tab at one
+  width always gets one layout and applying it cannot flip it back. The File button, the tab row and the strip's top do
+  not move on a tab switch; the strip's bottom (and everything below it) does. Apps must re-lay out what is below on a
+  size change (Tabele: a ResizeObserver on the grid's scroller redraws the cells and re-places its quick bar).
+- Writes: inline `padding-right` on the strip (only while it wraps), `data-rows="n"`, `data-more` while groups are in
+  More, `.dk-eol` on each group that ends a visual row (its separator turns transparent, keeps its width), the More
+  element. Re-evaluated on resize, size and content changes (ResizeObserver / MutationObserver) and font loading, in the
+  next frame; call `layout.refresh()` right after rendering another tab or relabelling. `layout.rows`, `layout.hidden`,
+  `layout.moreOpen`, `layout.closeMore()` (call it before re-rendering the strip), `layout.destroy()`.
+- `DokumentiToolbar.plan({ items: [{ w, sep, drop }], gap, available, maxRows, moreWidth })` is the decision as a pure
+  function (`rows`, `hidden`, `width`); `greedy(items, width, gap)` is a plain flex wrap. Tests: `node toolbar.test.js`.
+- Apps must not set `padding-right`, `flex-wrap` or `align-content` on the strip with `#id` rules that outrank the
+  inline style / shared rules, and an app's `#strip button` / `#strip svg` rules also hit `.dk-more__btn`: restyle it
+  (Tabele `style.css` shows how).
 
 ## Release builds (`scripts/release.js`), notices (`scripts/notices.js`)
 
@@ -76,7 +130,7 @@ One icon set for every Dokumenti app: 24×24 grid, outline only, round caps and 
 - script: `DokumentiIcons.svg('bold', {label, size, className, swatch, standalone})` → `<svg class="dk-icon" viewBox="0 0 24 24" aria-hidden="true">…`. With `label` it is `role="img"` + `aria-label` instead (for icons that carry meaning on their own; icon buttons usually put the name on the button). `swatch: css` adds the colour bar for `text-color`, `highlight`, `fill-color` (their glyphs stay above y=17 for it). `standalone: true` inlines the stroke style for hosts whose CSS would otherwise fill the outlines (SuperDoc's toolbar). `has(name)`, `names()`, `info(name)` → `{source, tags}`.
 - sprite: `<svg class="dk-icon"><use href="sprite.svg#dk-bold"/></svg>`.
 
-Unknown names throw in Node; in the browser they render a dashed placeholder box and warn once in the console. CSS: `.dk-icon` (19px, stroke style), `.dk-icon--sm` (16px); inside `.dk-iconbtn` and `.dk-option` the component rules size and colour the icon.
+Unknown names throw in Node; in the browser they render a dashed placeholder box and warn once in the console. CSS: `.dk-icon` (19px, stroke style), `.dk-icon--sm` (16px); inside `.dk-iconbtn`, `.dk-labelbtn` and `.dk-option` the component rules size and colour the icon.
 
 **Rules.**
 
@@ -116,7 +170,11 @@ when the app can update itself), "Download…" (the release's installer in the b
 `https://github.com/omnitaskba/dokumenti/releases/…`), "Later", "Skip This Version" (stored; a manual check still shows
 it). An automatic prompt appears at most once per version per day; network errors, 5xx, 429 and malformed answers of an
 automatic check are silent. Server: `GET /api/updates/<app>?version&platform&arch` (`dokumenti/server/API.md` §4, §5);
-only those four values are sent, nothing is stored.
+only those four values are sent, plus two anonymous count flags: `first=1` until one check has been answered (a new
+install) and `daily=1` on the first answered check of each UTC day (an active install). `update-core.js` `countFlags` /
+`countedAfter` decide them from the settings state `counted: { first, day }`; a failed check changes nothing, so the
+flag goes again next time. The Squirrel feed never carries them. No identifier is sent or stored; the server keeps only
+daily totals per app, version, platform and arch.
 
 - macOS (`auto.kind: 'squirrel-mac'`): Electron's built-in `autoUpdater` (Squirrel.Mac) with the server's feed; only in
   a packaged app signed with the team's Developer ID (`codesign -dv` → `Authority=Developer ID Application: … (22FX9VSZ3M)`),
@@ -177,5 +235,9 @@ only those four values are sent, nothing is stored.
 5. Smoke: `const upd = await require('./generated/update-smoke')(updater, { setLanguage, shot })`, then the app's own
    Settings check (it may use `upd.stub`), then `await upd.restore()`.
 
-The toolbar's "Report a problem or request a feature" button (icon `report`) invokes `support:open-feedback` (handled by
-`support-main.js`); count it in the renderer as usage `app.report`.
+The report form opens from the renderer with `invoke('support:open-feedback', type?)` (handled by `support-main.js`;
+main process: `support.openFeedback(win, { type })`). `type` is `'problem'` or `'request'` (`feedback-core.js` `TYPES`)
+and preselects that kind, also in an already open form; without it the form keeps its own. A Help tab in the options
+card holds "Report a problem" (icon `report`, type `problem`) and "Request a feature" (icon `idea`, type `request`) as
+`.dk-labelbtn` buttons (icon + visible text), then "Check for updates…" (icon `update`) and "About" (icon `info`); count them as usage `app.report` /
+`app.request-feature`.

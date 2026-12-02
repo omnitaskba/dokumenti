@@ -25,7 +25,7 @@ module.exports = async function updateSmoke(updater, { setLanguage, shot = async
   const prevServer = process.env.DOKUMENTI_SERVER;
   process.env.DOKUMENTI_SERVER = stub.base;
   const before = updater.settingsState();
-  updater.setSettings({ auto: true, skipped: null, prompted: null });
+  updater.setSettings({ auto: true, skipped: null, prompted: null, counted: { first: false, day: null } });
   const js = (w, code) => w.webContents.executeJavaScript(code);
   const win = () => updater.windows.update && !updater.windows.update.isDestroyed() ? updater.windows.update : null;
   const viewIs = async view => { const w = win(); return w && !w.webContents.isLoading() && (await js(w, `document.body.dataset.ready === "1" && document.getElementById('root').dataset.view`)) === view && w; };
@@ -155,10 +155,16 @@ module.exports = async function updateSmoke(updater, { setLanguage, shot = async
     r = await updater.autoCheck({ now: t0 + 100 * 3600 * 1000 });
     if (r.shown || stub.requests.length !== n) fails.push('a request while switched off');
     updater.setSettings({ auto: true });
-    // only app, version, platform, arch were ever sent
-    const extra = stub.requests.filter(q => Object.keys(q.query).some(k => !['version', 'platform', 'arch'].includes(k)));
+    // only app, version, platform, arch (+ the anonymous count flags on checks, value 1) were ever sent
+    const checks = stub.requests.filter(q => !q.path.endsWith('/squirrel'));
+    const extra = stub.requests.filter(q => Object.keys(q.query).some(k => !['version', 'platform', 'arch', ...(q.path.endsWith('/squirrel') ? [] : ['first', 'daily'])].includes(k)) ||
+      ['first', 'daily'].some(k => k in q.query && q.query[k] !== '1'));
     if (extra.length) fails.push('unexpected query ' + JSON.stringify(extra[0]));
-    notes.push(`switched off -> no request; ${stub.requests.length} requests to the stub, query version/platform/arch only`);
+    // counting: the first check carries first=1 and daily=1; first=1 never again once answered
+    if (!checks.length || checks[0].query.first !== '1' || checks[0].query.daily !== '1') fails.push('first check without first=1&daily=1 ' + JSON.stringify(checks[0]));
+    if (checks.filter(q => q.query.first === '1').length !== 1) fails.push(`first=1 sent ${checks.filter(q => q.query.first === '1').length} times`);
+    if (!updater.settingsState().counted || updater.settingsState().counted.first !== true) fails.push('counted.first not stored ' + JSON.stringify(updater.settingsState().counted));
+    notes.push(`switched off -> no request; ${stub.requests.length} requests to the stub, query version/platform/arch (+ first=1 once, daily=1 ${checks.filter(q => q.query.daily === '1').length}x) only`);
   } catch (e) {
     fails.push('exception ' + (e && e.stack || e));
   } finally {

@@ -30,13 +30,21 @@ Windows x64 test builds are made from the same source (see *Windows* below).
   groups, menus, shortcuts, context menus, the bar) and stored debounced in settings.json
   (`commandUsage`); the order (`src/core/quickbar.js`, ties by the initial order) is only recomputed
   when the selection changes. Hidden while editing, scrolling, a popover/context menu is open, the
-  window is inactive, or after Escape (until the selection changes). It never takes keyboard focus.
+  window is inactive, or after Escape or its × button (last on the bar; until the selection changes). It never takes keyboard focus.
   Off switch: Settings → *Show quick options on selection* / View → *Show Quick Options on Selection*
   (`quickBar` in settings.json).
-- **Option groups**: tabs on top of the options card; each tab shows its group's options. Groups are the
+- **File menu**: the filled *File / Datoteka* button at the start of the tab row opens it (shared
+  `generated/filemenu.js`): New, Open…, Save, Save As… (also CSV) | Print…, Export as PDF… | Settings…, with icons and
+  shortcuts; mouse and keyboard (Enter / Space / ↓ open, arrows, Home / End, Escape back to the button). The tab row
+  holds only the File button and the tabs (no quick-access icons): every file action is in the File menu and on its
+  shortcut.
+- **Option groups** (the primary menu): tabs on top of the menu strip (options card); each tab shows its group's options. Groups are the
   `OPTION_GROUPS` array in `src/renderer/app.js`; an option's `type` (`button` by default, or `color`)
   picks its renderer in `OPTION_TYPES`.
-  - **Home / Početna** (first, selected at start): font (workbook fonts + installed common fonts) and size
+  - **Help / Pomoć** (always the last tab; labelled buttons, shared `.dk-labelbtn`): *Report a problem* and *Request a
+    feature* (the shared report form with type `problem` / `request` preselected), then *Check for updates…* (the
+    updater's manual check, as in the native menu) and *About Tabele*. The file menu has no report item.
+  - **Home / Početna** (first, selected at start): undo / redo, font (workbook fonts + installed common fonts) and size
     (list or type-in), underline (⌘U), strikethrough (⇧⌘X), align left/centre/right (⌘L/⌘E/⌘R), top/middle/bottom,
     wrap text, Merge & centre split button (merge, unmerge; warns when values would be dropped), number format
     (General, Number `0.00`, Currency, Percent `0.00%`, Short/Long date, Time `hh:mm`, Text `@`; real Excel codes,
@@ -94,10 +102,11 @@ Windows x64 test builds are made from the same source (see *Windows* below).
   styles, borders, merges, widths/heights, hidden rows/columns omitted; paginated here so rows are never cut and a frozen top row
   repeats on every page), printed or saved via Chromium's `printToPDF`. **Save As** offers CSV UTF-8 (active sheet, BOM, `;` in
   Bosnian / `,` in English, CRLF; one notice per document); the document then stays on the .csv and ⌘S rewrites it.
-- **Two-line chrome**: option groups are built from shared `.dk-cluster`s (the separator belongs to the end of a cluster, so a
-  wrapped row never starts with one; a cluster that ends a row hides its separator). When the options would need a second row
-  beside a one-line primary panel, `#chrome` gets `data-multirow` and the primary panel takes two lines (file cluster above);
-  decided from the options' natural width, so there is no feedback loop. Stacked (narrow window): one line again.
+- **Menu strip rows** (shared `generated/toolbar.js`): option groups are built from shared `.dk-cluster`s (the separator belongs
+  to the end of a cluster, so a wrapped row never starts with one; a cluster that ends a row hides its separator). The strip's
+  height follows the selected tab: one to three balanced rows, a group never splits; beyond three rows the lowest-priority
+  groups (Home: `drop` in `OPTION_GROUPS`) go into a *More / Više* button. The File button and the tab row never move; the
+  sheet below follows the strip (a ResizeObserver redraws the grid and re-places the quick bar).
 - **Fill handle**: the square at the selection's bottom-right; drag down/up/right/left to fill (one undo step):
   numbers from 2+ cells continue (least-squares step), a single number is copied, dates step by days (or the
   detected day/month step), "Item 1" → "Item 2", day/month names in English and Bosnian (case kept), formulas
@@ -136,7 +145,7 @@ npm run release   # signed + notarised dist/Tabele-<version>-arm64.dmg (see Rele
 node scripts/build.js --install   # build + install to /Applications/Tabele.app (see below)
 npm run smoke     # packaged app: edit/recalc/save, auto-fit, colours, chrome layout, tooltips, language switch,
                   # quick bar, Home group / borders / merge / fill handle / formula point mode / AutoSum / status bar,
-                  # two-line chrome at 1400/1000/640 px, Data/View/File features (sort, filter, find/replace, freeze,
+                  # primary menu per tab at 1200/830/620 px, File menu, Data/View/File features (sort, filter, find/replace, freeze,
                   # zoom, hide/unhide, wrap growth, PDF export, Save As CSV),
                   # save-all, exit
 npm run sample    # regenerate sample.xlsx
@@ -147,11 +156,12 @@ The smoke test is `Tabele.app/Contents/MacOS/Tabele --smoke-test <file.xlsx>`; i
 `SMOKE OK: …` and exits 0. It runs with a temporary userData directory, so your settings are never
 touched. Besides the edit/recalculate/save check it runs *Auto-fit all columns* (reports widths
 before/after and after save + re-read) and switches the language to Bosnian and back through the
-real Settings window, checking toolbar aria-labels, the styled tooltip (also switching language while it
-is shown), group and native menu labels. It checks the icon-only primary panel and the groups card
-beside it at 1200 px / below it at 640 px, and the quick bar (above a cell, flipped below on row 1,
+real Settings window, checking aria-labels, the styled tooltip (the status bar's Zoom in) (also switching language while it
+is shown), group, File menu and native menu labels. It checks the tab row (File button and tabs only, at 1200 / 830 /
+620 / 560 px), the File menu by mouse and keyboard, the strip per tab (rows, no split group, the tab row and the strip's
+top never move, the sheet follows; screenshots to TABELE_TOOLBAR_SHOTS), and the quick bar (above a cell, flipped below on row 1,
 hidden while editing, Bold from the bar keeps grid focus, Copy moves earlier after repeated use,
-Escape, the setting). It drives the Design group
+Escape, the × button, the setting). It drives the Design group
 with real mouse/key events sent to its own webContents (select B5:E6, background + text colour from
 the palette, Escape/outside click, main button, menu reset + undo; checks computed cell styles, then
 the saved file), and sends `--save-all-and-quit` from a second process to itself (dirty .xlsx with an

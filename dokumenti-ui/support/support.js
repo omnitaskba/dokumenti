@@ -180,6 +180,7 @@
     document.documentElement.lang = info.lang;
     if (view === 'feedback') {
       if (info.draft && !form.title && !form.description) Object.assign(form, info.draft);
+      if (info.type) { form.type = info.type; api.draft({ ...form }); } // asked for by openFeedback(…, { type })
       renderFeedback();
     } else renderConsent();
     document.body.dataset.ready = '1';

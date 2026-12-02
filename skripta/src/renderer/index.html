@@ -13,63 +13,24 @@
 </head>
 <body>
   <!-- Icons come by name from the Dokumenti icon pack (generated/icons.js, attribute data-dk-icon). -->
+  <!-- Primary menu (shared dokumenti-ui: components.css .dk-toolbar / .dk-tabrow, generated/toolbar.js, generated/filemenu.js):
+       the tab row (filled File button = the file menu, the tabs) above the menu strip the tabs are
+       attached to. The strip holds the selected tab's groups; its height follows the tab (1-3 rows, then More). -->
   <header id="bar" class="dk-toolbar">
-    <div id="filebar" class="dk-panel dk-toolbar__primary" role="toolbar">
-      <span class="dk-cluster">
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="new" data-dk-icon="new" data-i18n-label="toolbar.new" aria-describedby="tip-new"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-new"><span data-i18n="toolbar.new">New</span><kbd>⌘N</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="open" data-dk-icon="open" data-i18n-label="toolbar.open" aria-describedby="tip-open"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-open"><span data-i18n="toolbar.open">Open…</span><kbd>⌘O</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="save" data-dk-icon="save" data-i18n-label="toolbar.save" aria-describedby="tip-save"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-save"><span data-i18n="toolbar.save">Save</span><kbd>⌘S</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="saveAs" data-dk-icon="save-as" data-i18n-label="toolbar.saveAs" aria-describedby="tip-saveAs"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-saveAs"><span data-i18n="toolbar.saveAs">Save As…</span><kbd>⇧⌘S</kbd></span>
-        </span>
-      </span>
-      <span class="dk-cluster">
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="print" data-dk-icon="print" data-i18n-label="toolbar.print" aria-describedby="tip-print"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-print"><span data-i18n="toolbar.print">Print…</span><kbd>⌘P</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="exportPdf" data-dk-icon="export-pdf" data-i18n-label="toolbar.exportPdf" aria-describedby="tip-exportPdf"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-exportPdf"><span data-i18n="toolbar.exportPdf">Export as PDF…</span><kbd>⇧⌘E</kbd></span>
-        </span>
-      </span>
-      <span class="dk-cluster">
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="settings" data-dk-icon="settings" data-i18n-label="toolbar.settings" aria-describedby="tip-settings"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-settings"><span data-i18n="toolbar.settings">Settings</span><kbd>⌘,</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="report" data-dk-icon="report" data-i18n-label="toolbar.report" aria-describedby="tip-report"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-report"><span data-i18n="toolbar.report">Report a problem or request a feature…</span></span>
-        </span>
-      </span>
-    </div>
-    <div id="groups" class="dk-toolbar__groups">
-      <div class="dk-tabs" role="tablist" data-i18n-label="group.label">
-        <button type="button" class="dk-tab" role="tab" id="tab-home" data-group="home" aria-controls="group-home" aria-selected="true" data-i18n="group.home">Home</button>
-        <button type="button" class="dk-tab" role="tab" id="tab-insert" data-group="insert" aria-controls="group-insert" aria-selected="false" tabindex="-1" data-i18n="group.insert">Insert</button>
-        <button type="button" class="dk-tab" role="tab" id="tab-page" data-group="page" aria-controls="group-page" aria-selected="false" tabindex="-1" data-i18n="group.page">Page</button>
-        <button type="button" class="dk-tab" role="tab" id="tab-review" data-group="review" aria-controls="group-review" aria-selected="false" tabindex="-1" data-i18n="group.review">Review</button>
-      </div>
-      <div id="options" class="dk-panel">
-        <!-- filled in by app.js -->
-        <div class="dk-toolbar__options group" id="group-home" role="tabpanel" aria-labelledby="tab-home"></div>
-        <div class="dk-toolbar__options group" id="group-insert" role="tabpanel" aria-labelledby="tab-insert" hidden></div>
-        <div class="dk-toolbar__options group" id="group-page" role="tabpanel" aria-labelledby="tab-page" hidden></div>
-        <div class="dk-toolbar__options group" id="group-review" role="tabpanel" aria-labelledby="tab-review" hidden></div>
+    <div id="tabrow" class="dk-tabrow">
+      <button type="button" id="filebtn" class="dk-filebtn"><span data-dk-icon="file"></span><span data-i18n="menu.file">File</span><span class="dk-filebtn__chev" data-dk-icon="chevron-down"></span></button>
+      <div id="grouptabs" class="dk-tabs" role="tablist" data-i18n-label="group.label">
+        <button type="button" class="dk-tab" role="tab" id="tab-home" data-group="home" aria-controls="options" aria-selected="true" data-i18n="group.home">Home</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-insert" data-group="insert" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.insert">Insert</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-page" data-group="page" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.page">Page</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-review" data-group="review" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.review">Review</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-help" data-group="help" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.help">Help</button>
       </div>
     </div>
+    <!-- the menu strip: the selected tab's groups (.dk-cluster), filled by app.js; the other tabs' groups wait in #strip-store -->
+    <div id="options" class="dk-panel dk-toolbar__options" role="toolbar" aria-labelledby="tab-home"></div>
   </header>
+  <div id="strip-store" hidden></div>
   <div id="findbar" class="dk-panel" role="search" hidden>
     <div class="row">
       <input id="find-input" class="dk-input" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="find.find">
@@ -173,6 +134,7 @@
   </div>
   <script src="generated/icons.js"></script>
   <script src="generated/toolbar.js"></script>
+  <script src="generated/filemenu.js"></script>
   <script src="generated/support-settings.js"></script>
   <script src="generated/update-settings.js"></script>
   <script src="build/app.js"></script>

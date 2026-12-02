@@ -44,6 +44,12 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     for (const r of ['network', 'rate_limited', 'server', 'invalid', 'unavailable']) assert.ok(STRINGS.en['error.' + r], r);
     assert.strictEqual(STRINGS.en['button.install'], 'Install and Restart');
     assert.strictEqual(STRINGS.en['button.skip'], 'Skip This Version');
+    // the Settings hint matches what is sent and kept (count flags, daily totals only); no "nothing is stored" claim
+    assert.match(STRINGS.en['settings.hint'], /first check ever and its first check of the day/);
+    assert.match(STRINGS.en['settings.hint'], /keeps only daily totals/);
+    assert.match(STRINGS.bs['settings.hint'], /prva provjera uopšte i prva provjera tog dana/);
+    assert.match(STRINGS.bs['settings.hint'], /samo dnevne zbirne brojke/);
+    for (const l of ['en', 'bs']) assert.ok(!/Nothing is stored|ništa ne pohranjuje/i.test(STRINGS[l]['settings.hint']), l);
   });
 
   await test('semver: parse and compare by precedence', () => {
@@ -65,6 +71,14 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     assert.ok(new URL(core.checkUrl({ app: 'skripta', version: '0.1.0', platform: 'linux', arch: 'ia32' }, ENV)).search.endsWith('platform=darwin&arch=arm64'));
     assert.throws(() => core.checkUrl({ app: 'word', version: '1.0.0', platform: 'darwin', arch: 'arm64' }, ENV));
     assert.throws(() => core.checkUrl({ app: 'tabele', version: '1.0', platform: 'darwin', arch: 'arm64' }, ENV));
+    // the anonymous count flags: appended only when true, value 1, nothing else
+    const q = count => new URL(core.checkUrl({ app: 'tekst', version: '1.0.1', platform: 'darwin', arch: 'arm64', count }, ENV)).search;
+    assert.strictEqual(q({ first: true, daily: true }), '?version=1.0.1&platform=darwin&arch=arm64&first=1&daily=1');
+    assert.strictEqual(q({ first: true, daily: false }), '?version=1.0.1&platform=darwin&arch=arm64&first=1');
+    assert.strictEqual(q({ first: false, daily: true }), '?version=1.0.1&platform=darwin&arch=arm64&daily=1');
+    for (const c of [undefined, null, {}, { first: false, daily: false }, { first: 1, daily: 'yes' }, { first: 'true' }]) {
+      assert.strictEqual(q(c), '?version=1.0.1&platform=darwin&arch=arm64', JSON.stringify(c));
+    }
   });
 
   await test('URL allow-lists: release pages/downloads, the Squirrel feed of the configured server only', () => {
@@ -133,12 +147,48 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
   });
 
   await test('settings: sanitising', () => {
-    assert.deepStrictEqual(core.sanitizeState(null), { auto: true, skipped: null, prompted: null });
-    assert.deepStrictEqual(core.sanitizeState({ auto: false, skipped: '1.0.2', prompted: { version: '1.0.2', at: 5 } }), { auto: false, skipped: '1.0.2', prompted: { version: '1.0.2', at: 5 } });
-    assert.deepStrictEqual(core.sanitizeState({ auto: 'no', skipped: 'v1', prompted: { version: '1.0.2', at: 'x' } }), { auto: true, skipped: null, prompted: null });
-    assert.deepStrictEqual(core.sanitizeState([1, 2]), { auto: true, skipped: null, prompted: null });
+    const C0 = { first: false, day: null };
+    assert.deepStrictEqual(core.sanitizeState(null), { auto: true, skipped: null, prompted: null, counted: C0 });
+    assert.deepStrictEqual(core.sanitizeState({ auto: false, skipped: '1.0.2', prompted: { version: '1.0.2', at: 5 } }), { auto: false, skipped: '1.0.2', prompted: { version: '1.0.2', at: 5 }, counted: C0 },
+      'a state saved before counting existed keeps its values');
+    assert.deepStrictEqual(core.sanitizeState({ auto: 'no', skipped: 'v1', prompted: { version: '1.0.2', at: 'x' } }), { auto: true, skipped: null, prompted: null, counted: C0 });
+    assert.deepStrictEqual(core.sanitizeState([1, 2]), { auto: true, skipped: null, prompted: null, counted: C0 });
     const s = core.sanitizeState({ auto: false, extra: 1 });
     assert.deepStrictEqual(core.sanitizeState(s), s);
+    // counted: strictly { first: boolean, day: real 'YYYY-MM-DD' | null }, nothing else kept
+    assert.deepStrictEqual(core.sanitizeState({ counted: { first: true, day: '2026-12-01', id: 'x' } }).counted, { first: true, day: '2026-12-01' });
+    for (const bad of [null, 'x', [], { first: 'yes', day: '2026-12-1' }, { first: 1, day: '2026-02-30' }, { day: '2026-12-01T00:00:00Z' }, { day: 20261201 }, { day: ' 2026-12-01' }]) {
+      const c = core.sanitizeState({ counted: bad }).counted;
+      assert.strictEqual(c.first, false, JSON.stringify(bad));
+      assert.strictEqual(c.day, null, JSON.stringify(bad));
+    }
+    assert.deepStrictEqual(core.sanitizeState({ counted: { first: true, day: '2024-02-29' } }).counted, { first: true, day: '2024-02-29' });
+  });
+
+  await test('counting: first until answered, daily once per UTC day; state only moves after a valid answer', () => {
+    const t = Date.parse('2026-12-01T23:59:59.000Z');
+    assert.strictEqual(core.utcDay(t), '2026-12-01');
+    assert.strictEqual(core.utcDay(t + 1000), '2026-12-02');
+    assert.strictEqual(core.utcDay(NaN), null);
+    // a fresh install: both
+    assert.deepStrictEqual(core.countFlags(null, t), { first: true, daily: true });
+    const after = core.countedAfter(null, t);
+    assert.deepStrictEqual(after, { first: true, day: '2026-12-01' });
+    // the same UTC day: nothing
+    assert.deepStrictEqual(core.countFlags({ counted: after }, t - 20 * 3600 * 1000), { first: false, daily: false });
+    // the next UTC day (one second later): daily only
+    assert.deepStrictEqual(core.countFlags({ counted: after }, t + 1000), { first: false, daily: true });
+    assert.deepStrictEqual(core.countedAfter({ counted: after }, t + 1000), { first: true, day: '2026-12-02' });
+    // clock went back a day: a different day is a different day
+    assert.deepStrictEqual(core.countFlags({ counted: after }, t - 2 * 86400 * 1000), { first: false, daily: true });
+    // counted on a day but first never answered (cannot happen, but sanitised states are independent)
+    assert.deepStrictEqual(core.countFlags({ counted: { first: false, day: '2026-12-01' } }, t), { first: true, daily: false });
+    // a broken clock: never daily, and countedAfter keeps the old day
+    assert.deepStrictEqual(core.countFlags({ counted: after }, NaN), { first: false, daily: false });
+    assert.deepStrictEqual(core.countedAfter({ counted: after }, NaN), { first: true, day: '2026-12-01' });
+    // the flags fit checkUrl's `count`
+    const u = new URL(core.checkUrl({ app: 'tabele', version: '1.0.1', platform: 'darwin', arch: 'arm64', count: core.countFlags(null, t) }, ENV));
+    assert.strictEqual(u.search, '?version=1.0.1&platform=darwin&arch=arm64&first=1&daily=1');
   });
 
   await test('prompt policy: skipped version, once per version per day', () => {
@@ -449,7 +499,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       auto: { kind: 'installer', url: exe, sha256: 'ab'.repeat(32), size: 1000 } } });
     wi.download = async () => { log.push('download'); return { file: '/tmp/x/Tabele-1.0.2-win-x64-setup.exe' }; };
     wi.launch = () => log.push('launch');
-    return { createUpdater, log, handlers, electron, docWin, all, setFocused: w => { focused = w; } };
+    return { createUpdater, log, handlers, electron, docWin, all, srv, setFocused: w => { focused = w; } };
   }
   async function installRun({ saves = [], dirty, platform = 'win32' } = {}) {
     const h = loadMain();
@@ -534,6 +584,66 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     w.ev['ready-to-show']();
     assert.strictEqual(w.shown, 'inactive', 'an automatic prompt never takes the focus');
     w.close();
+  });
+
+  await test('update-main: count flags on automatic and manual checks, marked as sent only after a valid answer', async () => {
+    const h = loadMain();
+    let store = null, now = Date.parse('2026-12-01T10:00:00Z');
+    const urls = [];
+    const UPTODATE = { status: 200, json: { ok: true, update: false, latest: '1.0.1' } };
+    let answer = UPTODATE;
+    h.srv.request = async (method, url) => { urls.push(url); return answer; };
+    const u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', env: { DOKUMENTI_SERVER: '' }, clock: () => now,
+      settings: { get: () => store, set: s => { store = s; } }, saveAll: async () => ({ errors: [] }) });
+    const sent = () => { const q = new URL(urls[urls.length - 1]).searchParams; return [...q.keys()].filter(k => !['version', 'platform', 'arch'].includes(k)).map(k => k + '=' + q.get(k)).join('&'); };
+    const C0 = { first: false, day: null };
+    // failed checks (network, 503, 429, malformed, HTML) change nothing: the flags go again next time
+    for (const bad of [{ status: 0 }, { status: 503 }, { status: 429 }, { status: 200, json: { ok: true, update: 'yes' } }, { status: 200, json: null }]) {
+      answer = bad;
+      await u.autoCheck();
+      assert.strictEqual(sent(), 'first=1&daily=1', JSON.stringify(bad));
+      assert.deepStrictEqual(u.settingsState().counted, C0, JSON.stringify(bad));
+    }
+    answer = { status: 503 };
+    await u.checkNow();
+    assert.strictEqual(sent(), 'first=1&daily=1');
+    assert.deepStrictEqual(u.settingsState().counted, C0, 'a failed manual check changes nothing either');
+    u.windows.update.close();
+    // a valid answer (up to date): counted
+    answer = UPTODATE;
+    await u.autoCheck();
+    assert.strictEqual(sent(), 'first=1&daily=1');
+    assert.deepStrictEqual(u.settingsState().counted, { first: true, day: '2026-12-01' });
+    // later the same UTC day, automatic or manual: nothing
+    now += 6 * 3600 * 1000;
+    await u.autoCheck();
+    assert.strictEqual(sent(), '');
+    await u.checkNow();
+    assert.strictEqual(sent(), '');
+    u.windows.update.close();
+    // the next UTC day, a manual check with an update: daily only, then marked
+    now = Date.parse('2026-12-02T00:00:01Z');
+    answer = { status: 200, json: { ok: true, update: true, latest: '1.0.2', notes: '', page: null, download: REL + 'Tabele-1.0.2-win-x64-setup.exe', auto: null } };
+    await u.checkNow();
+    assert.strictEqual(u.state().view, 'available');
+    assert.strictEqual(sent(), 'daily=1');
+    assert.deepStrictEqual(u.settingsState().counted, { first: true, day: '2026-12-02' });
+    u.windows.update.close();
+    // the other settings are untouched by counting
+    assert.strictEqual(u.settingsState().auto, true);
+    // switched off: no request at all, so nothing counted
+    u.setSettings({ auto: false });
+    const n = urls.length;
+    now = Date.parse('2026-12-03T08:00:00Z');
+    await u.autoCheck();
+    assert.strictEqual(urls.length, n);
+    assert.deepStrictEqual(u.settingsState().counted, { first: true, day: '2026-12-02' });
+    // every URL: only version/platform/arch and the two flags with value 1
+    for (const url of urls) {
+      const q = new URL(url).searchParams;
+      assert.ok([...q.keys()].every(k => ['version', 'platform', 'arch', 'first', 'daily'].includes(k)), url);
+      assert.ok(['first', 'daily'].every(k => !q.has(k) || q.get(k) === '1'), url);
+    }
   });
 
   // ------------------------------------------------------------------ Windows download
@@ -641,6 +751,17 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       assert.deepStrictEqual(await ask(), { ok: false, reason: 'invalid' });
       for (const q of stub.requests.filter(r => r.path === '/api/updates/tabele')) assert.deepStrictEqual(Object.keys(q.query).sort(), ['arch', 'platform', 'version']);
       assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams('version=1.0.1&platform=darwin&arch=arm64&installId=x')), 'installId');
+      // the count flags: accepted on the check (value 1, once), never on the Squirrel feed
+      assert.deepStrictEqual(stub.counts, { first: 0, daily: 0 });
+      const counted = await server.request('GET', core.checkUrl({ app: 'tabele', version: '1.0.1', platform: 'darwin', arch: 'arm64', count: { first: true, daily: true } }, env), undefined, { timeoutMs: 5000 });
+      assert.strictEqual(counted.status, 200);
+      assert.deepStrictEqual(stub.counts, { first: 1, daily: 1 });
+      assert.ok(!/first|daily/.test(counted.json.auto.feed), 'the feed URL carries no count flag');
+      const B = 'version=1.0.1&platform=darwin&arch=arm64';
+      assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams(B + '&first=1&daily=1')), null);
+      assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams(B + '&first=true')), 'first');
+      assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams(B + '&daily=1&daily=1')), 'daily');
+      assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams('version=1.0.1&arch=arm64&first=1'), { squirrel: true }), 'first');
       // nothing listens: network error
       await stub.close();
       assert.deepStrictEqual(await ask(), { ok: false, reason: 'network' });

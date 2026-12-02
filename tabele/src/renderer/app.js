@@ -88,6 +88,7 @@
     for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
     for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
     renderGroups();
+    if (fileMenu.isOpen) fileMenu.refresh(); // an open file menu switches language live
     if (findpanel.innerHTML) buildFindPanel();
     if (quick.order) renderQuick(); // labels only: the order is kept
     if (stats) renderStats();
@@ -119,7 +120,8 @@
   const AUTOSUM_FUNCS = ['SUM', 'AVERAGE', 'COUNT', 'MIN', 'MAX'];
   const ZOOMS = [50, 75, 90, 100, 110, 125, 150, 175, 200];
 
-  // Option types: 'button' (icon + label), 'icon' (icon only, styled tooltip; `pressed` names the
+  // Option types: 'button' (icon + label), 'label' (icon + label as the shared .dk-labelbtn, for a group with few
+  // items), 'icon' (icon only, styled tooltip; `pressed` names the
   // cell-meta state that shows it as on), 'color' (split button + palette), 'menu' (split button: the main
   // part repeats the last choice, the arrow opens a list), 'select' (dropdown showing the current value),
   // 'fontSize' (type-in box + list). Options in the same `cluster` stay together when the card wraps.
@@ -127,9 +129,16 @@
     {
       id: 'home',
       labelKey: 'group.home',
+      // priority for the strip's "More" (only when a tab would need more than three rows): higher leaves first
+      drop: { valign: 4, number: 3, wrap: 2, sum: 1 },
+      // undo / redo and bold / italic came from the old file panel: editing actions belong in the strip, not the file menu
       options: [
+        { type: 'icon', cmd: 'undo', icon: 'undo', labelKey: 'toolbar.undo', kbd: '⌘Z', cluster: 'history' },
+        { type: 'icon', cmd: 'redo', icon: 'redo', labelKey: 'toolbar.redo', kbd: '⇧⌘Z', cluster: 'history' },
         { type: 'select', cmd: 'fontName', labelKey: 'option.fontName', cluster: 'font' },
         { type: 'fontSize', cmd: 'fontSize', labelKey: 'option.fontSize', cluster: 'font' },
+        { type: 'icon', cmd: 'bold', icon: 'bold', labelKey: 'toolbar.bold', kbd: '⌘B', pressed: 'bold', cluster: 'font' },
+        { type: 'icon', cmd: 'italic', icon: 'italic', labelKey: 'toolbar.italic', kbd: '⌘I', pressed: 'italic', cluster: 'font' },
         { type: 'icon', cmd: 'underline', icon: 'underline', labelKey: 'option.underline', kbd: '⌘U', pressed: 'underline', cluster: 'font' },
         { type: 'icon', cmd: 'strike', icon: 'strikethrough', labelKey: 'option.strike', kbd: '⇧⌘X', pressed: 'strike', cluster: 'font' },
         { type: 'icon', cmd: 'alignLeft', icon: 'align-left', labelKey: 'option.alignLeft', kbd: '⌘L', pressed: 'alignLeft', cluster: 'align' },
@@ -183,6 +192,17 @@
         { type: 'menu', cmd: 'borders', icon: 'borders-outside', labelKey: 'option.borders', tooltipKey: 'option.borders.tooltip', chooseKey: 'option.borders.choose', label: true, cluster: 'borders' },
       ],
     },
+    {
+      // always the last tab. Few items, so icon + visible text (shared .dk-labelbtn); the cluster break is the separator
+      id: 'help',
+      labelKey: 'group.help',
+      options: [
+        { type: 'label', cmd: 'report', icon: 'report', labelKey: 'option.report', tooltipKey: 'option.report.tooltip', cluster: 'feedback' },
+        { type: 'label', cmd: 'requestFeature', icon: 'idea', labelKey: 'option.requestFeature', tooltipKey: 'option.requestFeature.tooltip', cluster: 'feedback' },
+        { type: 'label', cmd: 'checkUpdates', icon: 'update', labelKey: 'option.checkUpdates', tooltipKey: 'option.checkUpdates.tooltip', cluster: 'app' },
+        { type: 'label', cmd: 'about', icon: 'info', labelKey: 'option.about', tooltipKey: 'option.about.tooltip', cluster: 'app' },
+      ],
+    },
   ];
   const OPTIONS = new Map(OPTION_GROUPS.flatMap(g => g.options.map(o => [o.cmd, Object.assign({ group: g.id }, o)])));
   let activeGroup = OPTION_GROUPS[0].id;
@@ -222,6 +242,7 @@
   const tipAttrs = o => `data-tip="${esc(o.tooltipKey || o.labelKey)}"${o.kbd ? ` data-kbd="${esc(o.kbd)}"` : ''}`;
   const OPTION_TYPES = {
     button: o => `<button data-cmd="${esc(o.cmd)}" ${tipAttrs(o)}${o.pressed ? ' aria-pressed="false"' : ''}>${icon(o.icon)}<span>${esc(t(o.labelKey))}</span></button>`,
+    label: o => `<button class="dk-labelbtn" data-cmd="${esc(o.cmd)}" ${tipAttrs(o)}>${icon(o.icon)}<span>${esc(t(o.labelKey))}</span></button>`,
     // icon + label + chevron: the whole button opens a menu (freeze panes, hide / unhide, row height)
     dropdown: o => `<button class="ddb" data-menu="${esc(o.cmd)}" data-cmd="${esc(o.cmd)}" ${tipAttrs(o)} aria-haspopup="menu" aria-expanded="false"${o.pressed ? ' aria-pressed="false"' : ''}>` +
       `${icon(o.icon)}<span>${esc(t(o.labelKey))}</span><span class="chev">${icon('chevron-down')}</span></button>`,
@@ -248,7 +269,8 @@
       if (name !== cluster) {
         if (cluster !== undefined) html += '</span>';
         cluster = name;
-        html += `<span class="cluster dk-cluster" data-cluster="${esc(cluster)}">`;
+        const drop = g.drop && g.drop[cluster];
+        html += `<span class="cluster dk-cluster" data-cluster="${esc(cluster)}"${drop ? ` data-dk-drop="${drop}"` : ''}>`;
       }
       html += OPTION_TYPES[o.type || 'button'](o);
     }
@@ -259,30 +281,43 @@
   function renderGroups() {
     closePopovers(false);
     if (tip.el && optionsEl.contains(tip.el)) hideTip();
+    chromeLayout.closeMore();
     grouptabs.innerHTML = OPTION_GROUPS.map(g =>
-      `<button class="gtab${g.id === activeGroup ? ' active' : ''}" role="tab" aria-selected="${g.id === activeGroup}" data-group="${esc(g.id)}">${esc(t(g.labelKey))}</button>`).join('');
+      `<button class="gtab dk-tab${g.id === activeGroup ? ' active' : ''}" role="tab" aria-selected="${g.id === activeGroup}" data-group="${esc(g.id)}">${esc(t(g.labelKey))}</button>`).join('');
     optionsEl.innerHTML = groupHtml(OPTION_GROUPS.find(x => x.id === activeGroup) || OPTION_GROUPS[0]);
     optionsEl.classList.add('clustered');
     updateOptionState();
     chromeLayout.refresh();
+    // the tabs scroll sideways when the row is narrow: keep the selected one in view (without scrolling the page)
+    const on = grouptabs.querySelector('.gtab.active');
+    if (on && grouptabs.scrollWidth > grouptabs.clientWidth) {
+      const l = on.offsetLeft - grouptabs.offsetLeft, r = l + on.offsetWidth;
+      if (l < grouptabs.scrollLeft) grouptabs.scrollLeft = l;
+      else if (r > grouptabs.scrollLeft + grouptabs.clientWidth) grouptabs.scrollLeft = r - grouptabs.clientWidth;
+    }
   }
 
-  // ------------------------------------------------------------ two-line chrome
-  // When the options card needs more than one row beside the primary panel, the primary panel takes two lines.
-  // Shared implementation (generated/toolbar.js + components.css): data-multirow, panel sizes, .dk-eol row ends.
-  // Only the shown group is rendered into #options; the others are measured in a probe beside it (a shallow copy of
-  // #options, so the same #options rules apply; removed again at once), so every tab gets the same layout.
-  const chromeLayout = DokumentiToolbar.attach($('chrome'), {
-    otherGroups(measure) {
-      const probe = optionsEl.cloneNode(false);
-      probe.setAttribute('aria-hidden', 'true');
-      probe.inert = true;
-      optionsEl.after(probe);
-      try {
-        for (const g of OPTION_GROUPS) if (g.id !== activeGroup) { probe.innerHTML = groupHtml(g); measure(probe); }
-      } finally { probe.remove(); }
-    },
+  // ------------------------------------------------------------ primary menu
+  // The menu strip (#options) shows the selected tab's groups; its height follows the tab (one to three rows, balanced,
+  // groups never split; beyond three rows the lowest-priority groups go into "More"). Shared: generated/toolbar.js.
+  const chromeLayout = DokumentiToolbar.attach(optionsEl, { moreLabel: () => t('toolbar.more'), icon });
+
+  // The file menu: the File button's dropdown (shared generated/filemenu.js). Every file action of the old file panel
+  // and the native File menu's print / export, plus Settings; shortcuts in macOS glyphs (Windows: Ctrl+…).
+  const FILE_MENU = [
+    { id: 'new', icon: 'new', labelKey: 'menu.file.new', shortcut: '⌘N' },
+    { id: 'open', icon: 'open', labelKey: 'menu.file.open', shortcut: '⌘O' },
+    { id: 'save', icon: 'save', labelKey: 'menu.file.save', shortcut: '⌘S' },
+    { id: 'saveAs', icon: 'save-as', labelKey: 'menu.file.saveAs', shortcut: '⇧⌘S' }, // also "save as CSV" (file type)
+    { id: 'print', icon: 'print', labelKey: 'menu.file.print', shortcut: '⌘P', separatorBefore: true },
+    { id: 'exportPdf', icon: 'export-pdf', labelKey: 'menu.file.exportPdf' },
+    { id: 'settings', icon: 'settings', labelKey: 'menu.app.settings', shortcut: '⌘,', separatorBefore: true },
+  ];
+  const fileMenu = DokumentiFileMenu.attach($('filebtn'), {
+    items: FILE_MENU, t: k => t(k), icon, shortcutLabel: kbdLabel,
+    onSelect: id => { hideTip(); command(id); },
   });
+  $('filebtn').addEventListener('mousedown', () => { closePopovers(false); hideQuick(); });
 
   function showGroup(id) {
     if (activeGroup === id) return;
@@ -305,7 +340,7 @@
   /** Reflects the active cell's formatting in the Home controls, the toolbar and the quick bar. */
   function updateOptionState() {
     const m = meta || {};
-    for (const el of document.querySelectorAll('#options [aria-pressed], #toolbar [aria-pressed], #quickbar [aria-pressed]')) {
+    for (const el of document.querySelectorAll('#options [aria-pressed], #quickbar [aria-pressed]')) {
       const o = OPTIONS.get(el.dataset.cmd);
       const key = (o && o.pressed) || el.dataset.cmd;
       const on = !!(PRESSED[key] && (meta || key === 'filter' || key === 'frozen') && PRESSED[key](m));
@@ -702,8 +737,10 @@
       const pressed = q.pressed ? ' aria-pressed="false"' : '';
       return `<button tabindex="-1" data-cmd="${cmd}" data-tip="${q.labelKey}"${q.kbd ? ` data-kbd="${esc(q.kbd)}"` : ''} aria-label="${esc(t(q.labelKey))}"${extra}${pressed}>${cmd === 'borders' ? `<span class="ico">${glyph}</span>` : glyph}</button>`;
     };
-    quickbar.innerHTML = o.shown.map(btn).join('') + (o.more.length
-      ? `<div class="sep"></div><button tabindex="-1" data-more data-tip="quick.more" aria-label="${esc(t('quick.more'))}" aria-haspopup="menu">${icon('more')}</button>` : '');
+    // "…" (the rest), then "×" at the end: closes the bar until the selection changes (like Escape)
+    quickbar.innerHTML = o.shown.map(btn).join('') + '<div class="sep"></div>' + (o.more.length
+      ? `<button tabindex="-1" data-more data-tip="quick.more" aria-label="${esc(t('quick.more'))}" aria-haspopup="menu">${icon('more')}</button>` : '') +
+      `<button tabindex="-1" data-close data-tip="quick.close" aria-label="${esc(t('quick.close'))}">${icon('x')}</button>`;
     quickbar.dataset.order = o.shown.join(',');
     updateOptionState();
   }
@@ -722,6 +759,15 @@
     if (tip.el && quickbar.contains(tip.el)) hideTip();
     if (palette && palette.anchor) closePalette(false);
     if (menu && quickbar.contains(menu.anchor)) closeMenu(false);
+  }
+
+  /** Escape or the bar's "×": hidden until the selection changes (onSelChange clears it). Selection, focus and an
+   *  edit in progress are left alone (the bar never takes focus: its mousedown is prevented). */
+  function dismissQuick() {
+    if (!quick.visible && !quick.timer) return false;
+    quick.escHidden = true;
+    hideQuick();
+    return true;
   }
 
   function scheduleQuick(delay = QUICK_DELAY) {
@@ -797,6 +843,7 @@
     const b = e.target.closest('button');
     if (!b) return;
     hideTip();
+    if (b.hasAttribute('data-close')) { dismissQuick(); return; }
     if (b.hasAttribute('data-more')) {
       // the bar's own menu: the bar stays visible
       const more = quick.order ? quick.order.more : [];
@@ -1847,7 +1894,7 @@
       case 'Delete': e.preventDefault(); command('clear'); break;
       case 'Escape':
         if (copyRange) { copyRange = null; drawSelection(); }
-        if (quick.visible || quick.timer) { quick.escHidden = true; hideQuick(); } // until the selection changes
+        dismissQuick(); // until the selection changes
         break;
       case 'PageDown':
       case 'PageUp': {
@@ -2211,7 +2258,9 @@
   // usage ids: COMMAND_AREA[cmd] + '.' + kebab-cased cmd, e.g. file.save, format.bold, data.sort-asc, view.autofit-all.
   // Not counted here: new/open (main counts them, menu and toolbar alike) and internal commands (commitEdit).
   const COMMAND_AREA = {
-    save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file', report: 'app',
+    save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file',
+    report: 'app', requestFeature: 'app', checkUpdates: 'app', about: 'app', // the Help tab
+    settings: 'app', // the file menu
     undo: 'edit', redo: 'edit', cut: 'edit', copy: 'edit', paste: 'edit', selectAll: 'edit', clear: 'edit',
     find: 'edit', replace: 'edit', findNext: 'edit', findPrev: 'edit',
     insertRow: 'edit', insertColumn: 'edit', deleteRow: 'edit', deleteColumn: 'edit',
@@ -2237,9 +2286,13 @@
         if (editing) await commitEdit();
         await api.invoke('file', cmd, si); // Save As CSV writes the active sheet
         break;
-      case 'report': // the shared "Report a problem or request a feature" window (support-main.js); usage app.report
-        await api.invoke('support:open-feedback');
-        break;
+      // Help tab. The shared report form (support-main.js) with its type preselected; usage app.report / app.request-feature
+      case 'report': await api.invoke('support:open-feedback', 'problem'); break;
+      case 'requestFeature': await api.invoke('support:open-feedback', 'request'); break;
+      // the same as the native menu's "Check for Updates…" (update-main.js) and "About Tabele" (about-main.js via main.js)
+      case 'checkUpdates': await api.invoke('update:check-now'); break;
+      case 'about': await api.invoke('app:about'); break;
+      case 'settings': await api.invoke('app:settings'); break; // the file menu's "Settings…" (the native menu opens it directly)
       case 'sortAsc': case 'sortDesc':
         noteUse(cmd);
         await sortBy(cmd === 'sortAsc' ? 'asc' : 'desc');
@@ -3049,8 +3102,7 @@
   api.on('menu', (cmd, arg) => command(cmd, arg));
   api.on('i18n:changed', p => setStrings(p));
 
-  const groupbar = $('groupbar');
-  groupbar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+  grouptabs.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
   grouptabs.addEventListener('click', e => {
     const b = e.target.closest('button[data-group]');
     if (b) showGroup(b.dataset.group);
@@ -3098,13 +3150,6 @@
     e.target.select();
   });
   optionsEl.addEventListener('focusout', e => { if (e.target.id === 'fontsize') setTimeout(updateOptionState, 0); });
-
-  const toolbar = $('toolbar');
-  toolbar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
-  toolbar.addEventListener('click', e => {
-    const b = e.target.closest('button[data-cmd]');
-    if (b) command(b.dataset.cmd);
-  });
 
   // ------------------------------------------------------------ sheets
 
@@ -3273,11 +3318,14 @@
 
   // ------------------------------------------------------------ init
 
-  I.hydrate(document.getElementById('toolbar'));
+  I.hydrate(document.getElementById('tabrow'));
   I.hydrate(document.getElementById('zoomctl'));
   setStrings(api.i18n);
 
   window.addEventListener('resize', () => scheduleRender(true));
+  // the strip's height follows the selected tab, so the grid also changes size without a window resize: redraw (and
+  // re-place the quick bar) whenever the cell area changes size
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => scheduleRender(true)).observe(scroller);
 
   async function init() {
     editing = null;

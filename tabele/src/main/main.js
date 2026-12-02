@@ -83,6 +83,7 @@ function argvFiles(argv, cwd = process.cwd()) {
 
 /** Brings a window to the front (Windows: also out of the taskbar when minimised). */
 function reveal(win) {
+  if (SMOKE) { win.showInactive(); return; } // the smoke run never takes the focus from the user's own windows
   if (!IS_MAC && win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -621,6 +622,10 @@ function registerIpc() {
     if (Math.abs(ch - h) > 1) w.setContentSize(cw, h);
     return true;
   });
+  // the Help tab's "About Tabele" (the native menu calls about.open() directly)
+  ipcMain.handle('app:about', () => { about.open(); return true; });
+  // the file menu's "Settings…" (the native menu calls openSettings() directly)
+  ipcMain.handle('app:settings', () => { openSettings(); return true; });
   // one use of a quick-bar candidate command (any entry point); persisted debounced
   ipcMain.handle('usage:bump', (_e, cmd) => settings.bumpUsage(cmd));
   handle('doc:init', doc => ({ sheets: doc.book.sheetNames(), name: displayName(doc) }));
@@ -819,10 +824,6 @@ async function runSmoke(files) {
   // the opened file's name stays the window title once index.html has loaded (its <title> must not replace it)
   const loadedTitle = doc.win.getTitle();
   const titleOk = loadedTitle === platform.windowTitle({ name: path.basename(input), dirty: false, editedLabel: t('window.edited'), appName: app.getName(), platform: process.platform });
-  if (process.env.TABELE_MEASURE) { // dev aid: chrome boxes of every group at several widths, en + bs, then exit
-    const res = await measureChrome(doc, process.env.TABELE_MEASURE);
-    return finish(res.ok, 'measure ' + res.summary);
-  }
   const start = { groups: await wc.executeJavaScript("[...document.querySelectorAll('#grouptabs .gtab')].map(e => e.dataset.group + (e.classList.contains('active') ? '*' : '')).join()") };
   const result = await new Promise(resolve => {
     doc.resolveSmoke = resolve;
@@ -1085,7 +1086,7 @@ async function smokeDesign(doc) {
   await pressKey(wc, 'Escape');
   check('escape-closes', opened && !(await popOpen()) && await focusOk());
   await clickEl(wc, '.split[data-option=textColor] .split-arrow');
-  await clickEl(wc, '#grouptabs'); // empty middle of the tab strip, not covered by the popover
+  await clickEl(wc, '#tabrow'); // the tab row's empty middle (right of the tabs), not covered by the popover
   check('outside-click-closes', !(await popOpen()));
   await clickEl(wc, '.split[data-option=textColor] .split-arrow');
   await clickEl(wc, `#colorpop .cp-sw[data-argb="${TEXT}"]`);
@@ -1188,7 +1189,7 @@ async function smokeHome(doc, start) {
         br: s.borderRightStyle, bb: s.borderBottomStyle, w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) }; })()`);
   };
 
-  check('home-first-selected', start.groups === 'home*,data,view,design', start.groups);
+  check('home-first-selected', start.groups === 'home*,data,view,design,help', start.groups);
   setSetting('quickBar', false); // keeps the floating bar from covering the cells the mouse aims at
   await clickEl(wc, '.gtab[data-group=home]');
   check('home-options', (await js("document.querySelectorAll('#options .cluster').length")) >= 5);
@@ -1301,8 +1302,9 @@ async function smokeHome(doc, start) {
   doc.win.setContentSize(640, h0);
   await sleep(350);
   const narrow = await js(`(() => { const o = document.getElementById('options'); const r = o.getBoundingClientRect();
-    const out = [...o.querySelectorAll('button, input')].filter(e => { const b = e.getBoundingClientRect(); return b.right > r.right + 0.5 || b.left < r.left - 0.5 || b.bottom > r.bottom + 0.5; }).length;
-    return { right: Math.round(r.right), w: window.innerWidth, out, rows: new Set([...o.querySelectorAll('.cluster')].map(c => Math.round(c.getBoundingClientRect().top))).size }; })()`);
+    const vis = e => e.getClientRects().length > 0 && !e.closest('.dk-more__pop');
+    const out = [...o.querySelectorAll('button, input')].filter(vis).filter(e => { const b = e.getBoundingClientRect(); return b.right > r.right + 0.5 || b.left < r.left - 0.5 || b.bottom > r.bottom + 0.5; }).length;
+    return { right: Math.round(r.right), w: window.innerWidth, out, rows: new Set([...o.querySelectorAll('.cluster')].filter(vis).map(c => Math.round(c.getBoundingClientRect().top))).size }; })()`);
   check('narrow-wraps', narrow.right <= narrow.w && narrow.out === 0 && narrow.rows >= 2, JSON.stringify(narrow));
   await shot('home-640.png');
   doc.win.setContentSize(w0, h0);
@@ -1569,110 +1571,117 @@ async function smokeData(doc) {
   };
 }
 
-// Two-line chrome: when the options card needs two rows beside the primary panel, the primary panel takes two lines
-// (file cluster above), both bottoms align, and no row of either panel starts with a separator; at 1440 px (one row)
-// and 640 px (stacked) the primary panel is one line. Screenshots at the three widths.
+// The primary menu per tab: the strip's height follows the selected tab (one to three rows), but the File button and
+// the tabs never move, the strip's top never moves, groups never split across rows, no fourth
+// row, separators only between groups on a row, the sheet (formula bar, grid) starts right below the strip and the grid
+// is drawn to its bottom after every switch, and nothing changes from frame to frame within a tab. The quick bar keeps
+// its place over the selection when a switch moves the grid. Screenshots (TABELE_TOOLBAR_SHOTS or
+// TABELE_SMOKE_SCREENSHOT_DIR): <w>-home.png, <w>-help.png, <w>-filemenu.png at 1200 / 830 / 620 px (+ 830-filemenu-dark.png).
 async function smokeChromeRows(doc) {
   const wc = doc.win.webContents;
   const js = code => wc.executeJavaScript(code);
   const results = [];
   const check = (name, cond, extra = '') => results.push(`${name}:${cond ? 'ok' : 'FAIL' + (extra ? ' [' + extra + ']' : '')}`);
-  const shotDir = process.env.TABELE_SMOKE_SCREENSHOT_DIR;
+  const shotDir = process.env.TABELE_TOOLBAR_SHOTS || process.env.TABELE_SMOKE_SCREENSHOT_DIR;
+  const shot = async name => { if (shotDir) { await sleep(200); fs.writeFileSync(path.join(shotDir, name), (await wc.capturePage()).toPNG()); } };
   const [w0, h0] = doc.win.getContentSize();
-  await clickEl(wc, '.gtab[data-group=home]');
-  const state = () => js(`(() => { const tb = document.getElementById('toolbar'), o = document.getElementById('options');
-    const lines = el => new Set([...el.querySelectorAll(':scope > .dk-cluster')].map(k => k.offsetTop)).size;
-    // a separator is the ::after of a cluster: it must sit right of the cluster's last control, on that control's row, and a
-    // cluster that ends a visual row must not show one; every row starts with a control
-    const sepOk = [...document.querySelectorAll('#toolbar > .dk-cluster, #options > .dk-cluster')].every(k => {
-      const n = k.nextElementSibling; const last = k.lastElementChild; const a = getComputedStyle(k, '::after');
-      if (!n) return a.content === 'none' || a.content === 'normal' || a.backgroundColor === 'rgba(0, 0, 0, 0)';
-      const lb = last.getBoundingClientRect(), kb = k.getBoundingClientRect();
-      const sameRow = n.offsetTop <= k.offsetTop + 2;
-      return kb.right > lb.right && Math.abs(kb.top + kb.height / 2 - (lb.top + lb.height / 2)) < 2 && (sameRow ? a.backgroundColor !== 'rgba(0, 0, 0, 0)' : a.backgroundColor === 'rgba(0, 0, 0, 0)');
+  const GROUPS = ['home', 'data', 'view', 'design', 'help'];
+  const STATE = `(() => {
+    const R = el => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v)); };
+    const o = document.getElementById('options');
+    const shown = e => e.getClientRects().length > 0;
+    const clusters = [...o.querySelectorAll(':scope > .dk-cluster')].filter(shown);
+    const ctl = [...o.querySelectorAll('button, input')].filter(shown).filter(e => o.contains(e) && !e.closest('.dk-more__pop'));
+    // rows by the controls' tops; a group is on one row when all its controls share a top
+    // (controls of one row differ in height, 30 vs 34 px, so their tops differ by a few px: a new row starts 12 px lower)
+    const tops = []; for (const t of ctl.map(e => e.getBoundingClientRect().top).sort((a, b) => a - b)) if (!tops.length || t > tops[tops.length - 1] + 12) tops.push(t);
+    const rowOf = e => { const t = e.getBoundingClientRect().top; let k = 0; while (k + 1 < tops.length && t > tops[k + 1] - 0.5) k++; return k; };
+    const split = clusters.filter(k => new Set([...k.querySelectorAll('button, input')].filter(shown).map(rowOf)).size > 1).length;
+    const rowW = tops.map((_, k) => { const rs = ctl.filter(e => rowOf(e) === k).map(e => e.getBoundingClientRect()); return Math.round(Math.max(...rs.map(r => r.right)) - Math.min(...rs.map(r => r.left))); });
+    const sepOk = clusters.every(k => {
+      const n = k.nextElementSibling; const a = getComputedStyle(k, '::after');
+      const visible = a.content !== 'none' && a.content !== 'normal' && a.display !== 'none' && a.backgroundColor !== 'rgba(0, 0, 0, 0)';
+      if (!n || !shown(n) || n.classList.contains('dk-more')) return !visible;
+      const sameRow = n.getBoundingClientRect().left > k.getBoundingClientRect().left;
+      return sameRow === visible;
     });
-    const firstIsControl = [...document.querySelectorAll('#toolbar > .dk-cluster, #options > .dk-cluster')].every(k => k.firstElementChild && k.firstElementChild.matches('button, div, input'));
-    const b = el => el.getBoundingClientRect();
-    // as narrow as its widest line: the widest row of buttons plus the panel's padding
-    const rows = {}; for (const x of tb.querySelectorAll('button')) { const r = b(x); (rows[Math.round(r.top)] = rows[Math.round(r.top)] || []).push(r); }
-    const widest = Math.max(...Object.values(rows).map(rs => Math.max(...rs.map(r => r.right)) - Math.min(...rs.map(r => r.left))));
-    const tcs = getComputedStyle(tb);
-    return { multi: document.getElementById('chrome').hasAttribute('data-multirow'), tbLines: lines(tb), optRows: lines(o), tbBottom: Math.round(b(tb).bottom), cardBottom: Math.round(b(o).bottom),
-      tbTop: Math.round(b(tb).top), cardTop: Math.round(b(o).top), tbW: Math.round(b(tb).width),
-      slack: Math.round(b(tb).width - parseFloat(tcs.paddingLeft) - parseFloat(tcs.paddingRight) - widest),
-      tbH: Math.round(b(tb).height), cardH: Math.round(b(o).height), sepOk, firstIsControl, stacked: b(document.getElementById('groupbar')).top >= b(tb).bottom }; })()`);
-  // data-multirow must hold still (no toggling back and forth): sampled over 20 frames (no frames within 5 s: FAIL, not a hang)
+    const rh = [...document.querySelectorAll('#rowhdr .rh')].map(e => e.getBoundingClientRect().bottom);
+    const sc = document.getElementById('scroller').getBoundingClientRect();
+    return { file: R(document.getElementById('filebtn')), tabs: R(document.getElementById('grouptabs')), quick: !!document.querySelector('#quick, .dk-quick, [data-dk-quick]'),
+      strip: R(o), sheet: R(document.getElementById('sheet')), fbar: R(document.getElementById('fbar')), rows: tops.length, dataRows: +o.dataset.rows || 0,
+      more: !!o.querySelector('.dk-more'), split, rowW, sepOk, gridFilled: rh.length > 0 && Math.max(...rh) >= sc.bottom - 2 - 17,
+      tabsOverflow: document.getElementById('grouptabs').scrollWidth > document.getElementById('grouptabs').clientWidth };
+  })()`;
+  // the strip's height must hold still within a tab: sampled over 20 frames (no frames within 5 s: FAIL, not a hang)
   const stable = () => js(`new Promise(res => { const seen = new Set(); let n = 0; setTimeout(() => res(false), 5000);
-    const tick = () => { seen.add(document.getElementById('chrome').hasAttribute('data-multirow')); if (++n < 20) requestAnimationFrame(tick); else res(seen.size === 1); };
+    const tick = () => { seen.add(Math.round(document.getElementById('options').getBoundingClientRect().height) + '/' + document.getElementById('options').style.paddingRight); if (++n < 20) requestAnimationFrame(tick); else res(seen.size === 1); };
     requestAnimationFrame(tick); })`);
-  const at = async w => { doc.win.setContentSize(w, h0); await sleep(500); const s = await state(); s.stable = await stable(); if (shotDir) fs.writeFileSync(path.join(shotDir, `chrome-home-${w}.png`), (await wc.capturePage()).toPNG()); return s; };
-  // primary panel: file cluster (New, Open, Save, Save As, Report a problem) | Undo, Redo | Bold, Italic
-  const s1440 = await at(1440), s1000 = await at(1000), s640 = await at(640);
-  check('1000-two-lines', s1000.multi && s1000.tbLines === 2 && s1000.optRows === 2 && s1000.tbBottom === s1000.cardBottom && s1000.tbTop === s1000.cardTop && s1000.tbH === s1000.cardH &&
-    s1000.slack <= 1 && s1000.tbW === 190 && s1000.sepOk && s1000.firstIsControl && s1000.stable, JSON.stringify(s1000));
-  check('1440-one-line', !s1440.multi && s1440.tbLines === 1 && s1440.optRows === 1 && s1440.tbBottom === s1440.cardBottom && s1440.tbW === 364 && s1440.sepOk && s1440.stable, JSON.stringify(s1440));
-  check('640-stacked-one-line', !s640.multi && s640.tbLines === 1 && s640.stacked && s640.tbW === 364 && s640.sepOk && s640.stable, JSON.stringify(s640));
-  // every tab has the same layout (decided from all groups at once): primary panel, tabs, card and sheet do not move,
-  // and the options' first row is level with the primary panel's first line
-  for (const w of [1000, 1204, 1440]) {
+  const summary = [];
+  for (const w of [1200, 830, 620]) {
     doc.win.setContentSize(w, h0);
     await sleep(500);
-    const seen = [];
-    for (const g of ['home', 'data', 'view', 'design']) {
+    const seen = {};
+    for (const g of GROUPS) {
       await js(`document.querySelector('.gtab[data-group=${g}]').click()`);
-      await sleep(150);
-      seen.push(await js(`(() => { const R = id => { const b = document.getElementById(id).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round).join(','); };
-        const top = el => Math.min(...[...el.querySelectorAll('button, input')].filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().top)));
-        return { boxes: ['toolbar', 'grouptabs', 'options', 'sheet'].map(R).join(' '), level: top(document.getElementById('toolbar')) === top(document.getElementById('options')) }; })()`));
+      await sleep(250);
+      const s = await js(STATE);
+      s.stable = await stable();
+      seen[g] = s;
+      if (g === 'home' || g === 'help') await shot(`${w}-${g}.png`);
     }
-    check(`${w}-same-on-every-tab`, seen.every(x => x.boxes === seen[0].boxes && x.level), JSON.stringify(seen));
+    const all = Object.values(seen);
+    const ref = seen.home;
+    const tabRow = s => JSON.stringify([s.file, s.tabs]);
+    check(`${w}-tab-row-still`, all.every(s => tabRow(s) === tabRow(ref)), JSON.stringify(all.map(tabRow)));
+    check(`${w}-strip-top-still`, all.every(s => s.strip[1] === ref.strip[1] && s.strip[0] === ref.strip[0] && s.strip[2] === ref.strip[2]), JSON.stringify(all.map(s => s.strip)));
+    check(`${w}-rows`, all.every(s => s.rows >= 1 && s.rows <= 3 && s.dataRows === s.rows && !s.split && s.sepOk && s.stable),
+      JSON.stringify(Object.entries(seen).map(([g, s]) => [g, s.rows, s.dataRows, s.split, s.sepOk, s.stable])));
+    // balanced rows: no row is a stray remnant next to the others
+    check(`${w}-balanced`, all.every(s => s.rows === 1 || Math.min(...s.rowW) >= 0.25 * Math.max(...s.rowW)), JSON.stringify(all.map(s => s.rowW)));
+    const gap = ref.sheet[1] - ref.strip[3];
+    check(`${w}-sheet-follows`, all.every(s => s.sheet[1] - s.strip[3] === gap && s.fbar[1] === s.sheet[1] && s.gridFilled), JSON.stringify(all.map(s => [s.strip[3], s.sheet[1], s.fbar[1], s.gridFilled])));
+    check(`${w}-no-overlap`, ref.file[2] <= ref.tabs[0] && ref.tabs[2] <= w && !ref.quick, JSON.stringify([ref.file, ref.tabs, ref.quick]));
+    summary.push(`${w}px rows ${GROUPS.map(g => g + ' ' + seen[g].rows).join(', ')}`);
+    // the File menu open over the Home tab
+    await js("document.querySelector('.gtab[data-group=home]').click()");
+    await clickEl(wc, '#filebtn');
+    const m = await js(`(() => { const m = document.querySelector('.dk-menu'); if (!m) return null; const b = m.getBoundingClientRect();
+      return { l: b.left, r: b.right, b: b.bottom, sh: m.scrollHeight, ch: m.clientHeight, vw: innerWidth, vh: innerHeight }; })()`);
+    check(`${w}-file-menu-in-window`, m && m.l >= 0 && m.r <= m.vw && m.b <= m.vh, JSON.stringify(m));
+    await shot(`${w}-filemenu.png`);
+    if (w === 830) {
+      await js("document.documentElement.dataset.theme = 'dark'");
+      await shot('830-filemenu-dark.png');
+      await js("delete document.documentElement.dataset.theme");
+    }
+    await pressKey(wc, 'Escape');
   }
-  await clickEl(wc, '.gtab[data-group=home]');
+  // the quick bar over a selection keeps its place when a tab switch moves the grid (830 px: Home has more rows than Help)
+  doc.win.setContentSize(830, h0);
+  await sleep(400);
+  await js("document.querySelector('.gtab[data-group=help]').click()");
+  await sleep(250);
+  const cell = () => js(`(() => { const h = [...document.querySelectorAll('.ch')].find(e => e.textContent === 'C').getBoundingClientRect();
+    const r = [...document.querySelectorAll('.rh')].find(e => e.textContent === '12').getBoundingClientRect();
+    const q = document.getElementById('quickbar'), b = q.getBoundingClientRect();
+    return { cx: Math.round(h.left + h.width / 2), cy: Math.round(r.top + r.height / 2), top: r.top, shown: !q.hidden, qTop: b.top, qBottom: b.bottom }; })()`);
+  let c = await cell();
+  wc.sendInputEvent({ type: 'mouseMove', x: c.cx, y: c.cy });
+  wc.sendInputEvent({ type: 'mouseDown', x: c.cx, y: c.cy, button: 'left', clickCount: 1 });
+  wc.sendInputEvent({ type: 'mouseUp', x: c.cx, y: c.cy, button: 'left', clickCount: 1 });
+  await until(async () => (await cell()).shown, 2000);
+  const before = await cell();
+  await js("document.querySelector('.gtab[data-group=home]').click()");
+  await sleep(400);
+  const after = await cell();
+  check('quickbar-follows-grid', before.shown && after.shown && after.top !== before.top && Math.abs((after.top - after.qBottom) - (before.top - before.qBottom)) <= 1,
+    JSON.stringify({ before, after }));
+  await js("document.querySelector('.gtab[data-group=home]').click()");
   doc.win.setContentSize(w0, h0);
   await sleep(300);
   await clickEl(wc, '.gtab[data-group=view]');
-  const report = results.join(' ');
+  const report = results.join(' ') + ` (${summary.join('; ')})`;
   return { ok: !report.includes('FAIL'), report };
-}
-
-// Dev aid (TABELE_MEASURE=<dir>): the boxes of the primary panel, the tabs, the options card and the sheet below
-// for every group at 1000/1130/1204/1440px, in English and Bosnian; a group's first-row control top beside the
-// primary panel's; screenshots <dir>/tabele-<w>-<group>[-bs].png at 1130/1204; JSON in <dir>/tabele-measure.json.
-// ok when every box is identical across the groups at each width and language.
-async function measureChrome(doc, dir) {
-  const wc = doc.win.webContents;
-  const js = code => wc.executeJavaScript(code);
-  fs.mkdirSync(dir, { recursive: true });
-  const [, h0] = doc.win.getContentSize();
-  const rows = [], bad = [];
-  const BOXES = `(() => {
-    const R = id => { const b = document.getElementById(id).getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v * 10) / 10); };
-    const top = el => Math.min(...[...el.querySelectorAll('button, input')].filter(e => e.getClientRects().length).map(e => Math.round(e.getBoundingClientRect().top)));
-    const o = document.getElementById('options'), p = o.style.width; o.style.width = 'max-content'; const natural = Math.round(o.getBoundingClientRect().width); o.style.width = p;
-    const c = document.getElementById('chrome');
-    return { group: document.querySelector('#grouptabs .gtab.active').dataset.group, primary: R('toolbar'), tabs: R('grouptabs'), card: R('options'), content: R('sheet'),
-      multirow: c.hasAttribute('data-multirow'), stacked: c.hasAttribute('data-stacked'), primaryTop: top(document.getElementById('toolbar')), optionsTop: top(o), natural }; })()`;
-  for (const lang of ['en', 'bs']) {
-    if (i18n.language() !== lang) { applyLanguage(lang); await sleep(800); }
-    for (const w of [1000, 1130, 1204, 1440]) {
-      doc.win.setContentSize(w, h0);
-      await sleep(600);
-      const at = [];
-      for (const g of ['home', 'data', 'view', 'design']) {
-        await js(`document.querySelector('.gtab[data-group=${g}]').click()`);
-        await sleep(250);
-        const r = Object.assign({ lang, w }, await js(BOXES));
-        at.push(r);
-        rows.push(r);
-        if (w === 1130 || w === 1204) fs.writeFileSync(path.join(dir, `tabele-${w}-${g}${lang === 'en' ? '' : '-bs'}.png`), (await wc.capturePage()).toPNG());
-      }
-      const key = r => JSON.stringify([r.primary, r.tabs, r.card, r.content]);
-      if (new Set(at.map(key)).size > 1) bad.push(`${lang} ${w}px`);
-      if (at.some(r => r.optionsTop !== at[0].primaryTop)) bad.push(`${lang} ${w}px top`);
-    }
-  }
-  fs.writeFileSync(path.join(dir, 'tabele-measure.json'), JSON.stringify(rows, null, 1));
-  return { ok: !bad.length, summary: bad.length ? 'boxes differ across groups at ' + bad.join(', ') : 'boxes identical across groups at every width (en, bs)' };
 }
 
 // Styled tooltips (renderer #tip): hover an element with a real mouse move to this webContents only.
@@ -1694,33 +1703,89 @@ async function hoverTip(wc, selector) {
   return { early, text: await tipText(wc) };
 }
 
-// Window chrome: icon-only primary panel, and the groups card to the right of it (wide) or below it (narrow).
+// Window chrome: the tab row (filled File button, tabs; no quick-access icons) above the
+// menu strip, no old file panel; the File menu (shared filemenu.js) by mouse and keyboard: ARIA, items with icons and
+// shortcuts in three groups, arrows / Home / End, Escape returns focus to the File button, Enter / Space / ArrowDown
+// open it, a click outside closes it, an item runs its command (Settings… opens the Settings window, inactive).
 async function smokeChrome(doc) {
   const wc = doc.win.webContents;
   const js = code => wc.executeJavaScript(code);
   const results = [];
   const check = (name, cond, extra = '') => results.push(`${name}:${cond ? 'ok' : 'FAIL' + (extra ? ' [' + extra + ']' : '')}`);
-  const tb = await js(`[...document.querySelectorAll('#toolbar button')].map(b => ({ cmd: b.dataset.cmd, aria: b.getAttribute('aria-label'),
-    text: b.innerText.trim(), title: b.hasAttribute('title'), w: Math.round(b.getBoundingClientRect().width) }))`);
-  check('icon-only', tb.length === 9 && tb.every(b => b.aria && !b.text && !b.title && b.w === 34), JSON.stringify(tb));
-  const boxes = () => js(`(() => { const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
-    return { w: window.innerWidth, toolbar: r('toolbar'), groups: r('groupbar'), card: r('options'), sheet: r('sheet') }; })()`);
-  const shotDir = process.env.TABELE_SMOKE_SCREENSHOT_DIR;
-  const shot = async name => { if (shotDir) fs.writeFileSync(path.join(shotDir, name), (await doc.win.webContents.capturePage()).toPNG()); };
   const [w0, h0] = doc.win.getContentSize();
+  const row = () => js(`(() => { const R = id => { const b = document.getElementById(id).getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
+    const f = document.getElementById('filebtn'), cs = getComputedStyle(f), accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    const probe = document.createElement('div'); probe.style.color = accent; document.body.appendChild(probe); const accentRgb = getComputedStyle(probe).color; probe.remove();
+    return { w: innerWidth, file: R('filebtn'), tabs: R('grouptabs'), strip: R('options'), sheet: R('sheet'), oldPanel: !!document.getElementById('toolbar'),
+      label: f.textContent.trim(), filled: cs.backgroundColor === accentRgb, popup: f.getAttribute('aria-haspopup'), expanded: f.getAttribute('aria-expanded'),
+      quick: !!document.querySelector('#quick, .dk-quick, [data-dk-quick]') }; })()`);
+  await moveAway(wc); // not hovering the File button (its hover colour differs)
+  for (const w of [1200, 830, 620, 560]) {
+    doc.win.setContentSize(w, h0);
+    await sleep(350);
+    const r = await row();
+    check(`${w}-tab-row`, !r.oldPanel && !r.quick && r.file.r <= r.tabs.l && r.tabs.r <= r.w && Math.abs(r.file.b - r.tabs.b) <= 3 && r.strip.t >= r.tabs.b - 1 && r.strip.t <= r.tabs.b + 1 && r.sheet.t > r.strip.b, JSON.stringify(r));
+    if (w === 1200) check('file-button', r.label === 'File' && r.filled && r.popup === 'menu' && r.expanded === 'false', JSON.stringify(r));
+  }
   doc.win.setContentSize(1200, h0);
   await sleep(300);
-  const wide = await boxes();
-  check('wide-side-by-side', wide.groups.l >= wide.toolbar.r && Math.abs(wide.card.b - wide.toolbar.b) <= 1 && wide.sheet.t > wide.card.b, JSON.stringify(wide));
-  await shot('chrome-wide.png');
-  doc.win.setContentSize(640, h0);
-  await sleep(300);
-  const narrow = await boxes();
-  check('narrow-wraps-below', narrow.groups.t >= narrow.toolbar.b && narrow.groups.r <= narrow.w && narrow.sheet.t > narrow.card.b, JSON.stringify(narrow));
-  await shot('chrome-narrow.png');
+  const menu = () => js(`(() => { const m = document.querySelector('.dk-menu'); const a = document.activeElement;
+    return { open: !!m, role: m && m.getAttribute('role'), expanded: document.getElementById('filebtn').getAttribute('aria-expanded'),
+      items: m ? [...m.querySelectorAll('[role=menuitem]')].map(e => e.dataset.id).join() : '',
+      labels: m ? [...m.querySelectorAll('.dk-menu__label')].map(e => e.textContent).join('|') : '',
+      kbd: m ? [...m.querySelectorAll('.dk-menu__item')].map(e => (e.querySelector('kbd') || {}).textContent || '').join('|') : '',
+      icons: m ? m.querySelectorAll('.dk-menu__icon svg').length : 0, seps: m ? m.querySelectorAll('.dk-menu__sep').length : 0,
+      focus: a === document.getElementById('filebtn') ? 'button' : a && a.classList.contains('dk-menu__item') ? a.dataset.id : a === m ? 'menu' : a && (a.id || a.tagName) }; })()`);
+  // mouse
+  await clickEl(wc, '#filebtn');
+  const m1 = await menu();
+  check('menu-opens-on-click', m1.open && m1.role === 'menu' && m1.expanded === 'true' && m1.focus === 'menu' &&
+    m1.items === 'new,open,save,saveAs,print,exportPdf,settings' && m1.labels === 'New|Open…|Save|Save As…|Print…|Export as PDF…|Settings…' &&
+    m1.kbd === '⌘N|⌘O|⌘S|⇧⌘S|⌘P||⌘,' && m1.icons === 7 && m1.seps === 2, JSON.stringify(m1));
+  const seq = [];
+  for (const k of ['Down', 'Down', 'End', 'Home', 'Up']) { await pressKey(wc, k); seq.push((await menu()).focus); }
+  check('menu-arrows', seq.join() === 'new,open,settings,new,settings', seq.join());
+  await pressKey(wc, 'Escape');
+  const m2 = await menu();
+  check('menu-escape', !m2.open && m2.expanded === 'false' && m2.focus === 'button', JSON.stringify(m2));
+  // keyboard on the focused File button
+  const opened = [];
+  for (const k of ['Return', 'Space', 'Down']) {
+    await pressKey(wc, k);
+    const s = await menu();
+    opened.push(`${k}:${s.open && s.focus === 'new' ? 'ok' : JSON.stringify(s)}`);
+    await pressKey(wc, 'Escape');
+  }
+  check('menu-opens-by-key', opened.every(x => x.endsWith(':ok')), opened.join(' '));
+  // a click outside closes it
+  await clickEl(wc, '#filebtn');
+  await clickEl(wc, '#status');
+  check('menu-click-outside', !(await menu()).open);
+  // an item runs its command: Settings… by keyboard, then by mouse (the Settings window opens without taking the focus)
+  const settingsOpen = () => !!(settingsWin && !settingsWin.isDestroyed());
+  if (settingsOpen()) settingsWin.close();
+  await sleep(200);
+  await js("document.getElementById('filebtn').focus()");
+  await pressKey(wc, 'Return');
+  await pressKey(wc, 'End');
+  await pressKey(wc, 'Return');
+  const byKey = await until(settingsOpen, 3000);
+  const afterKey = await menu();
+  if (settingsOpen()) settingsWin.close();
+  await until(() => !settingsOpen(), 2000);
+  await clickEl(wc, '#filebtn');
+  await clickEl(wc, '.dk-menu [data-id=settings]');
+  const byMouse = await until(settingsOpen, 3000);
+  const afterMouse = await menu();
+  const focused = BrowserWindow.getFocusedWindow();
+  if (settingsOpen()) settingsWin.close();
+  await until(() => !settingsOpen(), 2000);
+  check('menu-activates', byKey && byMouse && !afterKey.open && !afterMouse.open && afterKey.focus === 'button' && (!focused || focused !== settingsWin),
+    JSON.stringify({ byKey, byMouse, afterKey, afterMouse }));
   doc.win.setContentSize(w0, h0);
   await sleep(300);
-  const report = results.join(' ') + ` (1200px: toolbar ${wide.toolbar.l}-${wide.toolbar.r}, groups from x=${wide.groups.l}; 640px: toolbar bottom ${narrow.toolbar.b}, groups top ${narrow.groups.t})`;
+  await js("document.getElementById('editor').focus()");
+  const report = results.join(' ');
   return { ok: !report.includes('FAIL'), report };
 }
 
@@ -1763,7 +1828,7 @@ async function smokeQuickbar(doc) {
   check('not-immediate', !(await bar()).shown);
   let q = await shown();
   const mid = (q.l + q.r) / 2;
-  check('above', q.shown && q.placement === 'above' && Math.abs(q.b - (c12.t - 8)) <= 2 && Math.abs(mid - c12.cx) <= 2 && q.buttons === 7, JSON.stringify({ q, c12 }));
+  check('above', q.shown && q.placement === 'above' && Math.abs(q.b - (c12.t - 8)) <= 2 && Math.abs(mid - c12.cx) <= 2 && q.buttons === 8, JSON.stringify({ q, c12 }));
   // (the Design checks already applied colours, so this is not the empty-history order; see npm test for that)
   check('six-shown', q.order.split(',').length === 6, q.order);
   // tooltip on a bar button (and screenshot of the bar)
@@ -1818,6 +1883,16 @@ async function smokeQuickbar(doc) {
   await clickCell('E', 12);
   q = await shown();
   check('escape', escHidden && q.shown);
+  // the bar's × (last button): hidden until the selection changes; selection, focus and edit state unchanged
+  const lastIsClose = await js("(() => { const b = [...document.querySelectorAll('#quickbar button')].pop(); return b.hasAttribute('data-close') && b.getAttribute('aria-label') === 'Close'; })()");
+  const selBefore = await js("document.getElementById('namebox').value");
+  await clickEl(wc, '#quickbar [data-close]');
+  await sleep(400);
+  const closedHidden = !(await bar()).shown;
+  const kept = (await js("document.getElementById('namebox').value")) === selBefore && (await focusOk()) && !(await editingNow());
+  await clickCell('E', 13);
+  q = await shown();
+  check('close-button', lastIsClose && closedHidden && kept && q.shown, JSON.stringify({ lastIsClose, closedHidden, kept, selBefore }));
   // the setting (Settings checkbox / View menu) turns it off
   setSetting('quickBar', false);
   await until(async () => !(await bar()).shown, 1500);
@@ -2070,7 +2145,8 @@ async function smokeLanguage(doc, watchErrors) {
     };
   };
   const uiLabels = () => wc.executeJavaScript(`({
-    newBtn: document.querySelector('#toolbar [data-cmd=new]').getAttribute('aria-label'),
+    zoomInBtn: document.querySelector('#zoomctl [data-zoom=in]').getAttribute('aria-label'),
+    fileBtn: document.getElementById('filebtn').textContent.trim(),
     group: [...document.querySelectorAll('#grouptabs .gtab')].map(e => e.textContent),
     options: [...document.querySelectorAll('#options button')].map(e => e.textContent.trim()),
     htmlLang: document.documentElement.lang,
@@ -2095,8 +2171,12 @@ async function smokeLanguage(doc, watchErrors) {
     const dataLabels = await wc.executeJavaScript("[...document.querySelectorAll('#options button')].map(e => e.textContent.trim()).join('|')");
     await shot(doc.win, `main-${code}-data.png`);
     await wc.executeJavaScript("document.querySelector('.gtab[data-group=view]').click()");
+    // the File menu's items in this language (opened and closed by script: the pointer stays put)
+    const fileItems = await wc.executeJavaScript(`(() => { const b = document.getElementById('filebtn'); b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      const m = document.querySelector('.dk-menu'); const r = m ? [...m.querySelectorAll('.dk-menu__label')].map(e => e.textContent).join('|') + '#' + m.getAttribute('aria-label') : '';
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); return r + (document.querySelector('.dk-menu') ? ' (still open)' : ''); })()`);
     // native title bar: file name + edited state, translated
-    return { ui, menu, settingsLabel, stored, title: sw.getTitle(), sheet1: newBook().sheetNames()[0], homeLabels, dataLabels, docTitle: doc.win.getTitle() };
+    return { ui, menu, settingsLabel, stored, title: sw.getTitle(), sheet1: newBook().sheetNames()[0], homeLabels, dataLabels, fileItems, docTitle: doc.win.getTitle() };
   };
   const startLang = i18n.language();
   // Design group with the background palette open (layout check), then back to the View group
@@ -2110,7 +2190,7 @@ async function smokeLanguage(doc, watchErrors) {
   };
   const bs = await choose('bs');
   // styled tooltip: name + shortcut after the hover delay, and it follows a live language switch
-  const tipBs = await hoverTip(wc, '#toolbar [data-cmd=save]');
+  const tipBs = await hoverTip(wc, '#zoomctl [data-zoom=in]');
   await shot(doc.win, 'main-bs-tooltip.png');
   await shot(doc.win, 'main-bs.png');
   await shotPalette('main-bs-design.png');
@@ -2121,7 +2201,7 @@ async function smokeLanguage(doc, watchErrors) {
     await shot(doc.win, 'main-bs-narrow.png');
     doc.win.setSize(w0, h0);
   }
-  const bsOk = bs.ui.newBtn === 'Novo' && tipBs.early === false && tipBs.text === 'Sačuvaj ⌘S' && bs.ui.group.join() === 'Početna,Podaci,Prikaz,Dizajn' &&
+  const bsOk = bs.ui.zoomInBtn === 'Uvećaj' && bs.ui.fileBtn === 'Datoteka' && bs.fileItems === 'Novo|Otvori…|Sačuvaj|Sačuvaj kao…|Štampaj…|Izvezi kao PDF…|Postavke…#Datoteka' && tipBs.early === false && tipBs.text === 'Uvećaj ⌘=' && bs.ui.group.join() === 'Početna,Podaci,Prikaz,Dizajn,Pomoć' &&
     bs.menu.format.join('|') === 'Boja teksta|Boja pozadine|Automatski|Bez boje|Više boja…' && bs.docTitle.includes('Izmijenjeno') &&
     bs.menu.home.join('|') === 'Podvučeno|Precrtano|Spoji i centriraj|Ivice|Automatski zbir' && bs.homeLabels === 'Veličina fonta|Podvučeno|Format broja|Automatski zbir' &&
     bs.ui.options.slice(0, 5).join('|') === 'Automatska širina odabranih kolona|Automatska širina svih kolona|Zamrzni okna|Sakrij|Visina reda' &&
@@ -2130,14 +2210,14 @@ async function smokeLanguage(doc, watchErrors) {
     bs.menu.view[0] === 'Automatska širina odabranih kolona' && bs.menu.view[1] === 'Automatska širina svih kolona' &&
     bs.menu.settings === 'Postavke…' && bs.settingsLabel === 'Jezik' && bs.stored === 'bs' && bs.title === 'Postavke' && bs.sheet1 === 'List1';
   // the tooltip is still under the pointer: switch back to English and read it again without moving
-  await hoverTip(wc, '#toolbar [data-cmd=save]');
+  await hoverTip(wc, '#zoomctl [data-zoom=in]');
   const en = await choose('en');
   const tipEnLive = await tipText(wc);
   await moveAway(wc);
   await shot(doc.win, 'main-en.png');
   await shotPalette('main-en-design.png');
   await shot(sw, 'settings-en.png');
-  const enOk = en.ui.newBtn === 'New' && tipEnLive === 'Save ⌘S' && en.ui.group.join() === 'Home,Data,View,Design' &&
+  const enOk = en.ui.zoomInBtn === 'Zoom in' && en.ui.fileBtn === 'File' && en.fileItems === 'New|Open…|Save|Save As…|Print…|Export as PDF…|Settings…#File' && tipEnLive === 'Zoom in ⌘=' && en.ui.group.join() === 'Home,Data,View,Design,Help' &&
     en.menu.format.join('|') === 'Text Colour|Background Colour|Automatic|No fill|More colours…' && en.docTitle.includes('Edited') &&
     en.menu.home.join('|') === 'Underline|Strikethrough|Merge & centre|Borders|AutoSum' && en.homeLabels === 'Font size|Underline|Number format|AutoSum' &&
     en.ui.options.slice(0, 5).join('|') === 'Auto-fit selected columns|Auto-fit all columns|Freeze panes|Hide|Row height' &&
@@ -2146,7 +2226,7 @@ async function smokeLanguage(doc, watchErrors) {
     en.menu.view[1] === 'Auto-fit All Columns' && en.menu.settings === 'Settings…' && en.settingsLabel === 'Language' &&
     en.stored === 'en' && en.title === 'Settings' && en.sheet1 === 'Sheet1';
   sw.close();
-  const fmt = (code, r) => `${code}: toolbar aria "${r.ui.newBtn}", tooltip "${code === 'bs' ? tipBs.text : tipEnLive}", groups "${r.ui.group.join(' / ')}", format menu "${r.menu.format.join(' / ')}", options "${r.ui.options.join(' / ')}", ` +
+  const fmt = (code, r) => `${code}: zoom-in aria "${r.ui.zoomInBtn}", tooltip "${code === 'bs' ? tipBs.text : tipEnLive}", groups "${r.ui.group.join(' / ')}", format menu "${r.menu.format.join(' / ')}", options "${r.ui.options.join(' / ')}", ` +
     `menu [${r.menu.top.slice(1).join(', ')}], view menu "${r.menu.view.slice(0, 2).join(' / ')}", settings.json language=${r.stored}, new sheet "${r.sheet1}"`;
   return {
     ok: bsOk && enOk,

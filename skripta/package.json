@@ -1,7 +1,7 @@
 {
   "name": "skripta",
   "productName": "Skripta",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A very simple screenwriting app for writing, opening and saving screenplays in Fountain and Final Draft files.",
   "main": "src/main/main.js",
   "private": true,

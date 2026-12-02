@@ -507,6 +507,32 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     assert.deepStrictEqual(h.support.windows.feedback.moves, []);
   });
 
+  await test('feedback type: openFeedback(…, { type }) and the IPC preselect it once; unknown types and the menu item do not', () => {
+    const h = loadSupportMain();
+    const infoOf = w => h.handlers['support:info']({ sender: w.webContents });
+    h.handlers['support:open-feedback']({ sender: h.docWin.webContents }, 'request');
+    const w = h.support.windows.feedback;
+    assert.strictEqual(infoOf(w).type, 'request', 'the form is told the asked type');
+    assert.strictEqual(infoOf(w).type, null, 'only once: a later re-render (language switch) keeps what the user chose');
+    // asked again while open: the open form is told to re-render with the new type
+    const sent = [];
+    w.webContents.send = ch => sent.push(ch);
+    h.support.openFeedback(h.docWin, { type: 'problem' });
+    assert.strictEqual(h.support.windows.feedback, w, 'no second window');
+    assert.deepStrictEqual(sent, ['support:changed']);
+    assert.strictEqual(infoOf(w).type, 'problem');
+    // no type (Help menu, About, the old toolbar call) or an unknown one: nothing preselected, no re-render
+    h.support.menuItem().click({}, h.docWin);
+    h.handlers['support:open-feedback']({ sender: h.docWin.webContents });
+    h.handlers['support:open-feedback']({ sender: h.docWin.webContents }, 'feature');
+    h.support.openFeedback(null, { type: 'bogus' });
+    assert.deepStrictEqual(sent, ['support:changed']);
+    assert.strictEqual(infoOf(w).type, null);
+    w.close();
+    h.support.openFeedback(h.docWin, { type: 'request' });
+    assert.strictEqual(infoOf(h.support.windows.feedback).type, 'request', 'a new window gets it too');
+  });
+
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   console.log(results.join('\n'));
   console.log(`support self-test: ${passed} passed, ${failed} failed`);

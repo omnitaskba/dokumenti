@@ -87,6 +87,7 @@ const argValue = platformLib.argValue;
 
 /** Brings a window to the front (Windows: also out of the taskbar when minimised). */
 function reveal(win) {
+  if (TEST_MODE) { win.showInactive(); return; } // test runs never take the focus from the user's own windows
   if (!IS_MAC && win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -761,6 +762,7 @@ function registerIpc() {
   ipcMain.handle('settings:set', (_e, patch) => applySettings(patch));
   handle('renderer:ready', (doc, report) => { doc.resolveReady(report); return true; });
   handle('print:ready', () => true);
+  handle('app:about', () => { about.open(); return true; }); // the Help tab's About button (as the menu item)
 }
 
 // Spelling. macOS: the system checker (its own languages; nothing is downloaded). Windows/Linux: Electron's Hunspell

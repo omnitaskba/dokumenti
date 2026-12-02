@@ -42,11 +42,15 @@ function compareSemver(a, b) {
 
 // ---------------------------------------------------------------- URLs
 
-// The check request: only app, version, platform and arch (API.md §4); nothing else is sent.
-function checkUrl({ app, version, platform, arch }, env = process.env) {
+// The check request: only app, version, platform and arch (API.md §4), plus, at most once each, the anonymous count
+// flags `first=1` (this copy has never been counted) and `daily=1` (first check of this UTC day) from countFlags();
+// nothing else is sent: no install id, nothing that tells one copy from another.
+function checkUrl({ app, version, platform, arch, count }, env = process.env) {
   if (!APPS.includes(app)) throw new Error('unknown app ' + app);
   if (!parseSemver(version)) throw new Error('not a version: ' + version);
   const q = new URLSearchParams({ version: String(version), platform: platform === 'win32' ? 'win32' : 'darwin', arch: arch === 'x64' ? 'x64' : 'arm64' });
+  if (count && count.first === true) q.append('first', '1');
+  if (count && count.daily === true) q.append('daily', '1');
   return `${server.serverBase(env)}/api/updates/${app}?${q}`;
 }
 
@@ -108,7 +112,18 @@ function parseResponse(r, { app, current, platform }, env = process.env) {
 // ---------------------------------------------------------------- settings state
 
 // settings.json "updates": { auto: boolean (check automatically, default on), skipped: version | null,
-// prompted: { version, at } | null (last automatic prompt) }
+// prompted: { version, at } | null (last automatic prompt), counted: { first: boolean, day: 'YYYY-MM-DD' | null }
+// (anonymous counting: was this copy counted as a new install, the last UTC day it was counted as active) }
+const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+function isDay(d) {
+  if (typeof d !== 'string' || !DAY_RE.test(d)) return false;
+  const t = Date.parse(d + 'T00:00:00Z');
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === d;
+}
+function sanitizeCounted(c) {
+  const o = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
+  return { first: o.first === true, day: isDay(o.day) ? o.day : null };
+}
 function sanitizeState(s) {
   const o = s && typeof s === 'object' && !Array.isArray(s) ? s : {};
   const p = o.prompted && typeof o.prompted === 'object' ? o.prompted : null;
@@ -116,7 +131,31 @@ function sanitizeState(s) {
     auto: typeof o.auto === 'boolean' ? o.auto : true,
     skipped: typeof o.skipped === 'string' && parseSemver(o.skipped) ? o.skipped : null,
     prompted: p && typeof p.version === 'string' && parseSemver(p.version) && Number.isFinite(p.at) && p.at > 0 ? { version: p.version, at: p.at } : null,
+    counted: sanitizeCounted(o.counted),
   };
+}
+
+// ---------------------------------------------------------------- anonymous counting
+
+// The UTC date of `now` (ms) as 'YYYY-MM-DD'; null for a clock that makes no sense.
+function utcDay(now) {
+  const d = new Date(now);
+  return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+}
+
+// Which count flags a check sent at `now` carries: `first` until one check with it succeeded, `daily` on the first
+// successful check of each UTC day. -> { first, daily } (both booleans; for checkUrl's `count`)
+function countFlags(state, now) {
+  const c = sanitizeState(state).counted;
+  const today = utcDay(now);
+  return { first: !c.first, daily: !!today && c.day !== today };
+}
+
+// The `counted` state after a check sent at `now` got a valid answer (update or not). A failed check keeps the old
+// state, so its flags are sent again next time.
+function countedAfter(state, now) {
+  const c = sanitizeState(state).counted;
+  return { first: true, day: utcDay(now) || c.day };
 }
 
 // Automatic checks only: not for a skipped version, and at most once per version per day. A manual check always shows.
@@ -294,6 +333,7 @@ function resizeKeepingCentre(win, before, screen) {
 module.exports = {
   APPS, FIRST_CHECK_MS, CHECK_EVERY_MS, PROMPT_AGAIN_MS, NOTES_MAX,
   parseSemver, compareSemver, checkUrl, isAllowedFeed, cleanNotes, parseResponse, sanitizeState, shouldPrompt,
+  utcDay, countFlags, countedAfter,
   createScheduler, signatureKind, transition, buttons, saveForRestart,
   placeWindow, anchorBounds, positionWindow, bringToAnchor, resizeKeepingCentre,
 };

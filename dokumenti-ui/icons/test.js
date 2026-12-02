@@ -31,7 +31,7 @@ const INVENTORY = {
     'table-of-contents', 'watermark', 'ai'],
   page: ['page-size', 'orientation-portrait', 'orientation-landscape', 'margins', 'header-footer', 'ruler', 'spelling',
     'word-count', 'track-changes', 'accept', 'reject', 'accept-all', 'reject-all', 'comments-panel', 'zoom-in', 'zoom-out',
-    'zoom-reset', 'sidebar', 'language', 'info', 'warning', 'help'],
+    'zoom-reset', 'sidebar', 'language', 'info', 'warning', 'help', 'report', 'idea', 'update'],
 };
 
 let failures = 0;

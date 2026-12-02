@@ -14,40 +14,21 @@ body {
   background: transparent; /* the window ground is <html class="dk-window"> */
 }
 
-/* ------------------------------------------------------------------ top: primary panel + groups card */
-
+/* ------------------------------------------------------------------ top: primary menu */
+/* Shared generated/components.css (.dk-tabrow, .dk-filebtn, .dk-tabs, .dk-toolbar__options, .dk-more,
+   .dk-menu), generated/toolbar.js (the strip's rows, .dk-eol, More) and generated/filemenu.js (the File menu), as in
+   Tabele. Keep #options free of padding-right, flex-wrap and align-content rules so the shared layout applies. */
 #bar {
   flex: none;
   position: relative;
   z-index: 20; /* tooltips and popovers above the pages */
-  padding-top: var(--space-4);
+  padding: 8px 12px 12px; /* as Tabele's chrome */
 }
-/* Compact: one row (primary panel + groups card) from about 1185px with English or Bosnian labels. The
-   primary panel and the card get less side padding, the two panels a smaller gap (rows keep 10px). */
-#bar { column-gap: 8px; }
-#filebar { flex: none; padding-left: 6px; padding-right: 6px; }
-/* The groups card (dk-tabs on a dk-panel) sits right of the primary panel when it fits (shared basis
-   560px: Home then wraps to two rows beside a two-line primary panel, generated/toolbar.js). */
 #options { position: relative; }
-#options > .group[hidden] { display: none; }
-#options > .group { row-gap: var(--space-1); padding-left: 6px; padding-right: 6px; }
 #options .dk-option { padding: 0 8px; }
-/* the first tab joins the card: square its top-left corner when that tab is selected */
-#groups:has(#tab-home[aria-selected="true"]) #options { border-top-left-radius: 0; }
-#groups .dk-tabs { padding-left: 0; }
-/* Stacked (toolbar.js sets data-stacked when the card does not fit beside the panel): two tight rows,
-   the tabs on the panel's row to its right and sitting on the full-width card below. */
-#bar[data-stacked] { row-gap: 0; }
-#bar[data-stacked] #groups { display: contents; }
-#bar[data-stacked] #filebar { margin-bottom: 10px; }
-#bar[data-stacked] #groups .dk-tabs { flex: 1 1 auto; align-self: flex-end; }
-#bar[data-stacked] .dk-tab { padding: 0 14px; } /* Bosnian tabs still fit beside the panel at 640px */
-#bar[data-stacked] #options { flex: 1 1 100%; }
-#bar[data-stacked] #groups #options { border-top-left-radius: var(--radius-lg); }
-/* a tooltip of a control at the card's right end opens leftwards, so it stays inside the window */
-#options .group > :last-child > .dk-tip:last-child > .dk-tooltip,
-#options .group > .dk-tip:last-child > .dk-tooltip { left: auto; right: 0; transform: none; }
-/* Two-line toolbar: shared generated/toolbar.js + components.css (data-multirow, .dk-eol). */
+/* a tooltip of a control at the strip's right end opens leftwards (stays in the window) */
+#options > .dk-cluster:last-child > .dk-tip:last-child > .dk-tooltip,
+#options > .dk-cluster:last-child > :last-child > .dk-tip:last-child > .dk-tooltip { left: auto; right: 0; transform: none; }
 /* ------------------------------------------------------------------ popover menus */
 
 #popover {
@@ -178,7 +159,6 @@ body.ready #loading { display: none; }
 .tb-check input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* option buttons in the groups (icon + label), as Tekst's Insert group */
-#options .group { flex-wrap: wrap; }
 #btn-element { min-width: 150px; justify-content: space-between; }
 #popover.element-menu .menu-item { flex-wrap: nowrap; }
 #popover .menu-item kbd { margin-left: auto; padding-left: var(--space-5); font: inherit; font-size: 12px; color: var(--ink-muted); }

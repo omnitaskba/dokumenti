@@ -152,7 +152,7 @@ app.on('second-instance', (_e, argv, cwd, data) => {
   if (!appReady) { pendingOpen.push(...files); return; }
   if (files.length) { openFiles(files); return; }
   const doc = [...docs.values()][0];
-  if (doc) { doc.win.show(); doc.win.focus(); } else createWindow();
+  if (doc) reveal(doc.win); else createWindow();
 });
 
 // ------------------------------------------------------------------ documents
@@ -187,6 +187,15 @@ function windowGround() {
     groundColor = groundColor || '#cfd8e6';
   }
   return groundColor;
+}
+
+// Brings a document window forward. In a test run (smoke, save-all and quit hosts) it is only shown, never focused:
+// the user works on this Mac while the tests run, and a test window must never take the keyboard or come to the front.
+function reveal(win) {
+  if (TEST_MODE) { win.showInactive(); return; }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 function createWindow(file = null, loaded = null) {
@@ -297,7 +306,7 @@ async function resolveQuitThenQuit() {
     result = await lifecycle.resolveQuit(list, {
       isDirty: d => !d.win.isDestroyed() && d.dirty,
       ask: async d => {
-        if (TEST_MODE) d.win.showInactive(); else { if (d.win.isMinimized()) d.win.restore(); d.win.show(); d.win.focus(); }
+        reveal(d.win);
         d.prompting = true;
         try { return await askSave(d); } finally { d.prompting = false; }
       },
@@ -339,7 +348,7 @@ async function openFiles(files) {
 async function openPath(file) {
   file = path.resolve(file);
   for (const d of docs.values()) {
-    if (d.filePath === file) { d.win.show(); d.win.focus(); return d; }
+    if (d.filePath === file) { reveal(d.win); return d; }
   }
   let loaded;
   try {
@@ -670,8 +679,7 @@ function sendMenu(cmd) {
 function openSettings() {
   let doc = focusedDoc() || [...docs.values()][0];
   if (!doc) doc = createWindow();
-  doc.win.show();
-  doc.win.focus();
+  reveal(doc.win);
   doc.win.webContents.send('menu', 'settings');
 }
 
@@ -765,6 +773,9 @@ function registerIpc() {
     for (const f of (Array.isArray(paths) ? paths : []).filter(x => typeof x === 'string' && x)) await openPath(f);
     return true;
   });
+  // the Help tab (renderer help-card.js): About, as the native menu item ("Check for updates…" uses the updater's own
+  // 'update:check-now')
+  handle('help:about', () => { about.open(); return true; });
   handle('alert', (doc, message, detail) => {
     if (doc.silent) { doc.silentError = detail ? `${message} ${detail}` : message; return null; }
     if (TEST_MODE) { console.error('[skripta] alert:', message, detail || ''); return null; }

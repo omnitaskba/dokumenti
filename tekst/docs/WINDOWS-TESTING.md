@@ -150,7 +150,7 @@ Useful hooks (all already in the app):
 
 ## 10. Report form
 
-- [ ] Help ▸ Report a problem or request a feature… (and the toolbar button next to Settings) opens the report window,
+- [ ] Help ▸ Report a problem or request a feature… (and the Help tab's Report a problem / Request a feature) opens the report window,
       localised, with the OS shown as Windows. **Never press Send.** Close it.
 
 ## 11. About

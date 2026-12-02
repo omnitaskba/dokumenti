@@ -565,29 +565,35 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     const settings = require('../src/main/settings');
     const dir = fs.mkdtempSync(path.join(tmp, 'ud-'));
     assert.equal(settings.load(dir, { locales: ['hr-HR'] }).language, 'bs');
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { language: 'bs', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [], diagnostics: { asked: false, enabled: false, installId: null }, updates: { auto: true, skipped: null, prompted: null } });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')), { language: 'bs', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [], diagnostics: { asked: false, enabled: false, installId: null }, updates: { auto: true, skipped: null, prompted: null, counted: { first: false, day: null } } });
     assert.equal(settings.set('language', 'en'), true);
     assert.equal(settings.load(dir, { locales: ['hr-HR'] }).language, 'en');
     assert.throws(() => settings.set('language', 'xx'));
     fs.writeFileSync(path.join(dir, 'settings.json'), '{"language":"xx","future":1}');
-    assert.deepEqual(settings.load(dir, { locales: ['de'] }), { language: 'en', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [], diagnostics: { asked: false, enabled: false, installId: null }, updates: { auto: true, skipped: null, prompted: null }, future: 1 });
+    assert.deepEqual(settings.load(dir, { locales: ['de'] }), { language: 'en', quickBar: true, currency: 'auto', commandUsage: {}, recentFiles: [], diagnostics: { asked: false, enabled: false, installId: null }, updates: { auto: true, skipped: null, prompted: null, counted: { first: false, day: null } }, future: 1 });
     // diagnostics: only a sanitised state is accepted (shared diagnostics-core.js sanitizeState)
     assert.equal(settings.set('diagnostics', { asked: true, enabled: true, installId: '1b4e28ba-2fa1-4d3b-a3f5-ef19b5a7633b' }), true);
     assert.throws(() => settings.set('diagnostics', { asked: true, enabled: true, installId: 'not-a-uuid', extra: 1 }));
     fs.writeFileSync(path.join(dir, 'settings.json'), '{"diagnostics":{"enabled":"yes"}}');
     assert.deepEqual(settings.load(dir, { locales: ['en'] }).diagnostics, { asked: false, enabled: false, installId: null });
     // updates: only a sanitised state is accepted (shared update-core.js sanitizeState)
-    assert.equal(settings.set('updates', { auto: false, skipped: '1.0.2', prompted: { version: '1.0.2', at: 1764000000000 } }), true);
+    assert.equal(settings.set('updates', { auto: false, skipped: '1.0.2', prompted: { version: '1.0.2', at: 1764000000000 }, counted: { first: true, day: '2026-12-01' } }), true);
+    assert.throws(() => settings.set('updates', { auto: false, skipped: null, prompted: null }), 'without counted: not the sanitised shape');
+    assert.throws(() => settings.set('updates', { auto: false, skipped: null, prompted: null, counted: { first: true, day: '2026-13-01' } }));
     assert.throws(() => settings.set('updates', { auto: 'no' }));
     assert.throws(() => settings.set('updates', { auto: true, skipped: 'v1', prompted: null }));
     fs.writeFileSync(path.join(dir, 'settings.json'), '{"updates":{"auto":"off","skipped":"latest"}}');
-    assert.deepEqual(settings.load(dir, { locales: ['en'] }).updates, { auto: true, skipped: null, prompted: null });
+    assert.deepEqual(settings.load(dir, { locales: ['en'] }).updates, { auto: true, skipped: null, prompted: null, counted: { first: false, day: null } });
+    // a state saved before counting existed keeps the user's choices (repaired, not reset)
+    fs.writeFileSync(path.join(dir, 'settings.json'), '{"updates":{"auto":false,"skipped":"1.0.2","prompted":null}}');
+    assert.deepEqual(settings.load(dir, { locales: ['en'] }).updates, { auto: false, skipped: '1.0.2', prompted: null, counted: { first: false, day: null } });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')).updates.counted, { first: false, day: null });
   });
 
   await test('shared UI: generated tokens.css / components.css / icons.js / toolbar.js match ../dokumenti-ui byte for byte', () => {
     const { SOURCE, FILES, target } = require('../scripts/sync-ui');
     assert.ok(fs.existsSync(SOURCE), 'shared package missing: ' + SOURCE);
-    assert.ok(FILES.includes('icons/icons.js') && FILES.includes('toolbar.js'));
+    assert.ok(FILES.includes('icons/icons.js') && FILES.includes('toolbar.js') && FILES.includes('filemenu.js'));
     for (const f of [...FILES, ...require('../scripts/sync-ui').MAIN_FILES]) {
       assert.ok(fs.readFileSync(target(f)).equals(fs.readFileSync(path.join(SOURCE, f))), f + ' differs: run npm run sync-ui');
     }
@@ -692,30 +698,96 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.equal(JSON.parse(read('src', 'i18n', 'bs.json'))['menu.help'], 'Pomoć');
   });
 
-  await test('toolbar layout: the mode is decided from ALL groups, so every tab gets the same one', () => {
-    const { decide } = require('../src/renderer/generated/toolbar.js');
-    const N = { home: 1032, data: 513, view: 939, design: 459 }; // the groups' one-row widths (English)
-    const at = (w, naturals) => decide({ inner: w - 24, gap: 10, primaryOneLine: 364, groupsMin: 560, inset: 0, naturals });
-    for (const w of [700, 1000, 1130, 1204, 1300, 1440, 1600]) {
-      const all = at(w, Object.values(N));
-      // the same answer whichever group is shown first (the input order does not matter)
-      for (const g of Object.keys(N)) assert.deepStrictEqual(at(w, [N[g], ...Object.values(N).filter(v => v !== N[g])]), all, w + 'px ' + g);
-      // two-line as soon as ANY group needs it; one row only when every group fits
-      const besides = w - 24 - 364 - 10;
-      assert.strictEqual(all.multirow, !all.stacked && Object.values(N).some(n => n > besides + 0.5), w + 'px');
-      if (all.stacked) assert.strictEqual(all.multirow, false);
+  await test('primary menu layout: rows per tab, balanced, groups whole, at most three rows, then More', () => {
+    const { plan, greedy } = require('../src/renderer/generated/toolbar.js');
+    // Tabele's Home groups at their measured widths (px, separator included except on the last): history, font, align,
+    // valign, wrap, number, sum; drop = the Home tab's More priority (app.js OPTION_GROUPS home.drop)
+    const SEP = 13;
+    const W = [70, 344, 106, 106, 120, 236, 98];
+    const DROP = [0, 0, 0, 4, 2, 3, 1];
+    const items = W.map((w, i) => ({ w: i === W.length - 1 ? w : w + SEP, sep: i === W.length - 1 ? 0 : SEP, drop: DROP[i] }));
+    const seq = items.map((it, i) => ({ i, w: i === items.length - 1 ? it.w - it.sep : it.w }));
+    for (let avail = 200; avail <= 1400; avail += 10) {
+      const r = plan({ items, gap: 2, available: avail, maxRows: 3, moreWidth: 76 });
+      assert.ok(r.rows.length >= 1 && r.rows.length <= 3, avail + 'px: ' + r.rows.length + ' rows');
+      const shown = r.rows.flat().filter(i => i !== 'more');
+      assert.deepStrictEqual([...shown, ...r.hidden].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6], avail + 'px: every group once');
+      assert.deepStrictEqual(shown, [...shown].sort((a, b) => a - b), avail + 'px: order kept');
+      if (r.hidden.length) assert.strictEqual(r.rows.flat().pop(), 'more', avail + 'px: More ends the last row');
+      else {
+        // without More: as many rows as a plain wrap, balanced, and the browser wraps the same at the given width
+        assert.strictEqual(r.rows.length, greedy(seq, avail, 2).length, avail + 'px');
+        if (r.width !== null) assert.deepStrictEqual(greedy(seq, r.width, 2), r.rows, avail + 'px');
+      }
+      // the lowest priority leaves first: valign (4) before number (3) before wrap (2) before sum (1)
+      const order = [3, 5, 4, 6];
+      assert.deepStrictEqual(r.hidden.filter(i => order.includes(i)).sort((a, b) => order.indexOf(a) - order.indexOf(b)), order.slice(0, r.hidden.filter(i => order.includes(i)).length), avail + 'px priority');
     }
-    // a narrow group alone would stay on one row; the widest one decides for all
-    const w = Math.round(24 + 364 + 10 + (Math.min(...Object.values(N).filter(v => v > 560)) + Math.max(...Object.values(N))) / 2);
-    assert.strictEqual(at(w, [Math.min(...Object.values(N))]).multirow, false);
-    assert.strictEqual(at(w, Object.values(N)).multirow, true);
-    // stacked depends only on the primary panel and the groups' basis, never on a group
-    assert.strictEqual(at(700, []).stacked, true);
-    assert.strictEqual(at(1600, Object.values(N)).multirow, false);
-    // the boundary does not oscillate: just above / below the widest group's width
-    const edge = 24 + 364 + 10 + Math.max(...Object.values(N));
-    assert.strictEqual(at(edge + 1, Object.values(N)).multirow, false);
-    assert.strictEqual(at(edge - 1, Object.values(N)).multirow, true);
+    // the decision uses only the strip's width and the groups' widths: a tab's layout at one width is one answer
+    assert.deepStrictEqual(plan({ items, gap: 2, available: 576 }), plan({ items, gap: 2, available: 576 }));
+    // the old "same layout on every tab" rule is gone: no decide() any more
+    assert.strictEqual(require('../src/renderer/generated/toolbar.js').decide, undefined);
+  });
+
+  await test('primary menu: the old file panel is gone; its file actions are in the File menu, its editing actions in Home', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'index.html'), 'utf8');
+    const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+    assert.ok(!/id="toolbar"|dk-toolbar__primary|dk-toolbar__groups/.test(html), 'no primary panel any more');
+    assert.ok(/<button id="filebtn" class="dk-filebtn"/.test(html) && html.includes('generated/filemenu.js'));
+    const fileMenu = /const FILE_MENU = \[([\s\S]*?)\n {2}\];/.exec(app)[1];
+    const ids = [...fileMenu.matchAll(/id: '(\w+)'/g)].map(m => m[1]);
+    assert.deepStrictEqual(ids, ['new', 'open', 'save', 'saveAs', 'print', 'exportPdf', 'settings']);
+    assert.strictEqual((fileMenu.match(/separatorBefore: true/g) || []).length, 2, 'three groups');
+    for (const id of ids) assert.ok(new RegExp(`case '${id}'`).test(app), 'command ' + id);
+    assert.ok(main.includes("ipcMain.handle('app:settings'"));
+    // undo / redo first in Home, bold / italic in its font group
+    const home = /id: 'home',[\s\S]*?options: \[([\s\S]*?)\n {6}\],/.exec(app)[1];
+    const cmds = [...home.matchAll(/cmd: '(\w+)'/g)].map(m => m[1]);
+    assert.deepStrictEqual(cmds.slice(0, 2), ['undo', 'redo']);
+    assert.ok(cmds.includes('bold') && cmds.includes('italic'));
+    // no quick-access icons in the tab row: the File button and the tabs only (file actions: File menu + shortcuts)
+    assert.ok(!/id="quick"|dk-quick|data-dk-quick/.test(html), 'no quick-access icons');
+    assert.match(html, /<div id="tabrow" class="dk-tabrow">\s*<button id="filebtn"[^\n]*\n\s*<!--[^\n]*-->\s*<div id="grouptabs" class="dk-tabs" role="tablist"><\/div>\s*<\/div>/);
+    for (const k of ['toolbar.quick', 'toolbar.new', 'toolbar.open', 'toolbar.save', 'toolbar.print']) assert.ok(!(k in require('../src/i18n/en.json')) && !(k in require('../src/i18n/bs.json')), k);
+    // the old equal-on-every-tab smoke checks are gone
+    assert.ok(!/same-on-every-tab|measureChrome|TABELE_MEASURE/.test(main));
+  });
+
+  await test('smoke harness never takes the focus: windows shown inactive, reveal() does not focus in test mode', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+    const reveal = /function reveal\(win\) \{([\s\S]*?)\n\}/.exec(main)[1];
+    assert.ok(/if \(SMOKE\) \{ win\.showInactive\(\); return; \}/.test(reveal.split('\n')[1]), reveal);
+    assert.ok(!/app\.focus\(|osascript|System Events/.test(main));
+    for (const m of main.matchAll(/once\('ready-to-show', \(\) => ([^\n]+)/g)) assert.ok(/SMOKE \? \w+\.showInactive\(\)/.test(m[1]), m[1]);
+  });
+
+  await test('quick bar: a close button (×) at the end hides it until the selection changes, like Escape', () => {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+    const en = require('../src/i18n/en.json'), bs = require('../src/i18n/bs.json');
+    assert.equal(en['quick.close'], 'Close');
+    assert.equal(bs['quick.close'], 'Zatvori');
+    assert.ok(require('../src/renderer/generated/icons.js').has('x'));
+    // rendered last, never focusable (tabindex -1), styled tooltip + aria-label, icon x
+    const render = /function renderQuick\(\) \{[\s\S]*?\n  \}/.exec(app)[0];
+    assert.match(render, /`<button tabindex="-1" data-close data-tip="quick\.close" aria-label="\$\{esc\(t\('quick\.close'\)\)\}">\$\{icon\('x'\)\}<\/button>`;\n/);
+    // dismissQuick(): run with stubs; it only flags and hides (no selection, focus or edit calls)
+    const src = /function dismissQuick\(\) \{[\s\S]*?\n  \}/.exec(app)[0];
+    assert.ok(!/focus|select|commitEdit|cancelEdit|editing/.test(src.replace(/\/\*[\s\S]*?\*\//, '')), src);
+    const run = (quick) => { let hid = 0; const ok = Function('quick', 'hideQuick', src + '; return dismissQuick();')(quick, () => { hid++; quick.visible = false; }); return { ok, hid, quick }; };
+    let r = run({ visible: true, timer: 0, escHidden: false });
+    assert.deepEqual([r.ok, r.hid, r.quick.escHidden], [true, 1, true]);
+    r = run({ visible: false, timer: 7, escHidden: false }); // about to show: stays away too
+    assert.deepEqual([r.ok, r.hid, r.quick.escHidden], [true, 1, true]);
+    r = run({ visible: false, timer: 0, escHidden: false }); // not shown: Escape keeps its other meaning only
+    assert.deepEqual([r.ok, r.hid, r.quick.escHidden], [false, 0, false]);
+    // the click goes to dismissQuick first and returns (no editor.focus()); the mousedown that would move focus is prevented
+    assert.match(app, /quickbar\.addEventListener\('mousedown', e => e\.preventDefault\(\)\);/);
+    assert.match(app, /hideTip\(\);\n    if \(b\.hasAttribute\('data-close'\)\) \{ dismissQuick\(\); return; \}\n    if \(b\.hasAttribute\('data-more'\)\)/);
+    // Escape in the grid does the same; a new selection brings it back; while flagged it is not shown
+    assert.match(app, /case 'Escape':\n\s*if \(copyRange\) \{ copyRange = null; drawSelection\(\); \}\n\s*dismissQuick\(\);/);
+    assert.match(app, /function onSelChange\(scroll = true\) \{[\s\S]{0,200}quick\.escHidden = false;/);
+    assert.match(app, /function quickAllowed\(\) \{[\s\S]*?!quick\.escHidden/);
   });
 
   await test('quick bar: top 6 by usage, ties broken by the initial order', () => {
@@ -1701,7 +1773,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     } finally { await stub.close(); }
   });
 
-  await test('update: Tabele wiring (menu items, save-all reuse, Settings block, smoke, sync lists, toolbar report button)', () => {
+  await test('update: Tabele wiring (menu items, save-all reuse, Settings block, smoke, sync lists, Help tab report)', () => {
     const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
     const main = read('src', 'main', 'main.js');
     assert.match(main, /require\('\.\/generated\/update-main'\)\(\{\s*app: 'tabele', pkg: require\('\.\.\/\.\.\/package\.json'\), testMode: SMOKE/);
@@ -1738,18 +1810,52 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.deepEqual(tplFor('darwin', null)[0].submenu.slice(0, 2).map(i => i.id || i.type), ['about', 'separator']);
     const strings = require('../src/main/generated/update-strings.json');
     assert.equal(strings.bs['menu.check'], 'Provjeri ažuriranja…');
-    // toolbar: "Report a problem or request a feature" in the primary panel, same text as the Help item, usage app.report
+    assert.match(read('src', 'main', 'generated', 'support-main.js'), /ipcMain\.handle\('support:open-feedback', \(e, type\)/);
+  });
+
+  await test('Help tab: last tab of the primary menu (Report a problem, Request a feature | Check for updates…, About); no report button in the file menu', () => {
+    const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
     const html = read('src', 'renderer', 'index.html');
-    assert.match(html, /<span class="dk-cluster" data-cluster="file">[\s\S]*?data-cmd="saveAs"[\s\S]*?<button data-cmd="report" data-tip="toolbar\.report" data-i18n-aria="toolbar\.report" data-dk-icon="report"><\/button>\s*<\/span>/);
-    assert.ok(require('../src/renderer/generated/icons.js').has('report'));
-    const sup = require('../src/main/generated/support-strings.json');
-    const en = JSON.parse(read('src', 'i18n', 'en.json')), bs = JSON.parse(read('src', 'i18n', 'bs.json'));
-    assert.equal(en['toolbar.report'], sup.en['menu.report']);
-    assert.equal(bs['toolbar.report'], sup.bs['menu.report']);
+    assert.ok(!/data-cmd="report"/.test(html), 'the file menu has no report button any more');
     const app = read('src', 'renderer', 'app.js');
-    assert.match(app, /case 'report':[^\n]*\n\s*await api\.invoke\('support:open-feedback'\);/);
-    assert.equal(Function('return ' + /const COMMAND_AREA = (\{[\s\S]*?\});/.exec(app)[1])().report, 'app');
-    assert.match(read('src', 'main', 'generated', 'support-main.js'), /ipcMain\.handle\('support:open-feedback'/);
+    assert.ok(!/id: 'report'/.test(/const FILE_MENU = \[([\s\S]*?)\n {2}\];/.exec(app)[1]), 'nor the File menu');
+    const groups = Function('return ' + /const OPTION_GROUPS = (\[[\s\S]*?\n  \]);/.exec(app)[1])();
+    assert.deepEqual(groups.map(g => g.id), ['home', 'data', 'view', 'design', 'help'], 'Help is the last tab');
+    const help = groups[groups.length - 1];
+    assert.equal(help.labelKey, 'group.help');
+    assert.deepEqual(help.options.map(o => [o.cmd, o.icon, o.cluster, o.type]), [
+      ['report', 'report', 'feedback', 'label'], ['requestFeature', 'idea', 'feedback', 'label'],
+      ['checkUpdates', 'update', 'app', 'label'], ['about', 'info', 'app', 'label']]);
+    // labelled buttons: the shared .dk-labelbtn, icon then visible text
+    assert.match(app, /label: o => `<button class="dk-labelbtn" data-cmd="\$\{esc\(o\.cmd\)\}" \$\{tipAttrs\(o\)\}>\$\{icon\(o\.icon\)\}<span>\$\{esc\(t\(o\.labelKey\)\)\}<\/span><\/button>`/);
+    assert.match(read('src', 'renderer', 'generated', 'components.css'), /\.dk-labelbtn\{/);
+    const icons = require('../src/renderer/generated/icons.js');
+    for (const o of help.options) assert.ok(icons.has(o.icon), o.icon);
+    // wiring: the feedback form with its type preselected (feedback-core TYPES), the updater's manual check, About
+    const { TYPES } = require('../src/main/generated/feedback-core.js');
+    assert.ok(TYPES.includes('problem') && TYPES.includes('request'));
+    assert.match(app, /case 'report': await api\.invoke\('support:open-feedback', 'problem'\); break;/);
+    assert.match(app, /case 'requestFeature': await api\.invoke\('support:open-feedback', 'request'\); break;/);
+    assert.match(app, /case 'checkUpdates': await api\.invoke\('update:check-now'\); break;/);
+    assert.match(app, /case 'about': await api\.invoke\('app:about'\); break;/);
+    assert.match(read('src', 'main', 'generated', 'update-main.js'), /ipcMain\.handle\('update:check-now'/);
+    assert.match(read('src', 'main', 'main.js'), /ipcMain\.handle\('app:about', \(\) => \{ about\.open\(\); return true; \}\);/);
+    const area = Function('return ' + /const COMMAND_AREA = (\{[\s\S]*?\});/.exec(app)[1])();
+    for (const o of help.options) assert.equal(area[o.cmd], 'app', o.cmd); // usage app.report, app.request-feature, …
+    // both languages; Check for updates / About read like the native menu items
+    const en = JSON.parse(read('src', 'i18n', 'en.json')), bs = JSON.parse(read('src', 'i18n', 'bs.json'));
+    assert.equal(en['group.help'], 'Help');
+    assert.equal(bs['group.help'], 'Pomoć');
+    assert.equal(en['option.report'], 'Report a problem');
+    assert.equal(bs['option.report'], 'Prijavi problem');
+    assert.equal(en['option.requestFeature'], 'Request a feature');
+    assert.equal(bs['option.requestFeature'], 'Zatraži funkciju');
+    const upd = require('../src/main/generated/update-strings.json');
+    assert.equal(bs['option.checkUpdates'], upd.bs['menu.check']);
+    assert.equal(en['option.about'], en['menu.app.about'].replace('{app}', 'Tabele'));
+    assert.equal(bs['option.about'], bs['menu.app.about'].replace('{app}', 'Tabele'));
+    for (const o of help.options) for (const k of [o.labelKey, o.tooltipKey]) assert.ok(en[k] && bs[k] && en[k] !== bs[k], k);
+    assert.ok(!('toolbar.report' in en) && !('toolbar.report' in bs));
   });
 
   await test('built app (when present): legal files in Resources; every package in app.asar is in the notices', () => {

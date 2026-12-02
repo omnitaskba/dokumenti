@@ -10,7 +10,8 @@
 //     app: 'tekst', pkg, lang: () => i18n.getLanguage(), dataApp: 'tekst', testMode,
 //     settings: { get: () => settings.load().diagnostics, set: d => settings.update({ diagnostics: d }) } });
 //   support.menuItem()              Help menu item { id: 'reportProblem', label, click }
-//   support.openFeedback()          the report window (also from About: aboutReport())
+//   support.openFeedback(anchor?, { type }?)  the report window (also from About: aboutReport()); type 'problem' or
+//                                   'request' (feedback-core TYPES) preselects that kind; without it the form keeps its own
 //   support.afterLaunch(getWindow)  once, after the first window is shown: `start` event, flush timer, and (not in
 //                                   test mode, a few seconds later) the one-time prompt over getWindow()
 //   support.track('file.save')      usage counter (command ids /^[a-z0-9._-]{1,60}$/, never arguments)
@@ -18,7 +19,9 @@
 //                                   (only its extension is kept, never the name)
 //   support.refresh()               after a language change
 // The app's renderer windows talk to it through their own invoke bridge (channels support:*, see support-settings.js);
-// a toolbar "Report a problem…" button invokes 'support:open-feedback' (the renderer counts it as usage `app.report`).
+// the Help tab's "Report a problem" / "Request a feature" buttons invoke 'support:open-feedback' with 'problem' /
+// 'request' to open the form with that type preselected (the app's renderer counts them as usage `app.report` /
+// `app.request-feature`; this module does not count them).
 // Network: main-process fetch (Node's, so it is not caught by a session's webRequest blocking), never in test mode
 // unless DOKUMENTI_SERVER points at a local stub.
 const electron = require('electron');
@@ -59,6 +62,7 @@ module.exports = function createSupport(opts) {
   const preload = path.join(__dirname, 'support-preload.js');
   const opened = []; // test mode: links that would have opened in the browser
   let draft = null; // the report text survives closing the window until it is sent
+  let askedType = null; // type preselected by the last openFeedback(…, { type }); handed to the form once, by info()
   const allowNet = () => server.networkAllowed({ testMode, env });
 
   const osName = () => feedback.osDescription(process.platform, typeof process.getSystemVersion === 'function' ? process.getSystemVersion() : '', os.release());
@@ -126,12 +130,15 @@ module.exports = function createSupport(opts) {
   }
 
   function info(view) {
+    const type = view === 'feedback' ? askedType : null;
+    if (view === 'feedback') askedType = null;
     return {
       view, lang: lang(), name,
       s: strings(view === 'consent' ? ['consent.'] : ['feedback.']),
       attached: t('feedback.attached', { details: details() }),
       limits: feedback.LIMITS,
       draft,
+      type,
     };
   }
 
@@ -200,9 +207,9 @@ module.exports = function createSupport(opts) {
     if (w) w.close();
     return client.state();
   }));
-  // from any of the app's windows (Settings section, error forwarding, usage, the privacy link, the toolbar's report button)
+  // from any of the app's windows (Settings section, error forwarding, usage, the privacy link, the Help tab's report buttons)
   ipcMain.handle('support:open-external', (_e, url) => openExternal(url));
-  ipcMain.handle('support:open-feedback', e => { openFeedback(BrowserWindow.fromWebContents(e.sender)); return true; });
+  ipcMain.handle('support:open-feedback', (e, type) => { openFeedback(BrowserWindow.fromWebContents(e.sender), { type }); return true; });
   ipcMain.handle('support:error', (_e, err) => {
     if (!client.enabled() || !err || typeof err !== 'object') return false;
     const c = v => (typeof v === 'string' ? v.slice(0, 20000) : undefined);
@@ -295,7 +302,14 @@ module.exports = function createSupport(opts) {
     }
   }
 
-  const openFeedback = anchor => openWindow('feedback', anchor && typeof anchor.getBounds === 'function' ? anchor : null);
+  function openFeedback(anchor, opts) {
+    const type = opts && feedback.TYPES.includes(opts.type) ? opts.type : null;
+    const existing = windows.feedback && !windows.feedback.isDestroyed() ? windows.feedback : null;
+    if (type) askedType = type;
+    const w = openWindow('feedback', anchor && typeof anchor.getBounds === 'function' ? anchor : null);
+    if (type && existing) w.webContents.send('support:changed'); // an open form switches to the asked type
+    return w;
+  }
   return {
     t,
     menuItem: () => ({ id: 'reportProblem', label: t('menu.report'), click: (_item, focused) => openFeedback(focused) }),

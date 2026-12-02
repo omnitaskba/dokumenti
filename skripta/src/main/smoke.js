@@ -76,9 +76,9 @@ function argValue(name) {
 const CHROME_FACTS = `(() => {
   const root = document.documentElement;
   const resolve = v => { const d = document.createElement('div'); d.style.color = v; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
-  const buttons = [...document.querySelectorAll('#filebar button[data-cmd]')].map(b => ({ cmd: b.dataset.cmd, cls: b.className, aria: b.getAttribute('aria-label') || '', svg: !!b.querySelector('svg'), text: b.innerText.trim() }));
+  const quick = !!document.querySelector('#quick, .dk-quick, [data-dk-quick], #tabrow [data-cmd]');
   const script = document.querySelector('#sheet .script');
-  return { app: root.dataset.app, rootClass: root.className, accent: resolve('var(--accent)'), skripta: resolve('var(--skripta)'), buttons,
+  return { app: root.dataset.app, rootClass: root.className, accent: resolve('var(--accent)'), skripta: resolve('var(--skripta)'), quick,
     font: getComputedStyle(script).fontFamily, fontSize: getComputedStyle(script).fontSize, fontLoaded: document.fonts.check('12pt "Courier Prime"'),
     lineHeight: getComputedStyle(script).lineHeight, sheetWidth: script.getBoundingClientRect().width,
     navigator: !document.getElementById('navigator').hidden, scenesListed: document.querySelectorAll('#nav-scenes li.scene').length };
@@ -207,8 +207,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     if (expectPages && pag.pageCount !== expectPages) return fail(`page count ${pag.pageCount}, paginate() in Node says ${expectPages}`);
     const chrome = await js(CHROME_FACTS);
     notes.chrome = chrome;
-    if (chrome.app !== 'skripta' || chrome.accent !== chrome.skripta || chrome.accent !== 'rgb(164, 70, 26)' || chrome.buttons.length !== 8 ||
-      !chrome.buttons.every(b => /dk-iconbtn/.test(b.cls) && b.aria && b.svg && !b.text)) return fail('Dokumenti look: ' + JSON.stringify(chrome));
+    if (chrome.app !== 'skripta' || chrome.accent !== chrome.skripta || chrome.accent !== 'rgb(164, 70, 26)' || chrome.quick) return fail('Dokumenti look: ' + JSON.stringify(chrome));
     if (!/Courier Prime/.test(chrome.font) || !chrome.fontLoaded || chrome.fontSize !== '16px' || chrome.lineHeight !== '16px' || Math.round(chrome.sheetWidth) !== 816) return fail('script font/geometry: ' + JSON.stringify(chrome));
     if (!chrome.navigator || chrome.scenesListed < 8) return fail('navigator: ' + JSON.stringify(chrome));
     // scene summaries are never shown in the script (they are in the document) and take no room on the page
@@ -506,21 +505,21 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     }
 
     // 5a. Bosnian and back
-    const labels = () => js(`(() => ({ saveAs: document.querySelector('#filebar [data-i18n="toolbar.saveAs"]').textContent, element: document.querySelector('#btn-element .label').textContent,
-      tabs: [...document.querySelectorAll('#groups [role=tab]')].map(t => t.textContent), status: document.getElementById('status-page').textContent, lang: window.__skripta.language() }))()`);
+    const labels = () => js(`(() => ({ file: document.querySelector('#filebtn [data-i18n="menu.file"]').textContent, element: document.querySelector('#btn-element .label').textContent,
+      tabs: [...document.querySelectorAll('#grouptabs [role=tab]')].map(t => t.textContent), status: document.getElementById('status-page').textContent, lang: window.__skripta.language() }))()`);
     const menuLabel = id => (Menu.getApplicationMenu().getMenuItemById(id) || {}).label;
     await js("window.__skripta.goToBlock(2)");
     applySettings({ language: 'bs' });
     await wait(500);
-    const bs = { ...(await labels()), file: menuLabel('file'), scene: menuLabel('el-scene'), parenthetical: menuLabel('el-parenthetical'), title: doc.win.getTitle() };
+    const bs = { ...(await labels()), menuFile: menuLabel('file'), scene: menuLabel('el-scene'), parenthetical: menuLabel('el-parenthetical'), title: doc.win.getTitle() };
     notes.bosnian = bs;
     await shot('4-bosnian');
-    if (bs.lang !== 'bs' || bs.saveAs !== 'Sačuvaj kao…' || JSON.stringify(bs.tabs) !== '["Početna","Umetni","Stranica","Pregled"]' || bs.file !== 'Datoteka' ||
+    if (bs.lang !== 'bs' || bs.file !== 'Datoteka' || JSON.stringify(bs.tabs) !== '["Početna","Umetni","Stranica","Pregled","Pomoć"]' || bs.menuFile !== 'Datoteka' ||
       bs.scene !== 'Naslov scene' || bs.parenthetical !== 'Zagrada' || !/^Stranica \d+ od \d+$/.test(bs.status)) return fail('Bosnian UI: ' + JSON.stringify(bs));
     applySettings({ language: 'en' });
     await wait(300);
     const en = await labels();
-    if (en.saveAs !== 'Save As…' || menuLabel('file') !== 'File' || menuLabel('el-scene') !== 'Scene Heading') return fail('English UI: ' + JSON.stringify(en));
+    if (en.file !== 'File' || menuLabel('file') !== 'File' || menuLabel('el-scene') !== 'Scene Heading') return fail('English UI: ' + JSON.stringify(en));
 
     // 5b. A4 + scene numbers repaginate the view
     applySettings({ paper: 'a4', sceneNumbers: true });
@@ -556,8 +555,8 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     notes.support = sup.report + '; settings: ' + diagSettings.report;
     // 5d. In-app updater (shared update module) against a local update stub only: the update window in en/bs,
     // Download… / Later / Skip This Version (no Install in an ad-hoc build), the automatic prompt policy, up to date,
-    // 503; then Settings ▸ Updates in bs/en (switch off -> no request, Check Now). Then the toolbar's report button
-    // and the primary panel at the usual and the minimum window width in both languages.
+    // 503; then Settings ▸ Updates in bs/en (switch off -> no request, Check Now). Then the Help tab
+    // and the primary menu (tab row, strip rows, File menu) at 1200, 830 and 620 px in both languages.
     const upd = await require('./generated/update-smoke')(updater, { setLanguage: switchTo, shot: supShot });
     let updSettings;
     try {
@@ -566,10 +565,11 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     if (!upd.ok) return fail('update: ' + upd.report);
     if (!updSettings.ok) return fail('updates settings: ' + updSettings.report);
     notes.update = upd.report + '; settings: ' + updSettings.report;
-    const reportBtn = await reportButtonCheck({ wc, js, support });
-    if (!reportBtn.ok) return fail('report button: ' + reportBtn.report);
-    const bar = await toolbarWidthCheck({ win: doc.win, wc, js, switchTo, shot: supShot });
-    if (!bar.ok) return fail('toolbar widths: ' + bar.report);
+    const helpTab = await helpTabCheck({ wc, js, support });
+    if (!helpTab.ok) return fail('Help tab: ' + helpTab.report);
+    notes.help = helpTab.report;
+    const bar = await primaryMenuCheck({ win: doc.win, wc, js, switchTo, shotDir: process.env.SKRIPTA_TOOLBAR_SHOTS || supShotsDir });
+    if (!bar.ok) return fail('primary menu: ' + bar.report);
     notes.toolbar = bar.report;
     const fit = await dialogFitCheck({ win: doc.win, wc, js, switchTo, shot: supShot });
     if (!fit.ok) return fail('dialogs at the minimum size: ' + fit.report);
@@ -592,7 +592,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const ok = errors.length === 0 && doc.blocked.length === 0;
     finish(ok, `opened ${path.basename(input)} in ${notes.readyMs} ms, ${pag.pageCount} pages (sheets ${shapes.heights.join('/')} px); typed a scene (${notes.flow.length} flow checks, autocomplete ${notes.replyPopup.join('>')}); ` +
       `dual side by side; scene move + undo; find ${finds.join('/')}; statistics ${st.pages} pages ${st.scenes} scenes ${st.words} words; rename ${renamed}; saved ${out}; PDF ${doc.lastPrint.pages} sheets; ` +
-      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
+      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; help: ${notes.help}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
   } catch (e) {
     finish(false, 'exception: ' + (e && e.stack || e) + '; errors: ' + JSON.stringify(errors));
   }
@@ -722,60 +722,229 @@ async function updateSettingsCheck({ wc, js, updater, switchTo, shot, stub }) {
   return { ok: !fails.length, report: notes.join('; ') + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
 }
 
-// The primary panel's "Report a problem or request a feature" button (next to Settings): tooltip = the Help item's
-// text, a click opens the shared report window.
-async function reportButtonCheck({ wc, js, support }) {
+// The Help tab (last tab of the primary menu): Report a problem | Request a feature || Check for updates… | About
+// Skripta as labelled buttons (.dk-labelbtn); each form button opens the shared report window with its type
+// preselected; the tab row has no report button. Clicks go to this window only.
+async function helpTabCheck({ wc, js, support, updater, about }) {
   const fails = [];
-  const pos = await js(`(() => { const b = document.querySelector('#filebar [data-cmd=report]'); if (!b) return null; const r = b.getBoundingClientRect();
-    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), aria: b.getAttribute('aria-label'),
-      tip: document.querySelector('#tip-report span').textContent, cluster: [...b.closest('.dk-cluster').querySelectorAll('button')].map(x => x.dataset.cmd).join(',') }; })()`);
-  if (!pos) return { ok: false, report: 'no button' };
-  const want = support.t('menu.report');
-  if (pos.aria !== want || pos.tip !== want) fails.push(`label ${JSON.stringify(pos)} != ${want}`);
-  if (pos.cluster !== 'settings,report') fails.push('cluster ' + pos.cluster);
-  wc.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
-  wc.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
-  wc.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
-  let w = null;
-  for (let i = 0; i < 80 && !w; i++) { await wait(100); w = support.windows.feedback; }
-  if (!w) fails.push('report window not opened');
-  else { w.close(); for (let i = 0; i < 30 && support.windows.feedback; i++) await wait(100); }
-  return { ok: !fails.length, report: `"${pos.tip}" in [${pos.cluster}] opens the report window` + (fails.length ? ' -> FAIL ' + fails.join(', ') : ' -> ok') };
+  const until = async (fn, n = 80) => { for (let i = 0; i < n; i++) { const v = await fn(); if (v) return v; await wait(100); } return null; };
+  const facts = await js(`(() => { const tabs = [...document.querySelectorAll('#grouptabs [role=tab]')];
+    return { tabs: tabs.map(t => t.dataset.group), lastText: tabs[tabs.length - 1].textContent, fileReport: !!document.querySelector('#tabrow [data-cmd=report], #tabrow [data-dk-icon=report]') }; })()`);
+  if (facts.tabs[facts.tabs.length - 1] !== 'help') fails.push('Help is not the last tab: ' + facts.tabs.join(','));
+  if (facts.fileReport) fails.push('the tab row has a report button');
+  await js("window.__skripta.selectGroup('help'); true");
+  const items = await js(`[...document.querySelectorAll('#options > .dk-cluster')].map(c => [...c.querySelectorAll('button')].map(b => ({ id: b.id, cls: b.className, icon: b.dataset.dkIcon, text: b.textContent.trim(), hasSvg: !!b.querySelector('svg') })))`);
+  const flat = items.flat();
+  const want = ['btn-help-report', 'btn-help-feature', 'btn-help-updates', 'btn-help-about'];
+  if (JSON.stringify(flat.map(i => i.id)) !== JSON.stringify(want) || items.length !== 2 || items[0].length !== 2) fails.push('Help card ' + JSON.stringify(items));
+  for (const i of flat) if (i.cls !== 'dk-labelbtn' || !i.text || !i.hasSvg) fails.push('not a labelled button with an icon ' + JSON.stringify(i));
+  if (JSON.stringify(flat.map(i => i.icon)) !== JSON.stringify(['report', 'idea', 'update', 'info'])) fails.push('icons ' + flat.map(i => i.icon).join(','));
+  const clickBtn = async (id) => {
+    const p = await js(`(() => { const b = document.getElementById(${JSON.stringify(id)}); const r = b.getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
+    wc.sendInputEvent({ type: 'mouseMove', x: p[0], y: p[1] });
+    wc.sendInputEvent({ type: 'mouseDown', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+  };
+  for (const [id, type] of [['btn-help-report', 'problem'], ['btn-help-feature', 'request']]) {
+    await clickBtn(id);
+    const w = await until(() => support.windows.feedback);
+    if (!w) { fails.push(id + ': report window not opened'); continue; }
+    const got = await until(async () => { try { return await w.webContents.executeJavaScript("(() => { const b = document.querySelector('[data-type][aria-checked=\"true\"]'); return b ? b.dataset.type : null; })()"); } catch (e) { return null; } }, 50);
+    if (got !== type) fails.push(`${id}: form type ${got}, want ${type}`);
+    w.close();
+    await until(() => !support.windows.feedback, 30);
+  }
+  await js("window.__skripta.selectGroup('home'); true");
+  return { ok: !fails.length, report: `Help tab last (${facts.lastText}), ${flat.map(i => i.text).join(' | ')}; form types problem/request preselected; no report button in the tab row` + (fails.length ? ' -> FAIL ' + fails.join('; ') : ' -> ok') };
 }
 
-// The toolbar at the usual (1300 px), a middle and the minimum (720 px) window width, English and Bosnian, every group:
-// every primary button and option fully inside its panel and the window, no horizontal scroll; screenshots.
-async function toolbarWidthCheck({ win, wc, js, switchTo, shot }) {
-  const fails = [];
-  const notes = [];
+// The primary menu (shared dokumenti-ui toolbar.js / filemenu.js, as in Tabele) at 1200, 830 and 620 px, English and
+// Bosnian: the File button and the tab row never move on a tab switch, the strip's top never
+// moves; every tab has one to three rows (data-rows agrees), no group split across rows, separators only between groups
+// on one row, no horizontal scroll, every control inside the strip and the window; the document area (#workspace) starts
+// right below the strip and reaches the status bar after every switch, and the find bar follows the strip. Then the File
+// menu by mouse and keyboard (ARIA, items, shortcuts, arrows, Escape, Enter / Space / ArrowDown, a click outside,
+// Settings… by key and by mouse), inside the window at every width. Input goes to this window only (sendInputEvent).
+// The window's minimum width (720 px) is lowered to 560 px for the 620 px pass and restored after.
+// Screenshots (SKRIPTA_TOOLBAR_SHOTS, else the support/smoke shot folder): <w>-home.png, <w>-help.png, <w>-filemenu.png,
+// plus 830-home-bs.png and 830-filemenu-bs.png.
+async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
+  const results = [];
+  const check = (name, cond, extra = '') => results.push(`${name}:${cond ? 'ok' : 'FAIL' + (extra ? ' [' + extra + ']' : '')}`);
+  const shot = async (name) => { if (!shotDir) return; fs.mkdirSync(shotDir, { recursive: true }); await twoFrames(wc); await wait(200); fs.writeFileSync(path.join(shotDir, name), (await wc.capturePage()).toPNG()); };
+  const center = sel => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)]; })()`);
+  const click = async (sel) => {
+    const p = await center(sel);
+    if (!p) throw new Error('nothing to click: ' + sel);
+    wc.sendInputEvent({ type: 'mouseMove', x: p[0], y: p[1] });
+    wc.sendInputEvent({ type: 'mouseDown', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+    wc.sendInputEvent({ type: 'mouseUp', x: p[0], y: p[1], button: 'left', clickCount: 1 });
+    await fence(wc, 'click ' + sel);
+    await twoFrames(wc);
+  };
+  const press = async (keyCode) => {
+    wc.sendInputEvent({ type: 'keyDown', keyCode });
+    wc.sendInputEvent({ type: 'keyUp', keyCode });
+    await fence(wc, keyCode);
+    await twoFrames(wc);
+  };
+  const GROUPS = ['home', 'insert', 'page', 'review', 'help'];
+  const STATE = `(() => {
+    const R = el => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v)); };
+    const o = document.getElementById('options');
+    const shown = e => e.getClientRects().length > 0;
+    const clusters = [...o.querySelectorAll(':scope > .dk-cluster')].filter(shown);
+    const ctl = [...o.querySelectorAll('button, label.tb-check')].filter(shown).filter(e => !e.closest('.dk-more__pop'));
+    // rows by the controls' tops; controls of one row differ in height, so their tops differ by a few px: a new row starts 12 px lower
+    const tops = []; for (const t of ctl.map(e => e.getBoundingClientRect().top).sort((a, b) => a - b)) if (!tops.length || t > tops[tops.length - 1] + 12) tops.push(t);
+    const rowOf = e => { const t = e.getBoundingClientRect().top; let k = 0; while (k + 1 < tops.length && t > tops[k + 1] - 0.5) k++; return k; };
+    const split = clusters.filter(k => new Set([...k.querySelectorAll('button, label.tb-check')].filter(shown).map(rowOf)).size > 1).length;
+    const sepOk = clusters.every(k => {
+      const n = k.nextElementSibling; const a = getComputedStyle(k, '::after');
+      const visible = a.content !== 'none' && a.content !== 'normal' && a.display !== 'none' && a.backgroundColor !== 'rgba(0, 0, 0, 0)';
+      if (!n || !shown(n) || n.classList.contains('dk-more')) return !visible;
+      return (n.getBoundingClientRect().left > k.getBoundingClientRect().left) === visible;
+    });
+    const sb = o.getBoundingClientRect();
+    const outside = ctl.filter(e => { const b = e.getBoundingClientRect(); return b.left < sb.left - 0.5 || b.right > sb.right + 0.5 || b.top < sb.top - 0.5 || b.bottom > sb.bottom + 0.5 || b.right > innerWidth; }).length;
+    const tabs = document.getElementById('grouptabs');
+    return { file: R(document.getElementById('filebtn')), tabs: R(tabs), quick: !!document.querySelector('#quick, .dk-quick, [data-dk-quick]'),
+      strip: R(o), work: R(document.getElementById('workspace')), status: R(document.getElementById('status')), rows: tops.length, dataRows: +o.dataset.rows || 0,
+      more: !!o.querySelector('.dk-more'), split, sepOk, outside, hscroll: document.documentElement.scrollWidth - innerWidth,
+      selectedInView: (() => { const s = tabs.querySelector('[aria-selected=true]').getBoundingClientRect(), t = tabs.getBoundingClientRect(); return s.left >= t.left - 1 && s.right <= t.right + 1; })(),
+      oldPanel: !!document.querySelector('[id=filebar], [id=groups], .dk-toolbar__primary, .dk-toolbar__groups') };
+  })()`;
+  const stable = () => js(`new Promise(res => { const seen = new Set(); let n = 0; setTimeout(() => res(false), 5000);
+    const tick = () => { const o = document.getElementById('options'); seen.add(Math.round(o.getBoundingClientRect().height) + '/' + o.style.paddingRight); if (++n < 20) requestAnimationFrame(tick); else res(seen.size === 1); };
+    requestAnimationFrame(tick); })`);
+  const menu = () => js(`(() => { const m = document.querySelector('.dk-menu'); const a = document.activeElement;
+    const b = m && m.getBoundingClientRect();
+    return { open: !!m, role: m && m.getAttribute('role'), expanded: document.getElementById('filebtn').getAttribute('aria-expanded'), popup: document.getElementById('filebtn').getAttribute('aria-haspopup'),
+      items: m ? [...m.querySelectorAll('[role=menuitem]')].map(e => e.dataset.id).join() : '',
+      labels: m ? [...m.querySelectorAll('.dk-menu__label')].map(e => e.textContent).join('|') : '',
+      kbd: m ? [...m.querySelectorAll('.dk-menu__item')].map(e => (e.querySelector('kbd') || {}).textContent || '').join('|') : '',
+      icons: m ? m.querySelectorAll('.dk-menu__icon svg').length : 0, seps: m ? m.querySelectorAll('.dk-menu__sep').length : 0,
+      inWindow: !m || (b.left >= 0 && b.right <= innerWidth && b.bottom <= innerHeight),
+      focus: a === document.getElementById('filebtn') ? 'button' : a && a.classList.contains('dk-menu__item') ? a.dataset.id : a === m ? 'menu' : a && (a.id || a.className || a.tagName) }; })()`);
+  const settingsOpen = () => js("!document.getElementById('settings').hidden");
   const [w0, h0] = win.getContentSize();
-  const FACTS = `(() => { const R = e => e.getBoundingClientRect(); const fb = R(document.getElementById('filebar')), op = R(document.getElementById('options'));
-    const inside = (b, p) => b.left >= p.left - 0.5 && b.right <= p.right + 0.5 && b.top >= p.top - 0.5 && b.bottom <= p.bottom + 0.5;
-    const btns = [...document.querySelectorAll('#filebar button[data-cmd]')].map(R);
-    const opts = [...document.querySelectorAll('#options > .group:not([hidden]) :is(button, label.tb-check)')].filter(e => e.getClientRects().length).map(R);
-    return { w: innerWidth, primaryLines: new Set(btns.map(b => Math.round(b.top))).size, stacked: op.top >= fb.bottom - 1,
-      clippedPrimary: btns.filter(b => !inside(b, fb) || b.right > innerWidth).length, clippedOptions: opts.filter(b => !inside(b, op) || b.right > innerWidth).length,
-      hscroll: document.documentElement.scrollWidth - innerWidth, multirow: document.getElementById('bar').hasAttribute('data-multirow') }; })()`;
-  for (const lang of ['en', 'bs']) {
-    await switchTo(lang);
-    for (const width of [1300, 960, 720]) {
-      win.setContentSize(width, 900);
-      for (const group of ['home', 'insert', 'page', 'review']) {
-        await js(`window.__skripta.selectGroup('${group}')`);
+  const [mw, mh] = win.getMinimumSize();
+  const summary = [];
+  try {
+    win.setMinimumSize(560, mh);
+    for (const lang of ['en', 'bs']) {
+      await switchTo(lang);
+      for (const w of [1200, 830, 620]) {
+        win.setContentSize(w, 760);
+        await wait(400);
         await twoFrames(wc);
-        await wait(80);
-        const f = await js(FACTS);
-        if (f.clippedPrimary || f.clippedOptions || f.hscroll > 0) fails.push(`${lang} ${width}px ${group}: ${JSON.stringify(f)}`);
-        if (group === 'home') notes.push(`${lang} ${width}px: primary ${f.primaryLines} line(s)${f.stacked ? ', groups below' : ''}${f.multirow ? ', two-line' : ''}`);
+        const seen = {};
+        for (const g of GROUPS) {
+          await click(`#tab-${g}`);
+          await wait(120);
+          const s = await js(STATE);
+          s.stable = await stable();
+          seen[g] = s;
+          if (lang === 'en' && (g === 'home' || g === 'help')) await shot(`${w}-${g}.png`);
+          if (lang === 'bs' && w === 830 && g === 'home') await shot('830-home-bs.png');
+        }
+        const all = Object.values(seen);
+        const ref = seen.home;
+        const tabRow = s => JSON.stringify([s.file, s.tabs]);
+        const tag = `${lang}-${w}`;
+        check(`${tag}-no-old-panel`, !ref.oldPanel && all.every(s => s.hscroll <= 0 && !s.outside && s.selectedInView), JSON.stringify(all.map(s => [s.hscroll, s.outside, s.selectedInView])));
+        check(`${tag}-tab-row-still`, all.every(s => tabRow(s) === tabRow(ref)), JSON.stringify(all.map(tabRow)));
+        check(`${tag}-tab-row-layout`, ref.file[2] <= ref.tabs[0] && ref.tabs[2] <= w && !ref.quick && Math.abs(ref.file[3] - ref.tabs[3]) <= 3 && Math.abs(ref.strip[1] - ref.tabs[3]) <= 1, JSON.stringify([ref.file, ref.tabs, ref.quick, ref.strip]));
+        check(`${tag}-strip-top-still`, all.every(s => s.strip[0] === ref.strip[0] && s.strip[1] === ref.strip[1] && s.strip[2] === ref.strip[2]), JSON.stringify(all.map(s => s.strip)));
+        check(`${tag}-rows`, all.every(s => s.rows >= 1 && s.rows <= 3 && s.dataRows === s.rows && !s.split && s.sepOk && s.stable),
+          JSON.stringify(Object.entries(seen).map(([g, s]) => [g, s.rows, s.dataRows, s.split, s.sepOk, s.stable, s.more])));
+        const gap = ref.work[1] - ref.strip[3];
+        check(`${tag}-document-follows`, all.every(s => s.work[1] - s.strip[3] === gap && Math.abs(s.work[3] - s.status[1]) <= 1), JSON.stringify(all.map(s => [s.strip[3], s.work[1], s.work[3], s.status[1]])));
+        summary.push(`${tag} ${GROUPS.map(g => g + ' ' + seen[g].rows + (seen[g].more ? '+More' : '')).join(', ')}`);
+        // the File menu over the Home tab: inside the window
+        await click('#tab-home');
+        await click('#filebtn');
+        const m = await menu();
+        check(`${tag}-file-menu-in-window`, m.open && m.inWindow, JSON.stringify(m));
+        if (lang === 'en') await shot(`${w}-filemenu.png`);
+        if (lang === 'bs' && w === 830) await shot('830-filemenu-bs.png');
+        if (w === 1200) {
+          const want = lang === 'en'
+            ? 'New|Open…|Save|Save As…|Print…|Export as PDF…|Print Treatment…|Export Treatment as PDF…|Settings…'
+            : 'Novo|Otvori…|Sačuvaj|Sačuvaj kao…|Štampaj…|Izvezi kao PDF…|Štampaj tretman…|Izvezi tretman kao PDF…|Postavke…';
+          const file = await js("document.getElementById('filebtn').textContent.trim()");
+          check(`${tag}-file-menu-items`, file === (lang === 'en' ? 'File' : 'Datoteka') && m.labels === want && m.items === 'new,open,save,saveAs,print,exportPdf,printTreatment,exportTreatmentPdf,settings' &&
+            m.icons === 9 && m.seps === 2 && m.popup === 'menu' && m.expanded === 'true' && m.role === 'menu', JSON.stringify({ file, m }));
+        }
+        await press('Escape');
       }
-      await js("window.__skripta.selectGroup('home')");
-      await twoFrames(wc);
-      if (width !== 960) await shot(wc, `toolbar-${lang}-${width}`);
     }
+    await switchTo('en');
+    win.setContentSize(1200, 760);
+    await wait(300);
+    // the find bar follows the strip when a tab switch changes its height (no window resize): at 620 px Home has two
+    // rows, Insert one
+    win.setContentSize(620, 760);
+    await wait(300);
+    await js("window.__skripta.openFind(false); true");
+    const findTop = () => js("[Math.round(document.getElementById('findbar').getBoundingClientRect().top - parseFloat(getComputedStyle(document.getElementById('findbar')).marginTop)), Math.round(document.getElementById('bar').getBoundingClientRect().bottom)]");
+    const ft = [];
+    for (const g of ['home', 'insert', 'home']) { await click(`#tab-${g}`); await wait(150); ft.push(await findTop()); }
+    await js('window.__skripta.closeFind(); true');
+    check('find-bar-follows', ft.every(([a, b]) => Math.abs(a - b) <= 1) && ft[0][1] !== ft[1][1], JSON.stringify(ft));
+    win.setContentSize(1200, 760);
+    await wait(300);
+    // the File menu by mouse: Cmd-free keys; a click opens it with the menu focused, arrows, Home / End, Escape
+    await js('window.__skripta.view.focus(); true');
+    await click('#filebtn');
+    const m1 = await menu();
+    check('menu-opens-on-click', m1.open && m1.focus === 'menu' && m1.kbd === (process.platform === 'darwin' ? '⌘N|⌘O|⌘S|⇧⌘S|⌘P|⇧⌘E|||⌘,' : 'Ctrl+N|Ctrl+O|Ctrl+S|Ctrl+Shift+S|Ctrl+P|Ctrl+Shift+E|||Ctrl+,'), JSON.stringify(m1));
+    const seq = [];
+    for (const k of ['Down', 'Down', 'End', 'Home', 'Up']) { await press(k); seq.push((await menu()).focus); }
+    check('menu-arrows', seq.join() === 'new,open,settings,new,settings', seq.join());
+    await press('Escape');
+    const m2 = await menu();
+    check('menu-escape', !m2.open && m2.expanded === 'false' && m2.focus === 'button', JSON.stringify(m2));
+    // the keyboard on the focused File button: Enter / Space / ArrowDown open it on the first item
+    const opened = [];
+    for (const k of ['Return', 'Space', 'Down']) {
+      await press(k);
+      const s = await menu();
+      opened.push(`${k}:${s.open && s.focus === 'new' ? 'ok' : JSON.stringify(s)}`);
+      await press('Escape');
+    }
+    check('menu-opens-by-key', opened.every(x => x.endsWith(':ok')), opened.join(' '));
+    // a click outside closes it
+    await click('#filebtn');
+    await click('#status-page');
+    check('menu-click-outside', !(await menu()).open);
+    // an item runs its command: Settings… by keyboard, then by mouse (the in-window Settings dialog)
+    await js("document.getElementById('filebtn').focus(); true");
+    await press('Return');
+    await press('End');
+    await press('Return');
+    const byKey = await settingsOpen();
+    const afterKey = await menu();
+    await js('window.__skripta.closeModals(); true');
+    await click('#filebtn');
+    await click('.dk-menu [data-id=settings]');
+    const byMouse = await settingsOpen();
+    const afterMouse = await menu();
+    await js('window.__skripta.closeModals(); window.__skripta.view.focus(); true');
+    check('menu-activates', byKey && byMouse && !afterKey.open && !afterMouse.open, JSON.stringify({ byKey, byMouse, afterKey, afterMouse }));
+    // clicking the middle of the tab row's tabs hits a tab (the tabs are on top, nothing covers them)
+    const hit = await js("(() => { const t = document.getElementById('grouptabs').getBoundingClientRect(); const e = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2); return !!(e && e.closest('[role=tab]')); })()");
+    check('tabs-on-top', hit);
+  } catch (e) {
+    results.push('exception:FAIL [' + (e && e.message) + ']');
+  } finally {
+    win.setMinimumSize(mw, mh);
+    win.setContentSize(w0, h0);
+    await wait(200);
+    await js("window.__skripta.selectGroup('home'); true");
   }
-  win.setContentSize(w0, h0);
-  await wait(200);
-  return { ok: !fails.length, report: notes.join('; ') + (fails.length ? ' -> FAIL ' + fails.join(' | ') : '') };
+  const report = results.join(' ') + ` (${summary.join('; ')})`;
+  return { ok: !report.includes('FAIL'), report };
 }
 
 async function closePromptCheck(doc, js, key) {
@@ -912,8 +1081,8 @@ async function undoFocusCheck({ wc, js }) {
   };
   const targets = [
     ['scene list item', "(() => { const li = document.querySelector('#nav-scenes li.scene'); li.tabIndex = -1; li.focus(); return li; })()", 'script'],
-    ['panel tab', "document.querySelector('#groups [role=tab]').focus() || document.querySelector('#groups [role=tab]')", 'script'],
-    ['toolbar button', "document.querySelector('#filebar [data-cmd=save]').focus() || document.querySelector('#filebar [data-cmd=save]')", 'script'],
+    ['panel tab', "document.querySelector('#grouptabs [role=tab]').focus() || document.querySelector('#grouptabs [role=tab]')", 'script'],
+    ['File button', "document.getElementById('filebtn').focus() || document.getElementById('filebtn')", 'script'],
     ['title sheet', "(() => { const h = document.getElementById('title-sheet'); if (h.hidden) return null; h.focus(); return h; })()", 'script'],
     ['treatment card', "(() => { const c = document.querySelector('#treatment .tr-card'); c.tabIndex = -1; c.focus(); return c; })()", 'treatment'],
     ['nothing (body)', "(() => { document.activeElement && document.activeElement.blur(); return document.body; })()", 'script'],

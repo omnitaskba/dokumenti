@@ -23,6 +23,12 @@ warns about it, and it has not been through the same amount of testing as the ma
   app's data folder (`~/Library/Application Support/Skripta`, `%APPDATA%\Skripta`).
 - **Look: the shared Dokumenti style** (`../dokumenti-ui`, copied by `scripts/sync-ui.js` into
   `src/renderer/generated/` and `src/main/generated/`; generated, never edit them).
+- **Primary menu** (shared `toolbar.js` / `filemenu.js`, as in Tabele and Tekst): the filled **File / Datoteka** button
+  starts the tab row and opens the file menu (New, Open…, Save, Save As… | Print…, Export as PDF…, Print Treatment…,
+  Export Treatment as PDF… | Settings…; Open… imports `.fdx`, Save As… exports it); then the tabs Home, Insert, Page,
+  Review, Help; nothing else is in the tab row (every file action is in the file menu and on its shortcut). The strip below the tabs shows the selected tab's groups in one to three rows (its
+  height may differ per tab; the script area follows it); a tab that would need a fourth row puts its last groups into
+  **More / Više**. Home starts with undo / redo.
 
 ## Formats
 
@@ -100,10 +106,12 @@ Skripta ▸ *Check for Updates…* (macOS, under About; on Windows in Help) and 
 Dokumenti updater (`../dokumenti-ui/update/`, copied by `scripts/sync-ui.js`). Automatic checks run 20 s after launch
 and every 6 hours while the switch "Check for updates automatically" is on (default; stored as
 `updates: { auto, skipped, prompted }` in settings.json). A check sends only the app id, version, platform and
-architecture (`GET /api/updates/skripta?version&platform&arch`); with no network or an error answer an automatic check
+architecture (`GET /api/updates/skripta?version&platform&arch`), plus `first=1` on the first check ever and `daily=1`
+on the first check of a UTC day, which the server keeps only as daily totals with no identifier
+(https://dokumenti.omnitask.ba/privacy); with no network or an error answer an automatic check
 is silent and the app starts normally. Before installing, every open script is saved exactly as `--save-all-and-quit`
-saves it (one shared routine, `saveAllDocs` in main.js); if any save fails nothing is installed. The toolbar's last
-button (next to Settings) opens the "Report a problem or request a feature…" form.
+saves it (one shared routine, `saveAllDocs` in main.js); if any save fails nothing is installed. The Help tab's
+*Report a problem* and *Request a feature* buttons open the report form.
 
 Known limits: **"Install and Restart" appears only in a packaged app signed with the team's Developer ID**; ad-hoc
 builds (`npm run build`) offer "Download…" only. The real install path (Squirrel.Mac on macOS, the downloaded setup
@@ -140,7 +148,8 @@ input goes into the app's own windows (`webContents.sendInputEvent`, `executeJav
 dialog is stubbed. It types a scene through the Enter/Tab flow and autocomplete, checks dual dialogue, the navigator,
 find, statistics, rename, the Treatment view and summaries, saves, exports a PDF, a treatment PDF and an FDX (Node then
 checks the files), switches language and paper, checks About, the report form and the updater against local stub
-servers, the dialogs at the minimum window size, undo from every focus, refused damaged files, the close prompt, the
+servers, the primary menu (rows per tab, tab row still, File menu by mouse and keyboard, both languages, 1200 / 830 / 620 px;
+screenshots to `SKRIPTA_TOOLBAR_SHOTS`), the dialogs at the minimum window size, undo from every focus, refused damaged files, the close prompt, the
 all-or-nothing quit and `--save-all-and-quit`.
 
 ## Save all and quit (used by `--install`)
@@ -176,7 +185,7 @@ src/shared/    the screenplay format library (separate README)
 src/i18n/      en.json, bs.json, index.js
 scripts/       build.js, bundle.js, notices.js + licence-review.json, sync-ui.js, make-sample.js, make-icon.js, png.js,
                installer-win.js + installer-win.nsh
-docs/          WINDOWS-TESTING.md, RELEASE-NOTES-1.0.0.md
+docs/          WINDOWS-TESTING.md, RELEASE-NOTES-1.0.0.md, RELEASE-NOTES-1.0.1.md
 test/          run.js (npm test), smoke.js (npm run smoke), shared/run.js (library)
 ```
 

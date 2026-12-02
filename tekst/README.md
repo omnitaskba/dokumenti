@@ -21,13 +21,20 @@ Microsoft Word (`.docx`) files. A Windows x64 build exists as an unsigned test b
   `scripts/sync-ui.js` (run by every bundle, so by `npm start` and `npm run build`) copies its
   `tokens.css` and `components.css` into `src/renderer/generated/`; those copies are generated
   (git-ignored, never edit them; `npm test` checks they match the source byte for byte). The root is
-  `<html class="dk-root dk-window" data-app="tekst">` (indigo accent). New, Open, Save, Save As,
-  Print, Export as PDF and Settings are icon-only buttons with a styled tooltip (name + shortcut) in
-  the primary panel; to its right (below it in narrow windows) is the groups card: `dk-tabs`
-  **Home / Insert / Page / Review** (Početna / Umetni / Stranica / Pregled) on a `dk-panel`. Related
-  controls sit in `dk-cluster`s (the separator line ends a cluster, so a wrapped row never starts with
-  one). While the selected group's options need more than one row beside the primary panel, app.js
-  sets `data-multirow` on the toolbar and the primary panel takes two lines of the same height. A status
+  `<html class="dk-root dk-window" data-app="tekst">` (indigo accent). The top is the shared **primary menu**
+  (`components.css` `.dk-tabrow`, `toolbar.js`, `filemenu.js`): a filled **File / Datoteka** button opens the
+  **file menu** (New, Open…, Save, Save As… | Print…, Export as PDF… | Settings…, with shortcuts), then the tabs
+  **Type / Insert / Page / Review / Help** (Tekst / Umetni / Stranica / Pregled / Pomoć); nothing
+  else is in the tab row (every file action is in the file menu and on its shortcut). Below the tabs is the
+  selected tab's **strip** (a `dk-panel dk-toolbar__options` per tab): its groups (`dk-cluster`s) wrap into one to three
+  balanced rows, never splitting a group; a tab that would need a fourth row puts its lowest-priority groups
+  (`data-dk-drop`) into a "More / Više" button. The strip's height follows the tab (the File button, the tab row and
+  the strip's top never move); the document area and the find bar follow it. Help holds labelled buttons
+  (`.dk-labelbtn`): Report a problem, Request a feature (the shared report form with that type preselected), then
+  Check for Updates… and About Tekst, as in the native Help menu. The Type strip holds SuperDoc's own controls: its
+  toolbar is mounted out of sight (`#toolbar`, hidden) and app.js moves each item container into Tekst's groups
+  (`HOME_GROUPS`: undo/redo, style, font + size, B/I/U/S + sub/superscript, colours, alignment + spacing, lists, table,
+  format painter); after a SuperDoc remount (every window resize) the new containers are adopted. A status
   bar runs along the bottom. `style.css` uses token variables only, and themes SuperDoc through
   its public `--sd-ui-*` CSS variables and `uiDisplayFallbackFont`. SuperDoc 1.x draws the caret and
   the selection with inline colours, so their painted overlay elements
@@ -40,8 +47,8 @@ Microsoft Word (`.docx`) files. A Windows x64 build exists as an unsigned test b
   Not replaceable through SuperDoc 1.x's config, so still SuperDoc's own glyphs: the dropdown carets
   (1.x reads them from its built-in icon set, not from the config), the icons inside the alignment
   dropdown, the colour swatches' check mark, the font list's previews and the link popover.
-  SuperDoc 1.x lays its toolbar items out in its own order (the config only filters them), so
-  `style.css` restores the suite's order with CSS `order`; the style picker is kept icon-only.
+  SuperDoc 1.x lays its toolbar items out in its own order (the config only filters them); the order
+  is Tekst's `HOME_GROUPS` (the containers are moved into those groups); the style picker is kept icon-only.
 
 ## Features and where they come from
 
@@ -52,8 +59,8 @@ call uses the typed but legacy `editor.commands` surface (page break, see the ta
 
 | Feature | How |
 |---|---|
-| Home: styles, font, size, bold/italic/underline/strikethrough, colours, alignment, line spacing, lists, indent, table actions, format painter, clear formatting | SuperDoc's toolbar (`ui.toolbar.items`) |
-| Home: subscript, superscript (toggle, pressed state), paragraph spacing before/after | Tekst buttons → `doc.format.vertAlign`, `doc.format.paragraph.setSpacing`; the current state is read from the painted text (`sd1.js` `readFormat`: `ui.viewport.getRect` + the painted run's computed style), since 1.x has no `doc.format.readSelection` |
+| Type: styles, font, size, bold/italic/underline/strikethrough, colours, alignment, line spacing, lists, indent, table actions, format painter, clear formatting | SuperDoc's toolbar (`ui.toolbar.items`) |
+| Type: subscript, superscript (toggle, pressed state), paragraph spacing before/after | Tekst buttons → `doc.format.vertAlign`, `doc.format.paragraph.setSpacing`; the current state is read from the painted text (`sd1.js` `readFormat`: `ui.viewport.getRect` + the painted run's computed style), since 1.x has no `doc.format.readSelection` |
 | Insert: page break (⌘↩) | at the caret, an inline `<w:br w:type="page"/>`: the editor's `insertPageBreak` command (what SuperDoc's own Mod-Enter runs; 1.x's Document API inserts breaks only between blocks), falling back to `doc.insert` of a break after the paragraph |
 | Insert: table (grid picker), image (file picker), link (⌘K) | Tekst popovers → toolbar command `table-insert`; `doc.create.image` inline at the caret (`inParagraph`); `doc.hyperlinks.insert` (link with its own text) or the `link` command on a selection |
 | Insert: horizontal line | a new empty paragraph with a bottom border (`create.paragraph` + `format.paragraph.setBorder`), as Word does for `---` |
@@ -110,13 +117,18 @@ superscript, page break, table, landscape `w:pgSz`, comment, `w:ins`, replaced t
 count, page size, extractable text, via pdf.js: `pdfjs-dist`, a devDependency used only by this
 check, not bundled).
 The app opens the file, waits for the pages to render, checks key text (including header and
-footer) is in the DOM, checks the Dokumenti look (`data-app="tekst"`, `--accent` = indigo, five
-icon-only buttons with aria-labels, a hovered tooltip showing name + shortcut in both languages,
-SuperDoc's panel right of the primary panel at 1300 px and below it at 700 px) and saves
-screenshots to `<tmp>/shots/` (wide, narrow, a dropdown open, Settings, Bosnian),
+footer) is in the DOM, checks the Dokumenti look (`data-app="tekst"`, `--accent` = indigo, the filled
+File button, no quick-access icons, a hovered tooltip (the status bar's Zoom In) showing name + shortcut
+in both languages), the primary menu at 1200 / 830 / 640 px (the minimum window width) on every tab in English and Bosnian (tab row
+and strip top never move, one to three rows, no split group, separators only between groups on a row,
+rows balanced, the document area right below the strip, SuperDoc's controls adopted, the File menu inside
+the window), the File menu by mouse and keyboard, a SuperDoc dropdown opening and closing on its trigger,
+and that no Tekst window became the focused window (test input goes to the page only: `focusOnWebView`,
+windows shown inactive); it saves screenshots to `<tmp>/shots/` (`<w>-type`, `<w>-help`, `<w>-filemenu`,
+a dropdown open, Settings, …),
 clicks at the end of the last paragraph and types a marker sentence with
-real input events (`čćžšđ ČĆŽŠĐ` included), switches the UI to Bosnian and back (checking our
-toolbar, SuperDoc's tooltips and the native menu), then saves through the normal Save As code
+real input events (`čćžšđ ČĆŽŠĐ` included), switches the UI to Bosnian and back (checking the
+File button and menu, SuperDoc's tooltips and the native menu), then saves through the normal Save As code
 path. It also checks the save prompt when closing a dirty window, with the dialog stubbed to
 answer Cancel and then Don't Save. It prints one `SMOKE OK: …` line and exits 0, or
 `SMOKE FAIL: …` and exits 1 on any failure or renderer console error. Node then unzips the
@@ -258,7 +270,7 @@ What that means for maintenance:
   `modules.toolbar` with 1.x item and icon names, ids from `viewport.positionAt` that do not match
   `query.match` (geometry decides).
 - **DOM-level couplings** (may break with any SuperDoc update, checked by the smoke test): the
-  toolbar item containers (`.sd-toolbar-item-ctn`, `data-item`) for ordering, the style picker
+  toolbar item containers (`.sd-toolbar-item-ctn`, `data-item`; moved into the Type strip's groups), the style picker
   (`.sd-toolbar-item--linked-styles`), the comments sidebar (`.superdoc__right-sidebar`), the
   hidden ProseMirror host (`.presentation-editor__hidden-host`, for "the document has focus"), the
   caret/selection overlay classes, and painted runs (`.superdoc-text-run`) for formatting reads.
@@ -332,8 +344,8 @@ that Word renders the result the same way, and edits near those features were no
 - **Fonts:** only fonts installed on the computer are used. A document that uses Calibri on a Mac
   without Office is shown in a fallback font, but the font name in the file is not changed.
 - **Toolbar width:** SuperDoc's ⋮ overflow menu would hide controls in narrower windows
-  (`hideButtons: false` keeps them all visible); in narrow windows they wrap onto more rows inside
-  the card.
+  (`hideButtons: false` keeps them all visible); in narrow windows the Type strip's groups wrap onto
+  up to three rows, then go into the strip's More button.
 - **Theming limits:** SuperDoc's toolbar icons are its own filled glyphs (not the Dokumenti stroke
   icons), its tooltips are its own component (styled through its variables, but with an arrow and
   no shortcut), the colour pickers' swatches, the right-click menu and the link/image dialogs keep

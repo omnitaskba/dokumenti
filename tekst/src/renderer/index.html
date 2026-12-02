@@ -13,65 +13,29 @@
 </head>
 <body>
   <!-- Icons come by name from the Dokumenti icon pack (generated/icons.js, attribute data-dk-icon). -->
+  <!-- Primary menu (shared dokumenti-ui: components.css .dk-toolbar / .dk-tabrow, generated/toolbar.js, generated/filemenu.js):
+       the tab row (filled File button = the file menu, the tabs) above the menu strip the tabs are
+       attached to. One strip per tab (a tabpanel each); its height follows the tab (one to three rows, toolbar.js). -->
   <header id="bar" class="dk-toolbar">
-    <div id="filebar" class="dk-panel dk-toolbar__primary" role="toolbar">
-      <span class="dk-cluster">
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="new" data-dk-icon="new" data-i18n-label="toolbar.new" aria-describedby="tip-new"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-new"><span data-i18n="toolbar.new">New</span><kbd>⌘N</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="open" data-dk-icon="open" data-i18n-label="toolbar.open" aria-describedby="tip-open"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-open"><span data-i18n="toolbar.open">Open…</span><kbd>⌘O</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="save" data-dk-icon="save" data-i18n-label="toolbar.save" aria-describedby="tip-save"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-save"><span data-i18n="toolbar.save">Save</span><kbd>⌘S</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="saveAs" data-dk-icon="save-as" data-i18n-label="toolbar.saveAs" aria-describedby="tip-saveAs"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-saveAs"><span data-i18n="toolbar.saveAs">Save As…</span><kbd>⇧⌘S</kbd></span>
-        </span>
-      </span>
-      <span class="dk-cluster">
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="print" data-dk-icon="print" data-i18n-label="toolbar.print" aria-describedby="tip-print"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-print"><span data-i18n="toolbar.print">Print…</span><kbd>⌘P</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="exportPdf" data-dk-icon="export-pdf" data-i18n-label="toolbar.exportPdf" aria-describedby="tip-exportPdf"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-exportPdf"><span data-i18n="toolbar.exportPdf">Export as PDF…</span><kbd>⇧⌘E</kbd></span>
-        </span>
-      </span>
-      <span class="dk-cluster">
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="settings" data-dk-icon="settings" data-i18n-label="toolbar.settings" aria-describedby="tip-settings"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-settings"><span data-i18n="toolbar.settings">Settings</span><kbd>⌘,</kbd></span>
-        </span>
-        <span class="dk-tip">
-          <button type="button" class="dk-iconbtn" data-cmd="report" data-dk-icon="report" data-i18n-label="toolbar.report" aria-describedby="tip-report"></button>
-          <span class="dk-tooltip" role="tooltip" id="tip-report"><span data-i18n="toolbar.report">Report a problem or request a feature…</span></span>
-        </span>
-      </span>
-    </div>
-    <div id="groups" class="dk-toolbar__groups">
-      <div class="dk-tabs" role="tablist" data-i18n-label="group.label">
-        <button type="button" class="dk-tab" role="tab" id="tab-home" data-group="home" aria-controls="group-home" aria-selected="true" data-i18n="group.home">Home</button>
+    <div id="tabrow" class="dk-tabrow">
+      <button type="button" id="filebtn" class="dk-filebtn"><span data-dk-icon="file"></span><span data-i18n="menu.file">File</span><span class="dk-filebtn__chev" data-dk-icon="chevron-down"></span></button>
+      <div id="groups" class="dk-tabs" role="tablist" data-i18n-label="group.label">
+        <button type="button" class="dk-tab" role="tab" id="tab-home" data-group="home" aria-controls="group-home" aria-selected="true" data-i18n="group.home">Type</button>
         <button type="button" class="dk-tab" role="tab" id="tab-insert" data-group="insert" aria-controls="group-insert" aria-selected="false" tabindex="-1" data-i18n="group.insert">Insert</button>
         <button type="button" class="dk-tab" role="tab" id="tab-page" data-group="page" aria-controls="group-page" aria-selected="false" tabindex="-1" data-i18n="group.page">Page</button>
         <button type="button" class="dk-tab" role="tab" id="tab-review" data-group="review" aria-controls="group-review" aria-selected="false" tabindex="-1" data-i18n="group.review">Review</button>
-      </div>
-      <div id="options" class="dk-panel">
-        <!-- Home: SuperDoc's formatting toolbar plus Tekst's own buttons (filled in by app.js) -->
-        <div class="dk-toolbar__options group" id="group-home" role="tabpanel" aria-labelledby="tab-home">
-          <div id="toolbar"></div>
-          <div class="extras" id="home-extras"></div>
-        </div>
-        <div class="dk-toolbar__options group" id="group-insert" role="tabpanel" aria-labelledby="tab-insert" hidden></div>
-        <div class="dk-toolbar__options group" id="group-page" role="tabpanel" aria-labelledby="tab-page" hidden></div>
-        <div class="dk-toolbar__options group" id="group-review" role="tabpanel" aria-labelledby="tab-review" hidden></div>
+        <button type="button" class="dk-tab" role="tab" id="tab-help" data-group="help" aria-controls="group-help" aria-selected="false" tabindex="-1" data-i18n="group.help">Help</button>
       </div>
     </div>
+    <!-- the menu strips: Type (id "home") holds SuperDoc's formatting controls (adopted into Tekst's groups by app.js)
+         and Tekst's own buttons; the other tabs are filled by app.js -->
+    <div class="dk-panel dk-toolbar__options group" id="group-home" role="tabpanel" aria-labelledby="tab-home"></div>
+    <div class="dk-panel dk-toolbar__options group" id="group-insert" role="tabpanel" aria-labelledby="tab-insert" hidden></div>
+    <div class="dk-panel dk-toolbar__options group" id="group-page" role="tabpanel" aria-labelledby="tab-page" hidden></div>
+    <div class="dk-panel dk-toolbar__options group" id="group-review" role="tabpanel" aria-labelledby="tab-review" hidden></div>
+    <div class="dk-panel dk-toolbar__options group" id="group-help" role="tabpanel" aria-labelledby="tab-help" hidden></div>
+    <!-- SuperDoc's own toolbar mounts here, out of sight: its controls are moved into #group-home's groups -->
+    <div id="toolbar" hidden></div>
   </header>
   <div id="findbar" class="dk-panel" role="search" hidden>
     <div class="row">
@@ -131,6 +95,7 @@
   <input type="file" id="image-file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp" hidden>
   <script src="generated/icons.js"></script>
   <script src="generated/toolbar.js"></script>
+  <script src="generated/filemenu.js"></script>
   <script src="generated/support-settings.js"></script>
   <script src="generated/update-settings.js"></script>
   <script type="module" src="build/app.js"></script>

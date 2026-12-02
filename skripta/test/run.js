@@ -531,7 +531,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const keys = new Set([
       ...[...html.matchAll(/data-i18n(?:-label|-placeholder)?="([^"]+)"/g)].map(m => m[1]),
       ...[...src.matchAll(/\bt\('([a-zA-Z][\w.]*)'(?!\s*\+)/g)].map(m => m[1]),
-      ...[...src.matchAll(/\b(?:label|tip): '([a-z][\w]*\.[\w.]+)'/g)].map(m => m[1]),
+      ...[...src.matchAll(/\b(?:label|labelKey|tip): '([a-z][\w]*\.[\w.]+)'/g)].map(m => m[1]),
       ...model.TYPES.map(x => 'el.' + x),
       ...['letter', 'a4'].flatMap(k => ['page.paper.' + k, 'page.paper.' + k + '.size']),
     ]);
@@ -562,9 +562,8 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const css = fs.readFileSync(path.join(TARGET, 'components.css'), 'utf8') + fs.readFileSync(path.join(TARGET, 'tokens.css'), 'utf8');
     assert.ok(/\[data-app="skripta"\]\{--accent:var\(--skripta\)/.test(css), 'accent mapping for skripta');
     assert.ok(/--skripta: #a4461a;/.test(css), 'skripta accent token');
-    const buttons = html.match(/<button[^>]*data-cmd="[^"]+"[^>]*>/g);
-    assert.strictEqual(buttons.length, 8);
-    for (const b of buttons) assert.ok(/class="dk-iconbtn"/.test(b) && !/\btitle=/.test(b), b);
+    // no quick-access icons: every file action is in the File menu (and on its shortcut)
+    assert.strictEqual(html.match(/<button[^>]*data-cmd="[^"]+"[^>]*>/g), null);
   });
 
   await test('Dokumenti UI: style.css uses token variables only; no icon markup in the renderer; every icon name exists in the pack', () => {
@@ -633,7 +632,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(pkg.license, 'GPL-3.0-only');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
     assert.strictEqual(pkg.productName, 'Skripta');
-    assert.strictEqual(pkg.version, '1.0.0');
+    assert.strictEqual(pkg.version, '1.0.1');
     assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
     for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);
@@ -796,7 +795,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const win = menuTemplate({ platform: 'win32', t: tt, actions, report, update });
     assert.deepStrictEqual(win.find(m => m.id === 'help').submenu.map(i => i.id || i.type), ['about', 'checkForUpdates', 'separator', 'reportProblem']);
     const { sanitize, BASE } = require('../src/main/settings-schema');
-    assert.deepStrictEqual(sanitize(null, { ...BASE, language: 'en', paper: 'a4' }).updates, { auto: true, skipped: null, prompted: null });
+    assert.deepStrictEqual(Object.entries(sanitize(null, { ...BASE, language: 'en', paper: 'a4' }).updates).filter(([k]) => ['auto', 'skipped', 'prompted'].includes(k)), [['auto', true], ['skipped', null], ['prompted', null]]);
     assert.strictEqual(sanitize({ updates: { auto: false } }, { ...BASE }).updates.auto, false);
     const smoke = read('src/main/smoke.js');
     assert.match(smoke, /require\('\.\/generated\/update-smoke'\)\(updater/);
@@ -810,13 +809,123 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     for (const f of ['update.html', 'update.js', 'update-settings.js']) assert.ok(FILES.includes('update/' + f), f);
     for (const f of ['update-main.js', 'update-preload.js', 'update-core.js', 'win-installer.js', 'update-strings.json', 'update-stub-server.js', 'update-smoke.js']) assert.ok(MAIN_FILES.includes('update/' + f), f);
     assert.ok(MAIN_FILES.includes('support/support-server.js'));
-    assert.match(html, /data-cmd="settings"[\s\S]*?<\/span>\s*<span class="dk-tip">\s*<button type="button" class="dk-iconbtn" data-cmd="report" data-dk-icon="report" data-i18n-label="toolbar\.report"/);
     assert.ok(require('../src/renderer/generated/icons.js').has('report'));
-    const sup = gen('support-strings.json');
-    assert.strictEqual(i18n.DICTIONARIES.en['toolbar.report'], sup.en['menu.report']);
-    assert.strictEqual(i18n.DICTIONARIES.bs['toolbar.report'], sup.bs['menu.report']);
-    assert.match(app, /case 'report': return api\.invoke\('support:open-feedback'\);/);
-    assert.match(app, /report: 'app\.report'/);
+  });
+
+  await test('Help tab: last tab of the primary menu, labelled buttons in order, form types; no report button in the tab row', () => {
+    const { HELP_CLUSTERS, helpInvoke } = require('../src/renderer/src/help-card');
+    assert.deepStrictEqual(HELP_CLUSTERS.map(c => c.map(i => i.id)), [['btn-help-report', 'btn-help-feature'], ['btn-help-updates', 'btn-help-about']]);
+    assert.deepStrictEqual(HELP_CLUSTERS.flat().map(i => i.icon), ['report', 'idea', 'update', 'info']);
+    assert.deepStrictEqual(helpInvoke(HELP_CLUSTERS[0][0].action), ['support:open-feedback', 'problem']);
+    assert.deepStrictEqual(helpInvoke(HELP_CLUSTERS[0][1].action), ['support:open-feedback', 'request']);
+    assert.deepStrictEqual(gen('feedback-core.js').TYPES, ['problem', 'request']);
+    for (const i of HELP_CLUSTERS.flat()) assert.ok(require('../src/renderer/generated/icons.js').has(i.icon), 'icon ' + i.icon);
+    assert.deepStrictEqual(helpInvoke(HELP_CLUSTERS[1][0].action), ['update:check-now']);
+    assert.deepStrictEqual(helpInvoke(HELP_CLUSTERS[1][1].action), ['help:about']);
+    const usage = Function('return ' + /const USAGE = (\{[\s\S]*?\});/.exec(read('src/renderer/src/app.js'))[1])();
+    assert.deepStrictEqual(HELP_CLUSTERS.flat().map(i => i.command && usage[i.command]), ['app.report', 'app.request-feature', 'app.check-updates', 'app.about']);
+    const want = { en: ['Help', 'Report a problem', 'Request a feature', 'Check for updates…', 'About Skripta'], bs: ['Pomoć', 'Prijavi problem', 'Zatraži funkciju', 'Provjeri ažuriranja…', 'O aplikaciji Skripta'] };
+    for (const lang of ['en', 'bs']) assert.deepStrictEqual(['group.help', ...HELP_CLUSTERS.flat().map(i => i.label)].map(k => i18n.DICTIONARIES[lang][k]), want[lang], lang);
+    const html = read('src/renderer/index.html');
+    const tabs = [...html.matchAll(/role="tab" id="tab-(\w+)"/g)].map(m => m[1]);
+    assert.deepStrictEqual(tabs, ['home', 'insert', 'page', 'review', 'help']);
+    assert.match(html, /id="tab-help" data-group="help" aria-controls="options" aria-selected="false" tabindex="-1"/);
+    assert.ok(!/data-cmd="report"|tip-report/.test(html), 'no report button in the tab row');
+    const app = read('src/renderer/src/app.js');
+    assert.match(app, /GROUPS\.help = helpCard\.HELP_CLUSTERS\.map\(items => cluster\(\.\.\.items\.map\(makeLabelButton\)\)\);/);
+    assert.match(app, /b\.className = 'dk-labelbtn';/);
+    const main = read('src/main/main.js');
+    assert.match(main, /handle\('help:about', \(\) => \{ about\.open\(\); return true; \}\);/);
+    assert.match(main, /report: support\.menuItem\(\)/);
+    assert.match(main, /update: updater\.menuItem\(\)/);
+  });
+
+  await test('primary menu layout (shared toolbar.js): rows per tab, balanced, groups whole, at most three rows, then More', () => {
+    const { plan, greedy } = require('../src/renderer/generated/toolbar.js');
+    // Skripta's Home groups at about their measured widths (px, separator included except on the last): undo / redo,
+    // element picker, bold / italic / underline, dual / centred; drop = app.js data-dk-drop (the group's index)
+    const SEP = 13;
+    const W = [70, 160, 106, 330];
+    const items = W.map((w, i) => ({ w: i === W.length - 1 ? w : w + SEP, sep: i === W.length - 1 ? 0 : SEP, drop: i }));
+    const seq = items.map((it, i) => ({ i, w: i === items.length - 1 ? it.w - it.sep : it.w }));
+    for (let avail = 200; avail <= 1400; avail += 10) {
+      const r = plan({ items, gap: 4, available: avail, maxRows: 3, moreWidth: 76 });
+      assert.ok(r.rows.length >= 1 && r.rows.length <= 3, avail + 'px: ' + r.rows.length + ' rows');
+      const shown = r.rows.flat().filter(i => i !== 'more');
+      assert.deepStrictEqual([...shown, ...r.hidden].sort((a, b) => a - b), [0, 1, 2, 3], avail + 'px: every group once');
+      assert.deepStrictEqual(shown, [...shown].sort((a, b) => a - b), avail + 'px: order kept');
+      if (r.hidden.length) {
+        assert.strictEqual(r.rows.flat().pop(), 'more', avail + 'px: More ends the last row');
+        assert.ok(!r.hidden.includes(0), avail + 'px: undo / redo stay in the strip');
+      } else {
+        assert.strictEqual(r.rows.length, greedy(seq, avail, 4).length, avail + 'px');
+        if (r.width !== null) assert.deepStrictEqual(greedy(seq, r.width, 4), r.rows, avail + 'px');
+      }
+    }
+    assert.deepStrictEqual(plan({ items, gap: 4, available: 576 }), plan({ items, gap: 4, available: 576 }));
+    // the old "same layout on every tab" rule is gone from the shared code
+    assert.strictEqual(require('../src/renderer/generated/toolbar.js').decide, undefined);
+    const css = read('src/renderer/generated/components.css');
+    assert.ok(!/dk-toolbar__primary|dk-toolbar__groups|data-multirow|data-stacked/.test(css));
+  });
+
+  await test('primary menu: the old file panel is gone; its actions are in the File menu (en/bs), no quick access, Home starts with undo / redo', () => {
+    const html = read('src/renderer/index.html');
+    const app = read('src/renderer/src/app.js');
+    const css = read('src/renderer/style.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.ok(!/id="filebar"|id="groups"|dk-toolbar__primary|dk-toolbar__groups|role="tabpanel"/.test(html), 'no file panel / old layout any more');
+    assert.ok(!/#filebar|#groups|data-stacked|data-multirow/.test(css + app), 'no old layout CSS or code');
+    // the strip: never padding-right, flex-wrap or align-content from app CSS (the shared layout owns them)
+    for (const rule of css.match(/#options[^{]*\{[^}]*\}/g) || []) {
+      const [sel, body] = rule.split('{');
+      if (/^#options\s*$/.test(sel.trim()) || /^#options\s*,/.test(sel.trim())) assert.ok(!/padding-right|padding:|flex-wrap|align-content/.test(body), rule);
+    }
+    assert.match(html, /<header id="bar" class="dk-toolbar">\s*<div id="tabrow" class="dk-tabrow">\s*<button type="button" id="filebtn" class="dk-filebtn">/);
+    assert.match(html, /<div id="options" class="dk-panel dk-toolbar__options" role="toolbar"/);
+    assert.ok(html.indexOf('generated/toolbar.js') < html.indexOf('generated/filemenu.js') && html.indexOf('generated/filemenu.js') < html.indexOf('build/app.js'));
+    const { FILES } = require('../scripts/sync-ui');
+    assert.ok(FILES.includes('filemenu.js') && FILES.includes('toolbar.js'));
+    // no quick-access icons: the tab row is the File button and the tabs only
+    assert.ok(!/id="quick"|dk-quick|data-dk-quick/.test(html), 'no quick-access icons');
+    assert.match(html, /id="tab-help"[^\n]*\n\s*<\/div>\s*<\/div>/);
+    // the File menu: every action of the old file panel plus treatment print / export; three groups; labels in en and bs
+    const fileMenu = /const FILE_MENU = \[([\s\S]*?)\n\];/.exec(app)[1];
+    const ids = [...fileMenu.matchAll(/id: '(\w+)'/g)].map(m => m[1]);
+    assert.deepStrictEqual(ids, ['new', 'open', 'save', 'saveAs', 'print', 'exportPdf', 'printTreatment', 'exportTreatmentPdf', 'settings']);
+    assert.strictEqual((fileMenu.match(/separatorBefore: true/g) || []).length, 2, 'three groups');
+    for (const id of ids.filter(i => i !== 'new' && i !== 'open')) assert.ok(new RegExp(`case '${id}'`).test(app), 'command ' + id);
+    const keys = [...fileMenu.matchAll(/labelKey: '([\w.]+)'/g)].map(m => m[1]);
+    const want = {
+      en: ['New', 'Open…', 'Save', 'Save As…', 'Print…', 'Export as PDF…', 'Print Treatment…', 'Export Treatment as PDF…', 'Settings…'],
+      bs: ['Novo', 'Otvori…', 'Sačuvaj', 'Sačuvaj kao…', 'Štampaj…', 'Izvezi kao PDF…', 'Štampaj tretman…', 'Izvezi tretman kao PDF…', 'Postavke…'],
+    };
+    for (const lang of ['en', 'bs']) assert.deepStrictEqual(keys.map(k => i18n.DICTIONARIES[lang][k]), want[lang], lang);
+    assert.deepStrictEqual(['menu.file', 'toolbar.more'].map(k => i18n.DICTIONARIES.bs[k]), ['Datoteka', 'Više']);
+    assert.ok(!('toolbar.quick' in i18n.DICTIONARIES.en) && !('toolbar.quick' in i18n.DICTIONARIES.bs), 'unused string left: toolbar.quick');
+    // Home starts with undo / redo; every tab's groups get a More priority; the strip is the shared layout's
+    const home = /GROUPS\.home = \[([\s\S]*?)\n {2}\];/.exec(app)[1];
+    assert.deepStrictEqual([...home.matchAll(/id: '(btn-[\w-]+)'/g)].map(m => m[1]).slice(0, 2), ['btn-undo', 'btn-redo']);
+    assert.match(app, /window\.DokumentiToolbar\.attach\(strip, \{ maxRows: 3, moreLabel: \(\) => t\('toolbar\.more'\) \}\)/);
+    assert.match(app, /window\.DokumentiFileMenu\.attach\(\$\('filebtn'\)/);
+    // the find bar follows the strip's height (it changes without a window resize)
+    assert.match(app, /new ResizeObserver\(\(\) => \{ if \(!findbar\.hidden\) placeFindbar\(\); \}\)\.observe\(\$\('bar'\)\)/);
+    // the old smoke check of the two-panel toolbar is gone; the new one checks rows, the tab row and the File menu
+    const smoke = read('src/main/smoke.js');
+    assert.ok(!/toolbarWidthCheck|data-multirow|#filebar|#groups/.test(smoke));
+    assert.match(smoke, /async function primaryMenuCheck\(/);
+  });
+
+  await test('test runs never take the focus: windows shown inactive, reveal() does not focus in test mode', () => {
+    const main = read('src/main/main.js');
+    const reveal = /function reveal\(win\) \{([\s\S]*?)\n\}/.exec(main)[1];
+    assert.strictEqual(reveal.split('\n')[1].trim(), 'if (TEST_MODE) { win.showInactive(); return; }');
+    // the only .show() / .focus() on a window in main.js are reveal()'s own
+    const outside = main.replace(/function reveal\(win\) \{[\s\S]*?\n\}/, '');
+    assert.deepStrictEqual(outside.match(/\.win\.(show|focus)\(\)|\bwin\.focus\(\)|[^.]\bwin\.show\(\)(?!;?\s*\)\))/g) || [], [], 'show/focus outside reveal()');
+    assert.ok(!/app\.focus\(|moveTop\(|osascript|System Events/.test(main + read('src/main/smoke.js')));
+    for (const m of main.matchAll(/once\('ready-to-show', \(\) => ([^\n]+)/g)) assert.ok(/TEST_MODE \? \w+\.showInactive\(\)/.test(m[1]), m[1]);
+    // the smoke drives the page with sendInputEvent / executeJavaScript only, never webContents.focus()
+    assert.ok(!/wc\.focus\(\)|webContents\.focus\(\)|\.win\.focus\(\)/.test(read('src/main/smoke.js').replace(/\/\/.*$/gm, '')));
   });
 
   // ------------------------------------------------------------------ Windows port (pure parts; nothing runs on Windows here)

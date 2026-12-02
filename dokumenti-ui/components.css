@@ -9,9 +9,9 @@
 /* Window, panels, toolbar */
 .dk-window{background:var(--surface-window)}
 .dk-panel{background:var(--surface-chrome);border-radius:var(--radius-lg);box-shadow:var(--shadow-panel)}
-.dk-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:0 var(--space-4) var(--space-4)}
-.dk-toolbar__primary{display:flex;align-items:center;gap:var(--space-1);height:46px;box-sizing:border-box;padding:0 var(--space-3)}
-.dk-toolbar__groups{flex:1 1 560px;min-width:0;display:flex;flex-direction:column}
+/* Primary menu: .dk-toolbar > .dk-tabrow (File button, tabs) + .dk-toolbar__options (the menu strip the
+   tabs are attached to; its rows are laid out by toolbar.js). See "Primary menu" below. */
+.dk-toolbar{display:flex;flex-direction:column;padding:0 var(--space-4) var(--space-4)}
 .dk-toolbar__options{min-height:46px;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;gap:var(--space-1);padding:6px 10px}
 .dk-sheet{margin:0 var(--space-4);background:var(--surface-content);border-radius:var(--radius-lg) var(--radius-lg) 0 0;box-shadow:0 1px 2px rgba(0,0,0,.10);overflow:hidden}
 .dk-sep{flex:none;width:1px;height:20px;margin:0 6px;background:var(--line-strong)}
@@ -26,6 +26,14 @@
 .dk-iconbtn:hover{background:var(--surface-hover)}
 .dk-iconbtn[aria-pressed="true"]{background:var(--accent-tint);color:var(--accent-strong)}
 .dk-iconbtn:disabled{opacity:.4;cursor:default;background:transparent}
+
+/* LabelButton: icon followed by visible text, for an options card with few items (e.g. a Help tab). Same height,
+   radius, colours and states as .dk-iconbtn; the icon keeps the icon button's size and stroke. */
+.dk-labelbtn{display:inline-flex;align-items:center;gap:7px;height:var(--size-iconbtn);padding:0 10px 0 8px;border:0;border-radius:var(--radius-md);background:transparent;color:var(--ink);white-space:nowrap;cursor:pointer}
+.dk-labelbtn svg{flex:none;width:var(--size-icon);height:var(--size-icon);fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dk-labelbtn:hover{background:var(--surface-hover)}
+.dk-labelbtn[aria-pressed="true"]{background:var(--accent-tint);color:var(--accent-strong)}
+.dk-labelbtn:disabled{opacity:.4;cursor:default;background:transparent;color:var(--ink)}
 
 /* Tooltip */
 .dk-tip{position:relative;display:inline-flex}
@@ -60,7 +68,7 @@
 .dk-input{height:var(--size-control);box-sizing:border-box;padding:0 10px;border:1px solid var(--line-control);border-radius:var(--radius-md);background:var(--surface-content);color:var(--ink)}
 
 /* Focus */
-.dk-iconbtn:focus-visible,.dk-tab:focus-visible,.dk-option:focus-visible,.dk-btn:focus-visible,.dk-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.dk-iconbtn:focus-visible,.dk-labelbtn:focus-visible,.dk-tab:focus-visible,.dk-option:focus-visible,.dk-btn:focus-visible,.dk-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
 /* Icons (icons/icons.js, icons/sprite.svg): 24-unit grid, outline, stroke 1.7 at --size-icon.
    Inside .dk-iconbtn / .dk-option the component rules above size and colour the icon (same stroke style;
@@ -73,19 +81,50 @@ span[data-dk-icon]{display:inline-flex;flex:none;align-items:center;justify-cont
 
 /* Clusters: a run of related controls inside a panel. The separator belongs to the END of a cluster, so a
    wrapped row never starts with one. toolbar.js marks a cluster that ends a visual row .dk-eol: its separator
-   turns transparent but keeps its width, so marking can never re-flow the row. */
+   turns transparent but keeps its width, so marking can never re-flow the row. A cluster is one "group": it never
+   splits across rows; data-dk-drop="n" sets its priority for More (higher leaves first). */
 .dk-cluster{display:inline-flex;align-items:center;gap:var(--space-1);flex:none}
 .dk-cluster:not(:last-child)::after{content:"";flex:none;width:1px;height:20px;margin:0 6px;background:var(--line-strong)}
 .dk-cluster.dk-eol::after{background:transparent}
 
-/* Two-line toolbar, driven by toolbar.js (DokumentiToolbar.attach): data-multirow on .dk-toolbar while the
-   options of any group need more than one row beside a one-line primary panel. The primary panel then puts its
-   first cluster on line 1 and the rest on line 2 (its ::after is the line break); toolbar.js sets its width and
-   height and the options' min-height inline (the tallest group, so every tab has the same card). Rows sit at
-   the top of both panels (align-content:flex-start), so a group on one row stays level with line 1. Apps must
-   not override flex-wrap, row-gap, padding-top/bottom, order or ::after of .dk-toolbar__primary, or
-   align-content of .dk-toolbar__options, with #id rules (they outrank these): use column-gap / padding-left /
-   padding-right there instead. */
-.dk-toolbar[data-multirow] .dk-toolbar__primary{flex-wrap:wrap;align-content:flex-start;row-gap:0;padding-top:6px;padding-bottom:6px}
-.dk-toolbar[data-multirow] .dk-toolbar__primary::after{content:"";flex:0 0 100%;height:var(--space-2);order:1}
-.dk-toolbar[data-multirow] .dk-toolbar__primary>:not(:first-child){order:2}
+/* Primary menu (toolbar.js: DokumentiToolbar.attach(strip)). The tab row: the filled File button (filemenu.js opens
+   its dropdown) and the tabs attached to the strip below. The row never changes with the selected tab. The tabs
+   scroll sideways (no scrollbar) when the row is too narrow; they never cover the File button. */
+.dk-tabrow{position:relative;z-index:1;display:flex;align-items:flex-end;height:30px;min-width:0}
+.dk-tabrow .dk-tabs{flex:0 1 auto;min-width:0;padding-left:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.dk-tabrow .dk-tabs::-webkit-scrollbar{display:none}
+.dk-tabrow .dk-tab{flex:none;white-space:nowrap}
+.dk-tabrow .dk-tab:focus-visible{outline-offset:-2px}
+.dk-filebtn{display:inline-flex;align-items:center;gap:6px;flex:none;height:28px;margin:0 6px 2px 0;padding:0 8px 0 8px;border:0;border-radius:var(--radius-md);background:var(--accent);color:var(--on-accent);font-weight:600;white-space:nowrap;cursor:pointer}
+.dk-filebtn svg{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.dk-filebtn .dk-filebtn__chev svg{width:12px;height:12px;stroke-width:2.2}
+.dk-filebtn>span{display:inline-flex;align-items:center}
+.dk-filebtn:hover,.dk-filebtn.dk-open{background:var(--accent-strong)}
+.dk-filebtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* the strip under the tabs; its height follows the selected tab (one to three rows). toolbar.js narrows its content
+   box (inline padding-right) to balance the rows, sets data-rows, marks row ends (.dk-eol) and adds the More button.
+   Apps must not set padding-right on the strip with an #id rule that outranks the inline style (none does). */
+.dk-cluster:has(+ .dk-more)::after{display:none}
+.dk-more{display:inline-flex;flex:none;margin-left:auto}
+.dk-more__btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 8px 0 6px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-content);color:var(--ink);font-weight:600;white-space:nowrap;cursor:pointer}
+.dk-more__btn svg{flex:none;width:var(--size-icon);height:var(--size-icon);fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dk-more__btn svg:last-child{width:12px;height:12px;stroke:var(--ink-muted);stroke-width:2.2}
+.dk-more__btn:hover,.dk-more__btn[aria-expanded="true"]{background:var(--surface-hover)}
+.dk-more__btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.dk-more__pop{position:fixed;z-index:25;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:6px;overflow-y:auto;background:var(--surface-chrome);border-radius:var(--radius-lg);box-shadow:var(--shadow-pop)}
+.dk-more__pop[hidden]{display:none}
+.dk-more__pop>.dk-cluster{padding:2px 0}
+.dk-more__pop>.dk-cluster+.dk-cluster{border-top:1px solid var(--line);padding-top:4px}
+.dk-more__pop>.dk-cluster::after{display:none}
+
+/* File menu (filemenu.js): the File button's dropdown. Items: icon, label, shortcut hint; separators between groups. */
+.dk-menu{position:fixed;z-index:40;min-width:220px;box-sizing:border-box;padding:6px;overflow-y:auto;background:var(--surface-chrome);color:var(--ink);border-radius:10px;box-shadow:var(--shadow-pop);outline:none;font-family:var(--font-ui);font-size:13px;line-height:18px}
+.dk-menu__item{display:flex;align-items:center;gap:10px;width:100%;height:30px;padding:0 10px;border:0;border-radius:var(--radius-md);background:transparent;color:inherit;font:inherit;text-align:left;white-space:nowrap;cursor:default}
+.dk-menu__item:hover,.dk-menu__item:focus{background:var(--surface-hover);outline:none}
+.dk-menu__item:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}
+.dk-menu__item[aria-disabled="true"]{opacity:.4;background:transparent}
+.dk-menu__icon{display:inline-flex;flex:none;width:17px;height:17px;color:var(--ink-muted)}
+.dk-menu__icon svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.dk-menu__label{flex:1 1 auto}
+.dk-menu__kbd{margin-left:auto;padding-left:24px;font:inherit;color:var(--ink-muted)}
+.dk-menu__sep{height:1px;margin:4px 6px;background:var(--line)}

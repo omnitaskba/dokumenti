@@ -1,7 +1,8 @@
 'use strict';
 // Persistent app settings: <userData>/settings.json, e.g. { "language": "bs" }.
 // "diagnostics": { "asked": true, "enabled": false, "installId": null } is the shared support module's opt-in;
-// "updates": { "auto": true, "skipped": null, "prompted": null } the shared updater's state.
+// "updates": { "auto": true, "skipped": null, "prompted": null, "counted": { "first": false, "day": null } } the shared
+// updater's state.
 // SCHEMA lists every setting with its default and validator; add new settings there.
 const fs = require('fs');
 const path = require('path');
@@ -42,10 +43,12 @@ const SCHEMA = {
     valid: v => JSON.stringify(sanitizeDiagnostics(v)) === JSON.stringify(v),
   },
   // in-app updater (shared, src/main/generated/update-core.js): check automatically (default on), skipped version,
-  // last automatic prompt
+  // last automatic prompt, anonymous counting state. A stored value that is not exactly sanitised (e.g. written before
+  // `counted` existed) is repaired field by field on load, so the user's choices survive.
   updates: {
     default: () => sanitizeUpdates(null),
     valid: v => JSON.stringify(sanitizeUpdates(v)) === JSON.stringify(v),
+    repair: v => sanitizeUpdates(v),
   },
 };
 
@@ -63,7 +66,7 @@ function load(userDataDir, env = {}) {
   let changed = false;
   for (const [key, def] of Object.entries(SCHEMA)) {
     if (key in stored && def.valid(stored[key])) values[key] = stored[key];
-    else { values[key] = def.default(env); changed = true; }
+    else { values[key] = key in stored && def.repair ? def.repair(stored[key]) : def.default(env); changed = true; }
   }
   // keep unknown keys (written by newer versions) untouched
   for (const [k, v] of Object.entries(stored)) if (!(k in SCHEMA)) values[k] = v;

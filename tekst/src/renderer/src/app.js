@@ -176,7 +176,8 @@ function applyLabels() {
   updateStatus();
   updateFindCount();
   closePopover();
-  toolbarLayout.refresh(); // label widths changed
+  refreshLayouts(); // label widths changed
+  if (fileMenu.isOpen) fileMenu.refresh(); // an open file menu switches language live
 }
 
 // ------------------------------------------------------------------ our own toolbar buttons
@@ -312,8 +313,9 @@ function toggleInline(cmd) {
   return run(cmd);
 }
 
-// SuperDoc's own toolbar buttons for these four go through the same check (capture phase, before Vue).
-$('toolbar').addEventListener('click', (e) => {
+// SuperDoc's own toolbar buttons for these four (moved into the Type strip, see adoptSuperDocControls) go through the
+// same check (capture phase, before Vue).
+$('group-home').addEventListener('click', (e) => {
   const item = e.target.closest && e.target.closest('[data-item]');
   const cmd = item && { 'btn-bold': 'bold', 'btn-italic': 'italic', 'btn-underline': 'underline', 'btn-strike': 'strikethrough' }[item.dataset.item];
   if (!cmd || !ready || !inlineMismatch(cmd)) return; // SuperDoc gets it right
@@ -344,20 +346,109 @@ async function setParagraphSpacing(which, pt) {
   }
 }
 
-function buildHomeExtras() {
-  const box = $('home-extras');
-  box.append(
-    makeButton({ id: 'btn-subscript', iconName: 'subscript', label: 'fmt.subscript', pressed: false, onClick: () => toggleVertAlign('subscript') }),
-    makeButton({ id: 'btn-superscript', iconName: 'superscript', label: 'fmt.superscript', pressed: false, onClick: () => toggleVertAlign('superscript') }),
-    makeButton({ id: 'btn-spacing', iconName: 'paragraph-spacing', label: 'fmt.paraSpacing', menu: (p) => {
-      p.append(menuHeading(t('fmt.spaceBefore')));
-      for (const pt of SPACING_PT) p.append(menuItem(t('fmt.points', { n: pt }), () => setParagraphSpacing('before', pt)));
-      p.append(menuHeading(t('fmt.spaceAfter')));
-      for (const pt of SPACING_PT) p.append(menuItem(t('fmt.points', { n: pt }), () => setParagraphSpacing('after', pt)));
-      p.classList.add('two-col');
-    } }),
-  );
+// Tekst's own Type buttons, placed into HOME_GROUPS below
+const HOME_OWN = {
+  subscript: () => makeButton({ id: 'btn-subscript', iconName: 'subscript', label: 'fmt.subscript', pressed: false, onClick: () => toggleVertAlign('subscript') }),
+  superscript: () => makeButton({ id: 'btn-superscript', iconName: 'superscript', label: 'fmt.superscript', pressed: false, onClick: () => toggleVertAlign('superscript') }),
+  spacing: () => makeButton({ id: 'btn-spacing', iconName: 'paragraph-spacing', label: 'fmt.paraSpacing', menu: (p) => {
+    p.append(menuHeading(t('fmt.spaceBefore')));
+    for (const pt of SPACING_PT) p.append(menuItem(t('fmt.points', { n: pt }), () => setParagraphSpacing('before', pt)));
+    p.append(menuHeading(t('fmt.spaceAfter')));
+    for (const pt of SPACING_PT) p.append(menuItem(t('fmt.points', { n: pt }), () => setParagraphSpacing('after', pt)));
+    p.classList.add('two-col');
+  } }),
+};
+
+// ------------------------------------------------------------------ Type tab: SuperDoc's controls in Tekst's groups
+
+// The Type strip is laid out by the shared generated/toolbar.js, whose groups must be the strip's own children. SuperDoc
+// 1.x renders its toolbar as one Vue app (three button groups) with no way to split it, so it is mounted out of sight
+// (#toolbar, hidden) and each of its item containers (.sd-toolbar-item-ctn: the Vue element with its own listeners) is
+// MOVED into a Tekst group (.dk-cluster > .tk-sd). Vue keeps patching those elements where they are (same keys, same
+// order, so it never re-inserts them); when SuperDoc remounts its toolbar (every window resize, a new editor) the new
+// containers are adopted and the old ones dropped (adoptSuperDocControls, on every change below #toolbar).
+// sd: SuperDoc 1.x item names (their buttons carry data-item="btn-<name>"); own: Tekst's buttons (HOME_OWN);
+// drop: priority for the strip's More button (higher leaves first; history, font and B/I/U/S never leave first).
+const HOME_GROUPS = [
+  { sd: ['undo', 'redo'] },
+  { sd: ['linkedStyles'], drop: 3 },
+  { sd: ['fontFamily', 'fontSize'] },
+  { sd: ['bold', 'italic', 'underline', 'strike'], own: ['subscript', 'superscript'] },
+  { sd: ['color', 'highlight'], drop: 1 },
+  { sd: ['textAlign', 'lineHeight'], own: ['spacing'], drop: 2 },
+  { sd: ['list', 'numberedlist', 'indentleft', 'indentright'], drop: 2 },
+  { sd: ['tableActions'], drop: 5 },
+  { sd: ['copyFormat', 'clearFormatting'], drop: 4 },
+];
+
+function buildHome() {
+  const strip = $('group-home');
+  for (const g of HOME_GROUPS) {
+    g.holder = document.createElement('span');
+    g.holder.className = 'tk-sd';
+    g.holder.setAttribute('data-editor-ui-surface', ''); // as on SuperDoc's own toolbar: focus here keeps the editor's selection
+    g.cluster = cluster(g.holder, ...(g.own || []).map(k => HOME_OWN[k]()));
+    if (g.drop) g.cluster.dataset.dkDrop = String(g.drop);
+    g.cluster.hidden = !(g.own || []).length; // shown once SuperDoc's controls are in
+    strip.append(g.cluster);
+  }
+  new MutationObserver(adoptSuperDocControls).observe($('toolbar'), { childList: true, subtree: true });
 }
+
+// Idempotent: every group holds the current SuperDoc toolbar's containers for its items, in order.
+function adoptSuperDocControls() {
+  const root = $('toolbar').querySelector('.superdoc-toolbar'); // the mounted Vue app (null while there is no editor)
+  for (const g of HOME_GROUPS) {
+    const want = [];
+    for (const name of g.sd) {
+      let el = root && root.querySelector(`.sd-toolbar-item-ctn:has([data-item="btn-${name}"])`);
+      if (el) { el.tkOwner = root; el.tkName = name; } // fresh from SuperDoc
+      else el = [...g.holder.children].find(c => c.tkOwner === root && c.tkName === name); // adopted earlier
+      if (el) want.push(el);
+    }
+    const have = [...g.holder.children];
+    if (have.length !== want.length || have.some((c, i) => c !== want[i])) g.holder.replaceChildren(...want);
+    const empty = !want.length && !(g.own || []).length;
+    if (g.cluster.hidden !== empty) g.cluster.hidden = empty;
+  }
+}
+
+// What SuperDoc's toolbar root did for its items, now that they live in the strip: a mousedown keeps the document's
+// focus and selection (not in its font fields); Tab leaves the control the browser's way (SuperDoc's own Tab handler
+// looks for its .button-group and would throw); ← / → also cross into the next group.
+$('group-home').addEventListener('mousedown', (e) => {
+  if (e.target.closest('.tk-sd') && !e.target.closest('input, textarea, [contenteditable="true"]')) e.preventDefault();
+});
+// SuperDoc's button group closes its open dropdown on any press outside the group, which the moved controls now are:
+// a press on the open dropdown's own trigger would close it and the click reopen it. That press is kept from SuperDoc's
+// outside-press handlers, so the click closes the dropdown, as in SuperDoc's own toolbar.
+const sdCtn = el => (el && el.closest ? el.closest('.tk-sd > .sd-toolbar-item-ctn') : null);
+let sdLastTrigger = null; // the control last clicked or activated by key: the open dropdown's owner
+$('group-home').addEventListener('click', (e) => { sdLastTrigger = sdCtn(e.target) || sdLastTrigger; }, true);
+window.addEventListener('pointerdown', (e) => {
+  const ctn = sdCtn(e.target);
+  if (ctn && ctn === sdLastTrigger && document.querySelector('.sd-toolbar-dropdown-menu')) e.stopPropagation();
+}, true);
+$('group-home').addEventListener('keydown', (e) => {
+  const ctn = sdCtn(e.target);
+  if (!ctn) return;
+  if (e.key === 'Enter' || e.key === ' ') sdLastTrigger = ctn;
+  if (e.key === 'Tab') { e.stopPropagation(); return; }
+  if ((e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') || /^(INPUT|TEXTAREA)$/.test(e.target.nodeName)) return;
+  const dir = e.key === 'ArrowRight' ? 1 : -1;
+  if (dir > 0 ? ctn.nextElementSibling : ctn.previousElementSibling) return; // SuperDoc moves within the group
+  const all = [...$('group-home').querySelectorAll('.tk-sd > .sd-toolbar-item-ctn')];
+  let next = null;
+  for (let i = all.indexOf(ctn) + dir; i >= 0 && i < all.length && !next; i += dir) {
+    if (all[i].getClientRects().length && !all[i].classList.contains('sd-disabled')) next = all[i];
+  }
+  if (!next) return;
+  e.preventDefault();
+  e.stopPropagation();
+  ctn.setAttribute('tabindex', '-1');
+  next.setAttribute('tabindex', '0');
+  (next.querySelector('input:not([disabled]), button:not([disabled]), [role="button"]') || next).focus();
+}, true);
 
 // ------------------------------------------------------------------ Insert
 
@@ -727,24 +818,72 @@ function buildReview() {
   );
 }
 
+// Help: the shared report form (type preselected: feedback-core.js TYPES), then the updater and About, which the
+// native menu also opens. Labelled buttons (.dk-labelbtn: icon + visible text), so they need no tooltip. Usage ids as
+// in Tabele's Help tab: app.report, app.request-feature, app.check-updates, app.about.
+function labelButton({ id, iconName, label, usage, onClick }) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.id = id;
+  b.className = 'dk-labelbtn';
+  if (iconName) b.dataset.dkIcon = iconName;
+  const span = document.createElement('span');
+  span.dataset.i18n = label;
+  b.append(span);
+  b.addEventListener('mousedown', e => e.preventDefault()); // keep the document's selection
+  b.addEventListener('click', () => {
+    closePopover();
+    track(usage);
+    Promise.resolve(onClick()).catch(err => console.error('[tekst] action failed: ' + describe(err)));
+  });
+  return b;
+}
+
+function buildHelp() {
+  $('group-help').append(
+    cluster(
+      labelButton({ id: 'btn-report-problem', iconName: 'report', label: 'help.reportProblem', usage: 'app.report', onClick: () => api.invoke('support:open-feedback', 'problem') }),
+      labelButton({ id: 'btn-request-feature', iconName: 'idea', label: 'help.requestFeature', usage: 'app.request-feature', onClick: () => api.invoke('support:open-feedback', 'request') }),
+    ),
+    cluster(
+      labelButton({ id: 'btn-check-updates', iconName: 'update', label: 'help.checkUpdates', usage: 'app.check-updates', onClick: () => api.invoke('update:check-now') }),
+      labelButton({ id: 'btn-about', iconName: 'info', label: 'menu.app.about', usage: 'app.about', onClick: () => api.invoke('app:about') }),
+    ),
+  );
+}
+
 // ------------------------------------------------------------------ group tabs
 
 const tabs = [...document.querySelectorAll('#groups [role=tab]')];
 
 function selectGroup(name, { focusTab = false } = {}) {
   view.group = name;
+  closePopover();
   for (const tab of tabs) {
     const on = tab.dataset.group === name;
+    const strip = $('group-' + tab.dataset.group);
+    if (!on) layouts.get(strip).closeMore();
     tab.setAttribute('aria-selected', String(on));
     tab.tabIndex = on ? 0 : -1;
-    $('group-' + tab.dataset.group).hidden = !on;
+    strip.hidden = !on;
     if (on && focusTab) tab.focus();
   }
-  closePopover();
-  toolbarLayout.refresh();
+  layouts.get($('group-' + name)).refresh();
+  revealTab();
   if (name === 'page') refreshPageButtons();
   if (name === 'review') refreshReviewButtons();
 }
+
+// The tabs scroll sideways when the tab row is narrow: keep the selected one in view (without scrolling the page).
+function revealTab() {
+  const row = $('groups');
+  const on = row.querySelector('[aria-selected="true"]');
+  if (!on || row.scrollWidth <= row.clientWidth) return;
+  const l = on.offsetLeft - row.offsetLeft, r = l + on.offsetWidth;
+  if (l < row.scrollLeft) row.scrollLeft = l;
+  else if (r > row.scrollLeft + row.clientWidth) row.scrollLeft = r - row.clientWidth;
+}
+window.addEventListener('resize', revealTab);
 
 for (const tab of tabs) {
   tab.addEventListener('mousedown', e => e.preventDefault());
@@ -762,13 +901,37 @@ for (const tab of tabs) {
   });
 }
 
-// ------------------------------------------------------------------ two-line toolbar (data-multirow)
+// ------------------------------------------------------------------ primary menu: the strips and the file menu
 
-// While the selected group's options need more than one row beside the primary panel, the primary
-// panel takes two lines too. Shared implementation (generated/toolbar.js + components.css): it decides
-// data-multirow, sizes both panels, marks row-ending clusters .dk-eol and follows resizes and content
-// changes (SuperDoc rebuilding its toolbar); refresh() applies it at once on group switch and relabelling.
-const toolbarLayout = window.DokumentiToolbar.attach($('bar'));
+// Each tab's strip lays its groups out in one to three balanced rows (groups never split; beyond three rows the
+// lowest-priority groups go into a "More" button) and its height follows the tab; the document area below is the
+// remaining flex space, so it follows too. Shared: generated/toolbar.js. refresh() after a switch or a relabel.
+const layouts = new Map([...document.querySelectorAll('#bar > .dk-toolbar__options')].map(strip =>
+  [strip, window.DokumentiToolbar.attach(strip, { maxRows: 3, moreLabel: () => t('toolbar.more') })]));
+const refreshLayouts = () => { for (const [strip, l] of layouts) if (!strip.hidden) l.refresh(); };
+
+// The file menu: the File button's dropdown (shared generated/filemenu.js), with every action of the old file panel
+// (and the native File menu's print / export) plus Settings; shortcuts in macOS glyphs (Windows: Ctrl+…).
+const FILE_MENU = [
+  { id: 'new', icon: 'new', labelKey: 'menu.file.new', shortcut: '⌘N' },
+  { id: 'open', icon: 'open', labelKey: 'menu.file.open', shortcut: '⌘O' },
+  { id: 'save', icon: 'save', labelKey: 'menu.file.save', shortcut: '⌘S' },
+  { id: 'saveAs', icon: 'save-as', labelKey: 'menu.file.saveAs', shortcut: '⇧⌘S' },
+  { id: 'print', icon: 'print', labelKey: 'menu.file.print', shortcut: '⌘P', separatorBefore: true },
+  { id: 'exportPdf', icon: 'export-pdf', labelKey: 'menu.file.exportPdf', shortcut: '⇧⌘E' },
+  { id: 'settings', icon: 'settings', labelKey: 'menu.app.settings', shortcut: '⌘,', separatorBefore: true },
+];
+// New / Open go to the main process (a new window, the Open panel); the rest are this document's commands.
+function fileAction(cmd) {
+  closePopover();
+  if (cmd === 'new' || cmd === 'open') return api.invoke('file', cmd);
+  return Promise.resolve(command(cmd)).catch(err => console.error('[tekst] ' + cmd + ' failed: ' + describe(err)))
+    .finally(() => { if (cmd !== 'settings') focusEditor(); });
+}
+const fileMenu = window.DokumentiFileMenu.attach($('filebtn'), {
+  items: FILE_MENU, t: k => t(k), shortcutLabel: s => shortcuts.label(s, PLATFORM), onSelect: id => fileAction(id),
+});
+$('filebtn').addEventListener('mousedown', () => closePopover());
 
 // pressed state of our formatting buttons follows the selection
 let pressedTimer = null;
@@ -798,6 +961,8 @@ function placeFindbar() {
   findbar.style.top = Math.round($('bar').getBoundingClientRect().bottom) + 'px';
 }
 window.addEventListener('resize', () => { if (!findbar.hidden) placeFindbar(); closePopover(); });
+// the strip changes height on a tab switch or a relabel without a window resize: the find bar follows it
+new ResizeObserver(() => { if (!findbar.hidden) placeFindbar(); }).observe($('bar'));
 
 function openFind(withReplace) {
   placeFindbar();
@@ -1281,7 +1446,7 @@ const ALIGN = { alignLeft: 'left', alignCenter: 'center', alignRight: 'right', j
 
 // Usage ids for the diagnostics counters (never arguments or text): 'saveAs' -> 'file.save-as', 'bold' -> 'format.bold'.
 const COMMAND_AREA = {
-  save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file', settings: 'app', report: 'app', undo: 'edit', redo: 'edit',
+  save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file', settings: 'app', undo: 'edit', redo: 'edit',
   find: 'edit', findReplace: 'edit', findNext: 'edit', findPrevious: 'edit', bold: 'format', italic: 'format',
   underline: 'format', strikethrough: 'format', alignLeft: 'format', alignCenter: 'format', alignRight: 'format',
   justify: 'format', bulletList: 'format', numberedList: 'format', subscript: 'format', superscript: 'format',
@@ -1297,7 +1462,6 @@ async function command(cmd) {
     case 'print': return printDoc('print');
     case 'exportPdf': return printDoc('pdf');
     case 'settings': return openSettings();
-    case 'report': return api.invoke('support:open-feedback'); // the shared report window (support-main.js)
     case 'undo': case 'redo':
       return run(cmd);
     case 'bold': case 'italic': case 'underline': case 'strikethrough':
@@ -1331,7 +1495,8 @@ const shortcutFor = e => shortcuts.commandForKey(e, PLATFORM);
 window.addEventListener('keydown', (e) => {
   // an Escape Tekst uses (closing a popover or the find bar) is not passed on to SuperDoc as well
   if (e.key === 'Escape' && !popover.hidden) { e.preventDefault(); e.stopPropagation(); closePopover(); focusEditor(); return; }
-  if (e.key === 'Escape' && !findbar.hidden && !findbar.contains(e.target)) { e.preventDefault(); e.stopPropagation(); closeFind(); return; }
+  // (an Escape in the file menu or the strip's More popover closes that first: their own handlers)
+  if (e.key === 'Escape' && !findbar.hidden && !findbar.contains(e.target) && !(e.target.closest && e.target.closest('.dk-menu, .dk-more'))) { e.preventDefault(); e.stopPropagation(); closeFind(); return; }
   const cmd = shortcutFor(e);
   if (!cmd) return;
   const inOwnField = e.target && e.target.closest && e.target.closest('input, textarea, select') && !e.target.closest('#editor');
@@ -1349,15 +1514,6 @@ api.on('menu', (cmd) => {
 });
 
 api.on('settings:changed', s => { applySettings(s).catch(e => console.error('[tekst] settings change failed: ' + describe(e))); });
-
-for (const btn of document.querySelectorAll('#filebar button[data-cmd]')) {
-  btn.addEventListener('mousedown', e => e.preventDefault()); // keep editor focus/selection
-  btn.addEventListener('click', () => {
-    const cmd = btn.dataset.cmd;
-    if (cmd === 'new' || cmd === 'open') api.invoke('file', cmd);
-    else Promise.resolve(command(cmd)).finally(() => { if (cmd !== 'settings' && cmd !== 'report') focusEditor(); });
-  });
-}
 
 // ------------------------------------------------------------------ print view (hidden window)
 
@@ -1433,10 +1589,11 @@ async function init() {
   if (info.printView) { await initPrintView(); return; }
   view.spelling = info.spelling !== false;
   hydrateIcons();
-  buildHomeExtras();
+  buildHome();
   buildInsert();
   buildPage();
   buildReview();
+  buildHelp();
   hydrateIcons();
   applyLabels();
   selectGroup('home');
