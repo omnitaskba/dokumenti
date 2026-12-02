@@ -1,7 +1,7 @@
 # Tekst
 
 A very simple macOS (Apple Silicon) word processor whose one job is to open, edit and save
-Microsoft Word (`.docx`) files.
+Microsoft Word (`.docx`) files. A Windows x64 build exists as an unsigned test build (see *Windows* below).
 
 - **Electron 45** shell (same structure as the sibling app Tabele): native menu, one document per
   window, title shows the file name plus “— Edited” and the close-button dot when there are unsaved
@@ -60,6 +60,8 @@ call uses the typed but legacy `editor.commands` surface (page break, see the ta
 | Insert: date | today's date as **text** in the language's format (1.x does not evaluate `DATE` fields and refuses a cached result) |
 | Insert: symbol | a small set of common characters, `doc.insert` text |
 | Page: paper size (A4, Letter), orientation, margins (Normal, Narrow, Wide) | `doc.sections.setPageSetup` / `setPageMargins` on every section (written to `w:sectPr`) |
+| New document's paper | A **new** document is A4, or US Letter when the system region (`app.getLocaleCountryCode()`: macOS Region, Windows regional format; falling back to the system locale's country) is a Letter country (`src/shared/paper.js`: US, CA, MX, PH, CL, CO, VE, CR, GT, PA, DO, PR, SV, NI). The renderer takes SuperDoc's own blank template (public `BlankDOCX` export), sets `w:pgSz` in its `w:sectPr` (margins unchanged) and loads it with `isNewFile: true`, as SuperDoc does with its blank. Opened documents keep their own size |
+| Save errors | the dialog's detail is a short localised explanation by error code (`src/main/save-error.js`: no permission / read-only, open in another program, disk full, folder gone, otherwise generic), with only the file name; the raw error goes to the console |
 | Review: comments (new comment, panel shown/hidden) | Tekst's small composer → `ui.comments.createFromCapture` (1.x has no public call that opens its own composer); the comment cards, replies and resolve are SuperDoc's panel. Hiding the panel hides SuperDoc's sidebar (`modules.comments.displayMode` is read only at start); highlights stay |
 | Review: Editing / Track Changes, accept/reject current or all, previous/next change | `setDocumentMode('suggesting')`, command `track-changes-accept-selection`, `ui.trackChanges.acceptAll/rejectAll`, `ui.trackChanges.navigate*` |
 | Review: spelling on/off, word count | see Spelling; word count dialog from the status bar counts |
@@ -92,6 +94,9 @@ npm run smoke     # packaged app: look checks, open sample.docx, type, switch la
 npm run probe     # dev check: what survives an unchanged open → save (comments, tracked changes, …)
 npm run sample    # regenerate sample.docx (uses the docx package)
 npm run icon      # regenerate build/icon.icns
+npm run icon:win  # regenerate build/icon.ico (plain Node, any OS)
+npm run build:win      # -> dist/Tekst-win32-x64/ + dist/Tekst-<version>-win-x64.zip (UNSIGNED, cross-built on the Mac)
+npm run installer:win  # the same + dist/Tekst-<version>-win-x64-setup.exe (per-user NSIS installer, UNSIGNED)
 ```
 
 `npm run smoke` runs `Tekst.app/Contents/MacOS/Tekst --smoke-test sample.docx --smoke-out <tmp>`.
@@ -123,7 +128,9 @@ The smoke run then tests `--save-all-and-quit`: a second app instance with its o
 profile and Documents folder (so its single-instance lock never meets your running Tekst) opens a
 copy of sample.docx, an `.rtf` (next to an existing `Letter.docx`) and an untitled window and
 types into each; a second process sends `--save-all-and-quit`, and Node checks the result JSON and
-the files (edit in the .docx's `word/document.xml`, `Letter 2.docx`, `Untitled <date time>.docx`).
+the files (edit in the .docx's `word/document.xml`, `Letter 2.docx`, `Untitled <date time>.docx`); the host runs with `TEKST_REGION=BA`, honoured only in test mode, so the
+untitled file must be A4). The hidden-window repeat runs with `TEKST_REGION=US`: its untitled file must be Letter and
+the opened A4 sample must stay A4.
 It repeats that with the host's windows **hidden, minimised and covered** by another window (a dirty
 `.docx` and a dirty untitled document each time; the host checks that the pages report
 `visibilityState` `hidden` first), because that is where Tekst is when the installer runs.
@@ -161,6 +168,44 @@ exits; `TEKST_SMOKE_FEATURES_ONLY=1` / `TEKST_SMOKE_SKIP_LAYOUT=1` shorten a smo
 `TEKST_SMOKE_INTERACTIVE=1` also tests ⌘B, ⌘Z, ⇧⌘Z, copy/paste (this overwrites the
 clipboard) and ⌘F with real key events. `TEKST_SMOKE_SCREENSHOT=/path.png` saves a screenshot.
 `--smoke-plain` opens and saves without editing.
+
+## Windows (x64, unsigned test build)
+
+Built on the Mac (`npm run installer:win`; nothing macOS-specific runs for `--win`), ported the same way as the
+sibling app Tabele. Test checklist for the Windows tester: **`docs/WINDOWS-TESTING.md`**.
+
+- **Packaging:** `scripts/build.js --win` bundles the renderer and cross-packages `win32-x64` with
+  `@electron/packager` (exe icon from `build/icon.ico` + version resource: product Tekst, OMNITASK d.o.o. Sarajevo,
+  FileVersion `<version>.0`), puts the legal files into `resources\` (notices worded for Windows) plus
+  `resources\build-number.txt` (shown in About), and zips it as `Tekst\…` with jszip.
+  `--installer` adds `scripts/installer-win.js`: electron-builder **26.18.1** (pinned devDependency, MIT; only its
+  NSIS target on the prepackaged folder; it downloads NSIS/7-Zip into its own cache on first use). One-click, per
+  user, `%LOCALAPPDATA%\Programs\Tekst`, Start menu + desktop shortcuts, `InstallLocation` in the Uninstall entry,
+  settings kept on uninstall. `scripts/installer-win.nsh` registers **.docx only** as an "Open with" candidate
+  (ProgID, `OpenWithProgids`, `Applications\Tekst.exe`, Capabilities); it never becomes the default app.
+- **Formats:** `.doc`/`.rtf`/`.odt` use macOS `textutil`, so Tekst for Windows **opens .docx only** (owner's
+  decision): the Open dialog offers .docx, the installer registers .docx, and such a file passed on the command line
+  (Explorer, a second start) gets a localised message "Tekst for Windows opens .docx files only". Tekst has no
+  drag-and-drop onto its window on either platform.
+- **Platform code** (pure and unit-tested): `src/main/platform.js` (formats and Open filters, argv files with
+  Windows paths, case-insensitive same-file check, window title `Name - Tekst` / `*Name - Tekst`, spell-checker
+  languages), `src/main/menu.js` (the menu per platform: no app menu on Windows, Settings… and Exit at the end of
+  File, About / Check for Updates… / Report a problem… in Help, no Window menu, `&` doubled), `src/shared/shortcuts.js`
+  (tooltip labels ⌘ → Ctrl+…, and the renderer's key table: Ctrl on Windows, redo Ctrl+Y, find and replace Ctrl+H,
+  never Ctrl+Alt because that is AltGr on Bosnian/Croatian keyboards), `src/main/recent.js` (drive paths, case).
+- **Main process on Windows:** `setAppUserModelId(bundleId)`; closing the last window quits; single instance with
+  the second start's argv/cwd forwarded as additionalData (files open in the running app, `--save-all-and-quit`
+  works the same); `setDocumentEdited`/`setRepresentedFilename` and `/usr/bin/id` only on macOS (author name on
+  Windows: the account name).
+- **Spelling:** on macOS the system checker. On Windows Electron uses Hunspell dictionaries that it downloads from
+  Google's CDN by default (Electron docs: spellchecker tutorial, `ses.setSpellCheckerDictionaryDownloadURL`). Tekst
+  stays offline: the download URL points at a closed loopback port, so no dictionary is fetched and spelling marks
+  nothing (no false underlines; right-click shows Cut/Copy/Paste). A `.bdic` already in `%APPDATA%\Tekst\Dictionaries`
+  is used (languages: English (US) plus Croatian for a Bosnian/Croatian/Serbian UI or system).
+- **Fonts:** Windows has Calibri, Cambria, Arial, Times New Roman and Segoe UI, so Word documents render in their own
+  fonts there (the UI font stack ends in Segoe UI). SuperDoc's bundled substitute font pack is not configured.
+- **Updates:** the shared updater's Windows path (download the `Tekst-<v>-win-x64-setup.exe`, save every document
+  with Tekst's `saveAllDocs()`, quit, start the installer) is wired; Check for Updates… is in Help.
 
 ## Release builds (`npm run release`)
 
@@ -232,12 +277,12 @@ What that means for maintenance:
 
 ```
 src/main/      main.js (windows, menu, file IO, conversion, IPC), preload.js, settings.js, smoke.js
-src/main/      … recent.js (Open Recent list), smoke-features.js
+src/main/      … recent.js (Open Recent list), smoke-features.js, platform.js + menu.js (per-platform, pure)
 src/renderer/  index.html, style.css, src/app.js (SuperDoc host), src/sd1.js (SuperDoc 1.x adapter), src/spelling.js (proofing provider), src/icons.js
                -> build/ (esbuild output); generated/ (shared CSS + icon pack copies)
-src/shared/    text-stats.js (word/character counts, used by the renderer and the tests)
+src/shared/    text-stats.js (word/character counts), shortcuts.js (shortcut labels + key table per platform)
 src/i18n/      en.json, bs.json, index.js (t(key, vars), English fallback)
-scripts/       build.js, bundle.js, notices.js + licence-review.json, sync-ui.js, make-sample.js, make-icon.js, png.js, fidelity-probe.js
+scripts/       build.js, installer-win.js + installer-win.nsh, bundle.js, notices.js + licence-review.json, sync-ui.js, make-sample.js, make-icon.js, png.js, fidelity-probe.js
 test/          run.js (npm test), smoke.js (npm run smoke), docx-check.js
 ```
 
@@ -284,7 +329,7 @@ that Word renders the result the same way, and edits near those features were no
   but the undo history and the cursor position are lost.
 - **The “Edited” state does not clear on undo.** Undoing back to the saved state still shows the
   document as edited.
-- **Fonts:** only fonts installed on the Mac are used. A document that uses Calibri on a Mac
+- **Fonts:** only fonts installed on the computer are used. A document that uses Calibri on a Mac
   without Office is shown in a fallback font, but the font name in the file is not changed.
 - **Toolbar width:** SuperDoc's ⋮ overflow menu would hide controls in narrower windows
   (`hideButtons: false` keeps them all visible); in narrow windows they wrap onto more rows inside

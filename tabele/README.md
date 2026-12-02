@@ -201,15 +201,15 @@ enabled). Nothing is signed: Windows SmartScreen warns on first start (More info
   About) go into `resources\`.
 - **Installer** (`scripts/installer-win.js`): electron-builder's NSIS target on the already packaged folder
   (`prepackaged`; it does not touch Tabele.exe). It downloads its own NSIS + 7-Zip into its cache on first use (on Apple
-  Silicon its makensis runs under Rosetta 2). One click, per user (`%LOCALAPPDATA%\Programs\Tabele`, no admin), Start
+  Silicon its makensis runs under Rosetta 2). One click, per user (`%LOCALAPPDATA%\Programs\Tabele` for a new install; an existing install, also an older lowercase `tabele` one, is upgraded where it is; no admin), Start
   menu + desktop shortcut, uninstaller in Settings → Apps, settings kept on uninstall. `scripts/installer-win.nsh`
-  registers Tabele for .xlsx/.xlsm/.xls/.csv/.tsv as an **Open with** candidate (ProgIDs, OpenWithProgids,
+  adds `InstallLocation` to the uninstall entry and registers Tabele for .xlsx/.xlsm/.xls/.csv/.tsv as an **Open with** candidate (ProgIDs, OpenWithProgids,
   Applications\Tabele.exe, RegisteredApplications) and never as the default app; the uninstaller removes exactly that.
 - **Platform differences** (all `process.platform` checks; macOS behaviour unchanged): no app menu on Windows — Settings…
   (Ctrl+,) and Exit are at the end of File, About in a Help menu, no Window menu, no Mac-only roles, `&` doubled in
   labels (`src/main/menu.js`, a pure function of the platform). Files arrive in `process.argv` (Explorer) or via
   `second-instance` (already running) instead of macOS's `open-file` (`src/main/platform.js`). Closing the last window
-  quits. Tooltips show `Ctrl+Shift+S` instead of `⇧⌘S` (`src/core/shortcuts.js`); Windows uses Ctrl+Y for Redo
+  quits. Window titles follow Windows' convention, `book.xlsx - Tabele` and `*book.xlsx - Tabele` with unsaved changes (macOS: `book.xlsx — Edited`; `windowTitle` in `src/main/platform.js`). Tooltips show `Ctrl+Shift+S` instead of `⇧⌘S` (`src/core/shortcuts.js`); Windows uses Ctrl+Y for Redo
   (Ctrl+Shift+Z still works), Ctrl+H for Replace (Ctrl+Alt+F is AltGr+F, "[" on Bosnian keyboards) and has no
   shortcut for Actual size (Ctrl+0 hides the column, as in Excel). Copy puts CRLF between rows. Settings live in
   `%APPDATA%\Tabele\settings.json`; untitled documents saved by save-all go to Documents.

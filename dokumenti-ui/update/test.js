@@ -2,8 +2,10 @@
 // Self-test of the shared updater (plain Node, no Electron): `node update/test.js`.
 // Versions, check URL, response parsing/validation (malformed answers ignored), URL allow-lists, settings sanitising,
 // prompt policy (skip, once per version per day), the schedule (injected clock), the window state machine, the macOS
-// signature check, the Windows download (redirects, size, sha256, refusal paths) and launch, strings parity, and an
-// integration run against the local update stub (127.0.0.1). Apps run it from their own tests too.
+// signature check, saving before the restart (isDirty re-check), window placement (multi-monitor, fake screen), the
+// Windows download (redirects, size, sha256, refusal paths) and launch, update-main.js under a fake Electron (install
+// sequence, where the window opens), strings parity, and an integration run against the local update stub (127.0.0.1).
+// Apps run it from their own tests too.
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -250,6 +252,288 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     assert.strictEqual(T(manual, { type: 'downloaded' }), manual);
     assert.strictEqual(T({ view: 'uptodate' }, { type: 'failed' }).view, 'uptodate');
     assert.strictEqual(T(avail, { type: 'nonsense' }), avail);
+  });
+
+  // ------------------------------------------------------------------ saving before the restart
+  function saveRun({ saves = [], dirty = [], withDirty = true }) {
+    const log = [];
+    let si = 0, di = 0;
+    const saveAll = async () => { log.push('save'); const r = saves[si++]; if (r instanceof Error) throw r; return r === undefined ? { errors: [] } : r; };
+    const isDirty = () => { log.push('dirty'); const d = dirty[di++]; if (d instanceof Error) throw d; return d; };
+    return core.saveForRestart({ saveAll, isDirty: withDirty ? isDirty : undefined }).then(r => ({ r, log }));
+  }
+
+  await test('save before restart: without isDirty one save as before; clean after the save -> restart', async () => {
+    let x = await saveRun({ withDirty: false });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: true }, ['save']]);
+    x = await saveRun({ withDirty: false, saves: [{ errors: ['a.xlsx: disk full'] }] });
+    assert.deepStrictEqual(x.r, { ok: false, errors: ['a.xlsx: disk full'], edited: false });
+    x = await saveRun({ dirty: [false] });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: true }, ['save', 'dirty']]);
+    x = await saveRun({ dirty: [Promise.resolve(false)] });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: true }, ['save', 'dirty']], 'isDirty may return a promise');
+  });
+
+  await test('save before restart: edited during the save -> saved again; still edited or a save fails -> no restart', async () => {
+    let x = await saveRun({ dirty: [true, false] });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: true }, ['save', 'dirty', 'save', 'dirty']]);
+    x = await saveRun({ dirty: [true, Promise.resolve(true)] });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: false, errors: [], edited: true }, ['save', 'dirty', 'save', 'dirty']]);
+    x = await saveRun({ dirty: [true], saves: [undefined, { errors: ['b.docx: locked'] }] });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: false, errors: ['b.docx: locked'], edited: false }, ['save', 'dirty', 'save']]);
+    x = await saveRun({ saves: [{ errors: ['x'] }], dirty: [false] });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: false, errors: ['x'], edited: false }, ['save']], 'a failed first save never asks isDirty');
+    x = await saveRun({ saves: [new Error('boom')] });
+    assert.deepStrictEqual(x.r, { ok: false, errors: ['boom'], edited: false });
+    x = await saveRun({ saves: [null] });
+    assert.deepStrictEqual(x.r, { ok: false, errors: ['save failed'], edited: false });
+    // a check that throws counts as dirty
+    x = await saveRun({ dirty: [new Error('renderer gone'), false] });
+    assert.deepStrictEqual([x.r, x.log], [{ ok: true }, ['save', 'dirty', 'save', 'dirty']]);
+    x = await saveRun({ dirty: [new Error('a'), Promise.reject(new Error('b'))] });
+    assert.deepStrictEqual(x.r, { ok: false, errors: [], edited: true });
+  });
+
+  // ------------------------------------------------------------------ window placement
+  // primary 1920x1080 (menu bar 25), a 2560x1440 monitor to its left and above (negative coordinates, taskbar 40)
+  const PRIMARY = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 25, width: 1920, height: 1055 } };
+  const LEFT = { id: 2, bounds: { x: -2560, y: -200, width: 2560, height: 1440 }, workArea: { x: -2560, y: -200, width: 2560, height: 1400 } };
+  const SIZE = { width: 480, height: 300 };
+  function fakeScreen(displays = [PRIMARY, LEFT], cursor = { x: 10, y: 10 }) {
+    const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+    const dist = (d, p) => Math.hypot(d.bounds.x + d.bounds.width / 2 - p.x, d.bounds.y + d.bounds.height / 2 - p.y);
+    return {
+      getPrimaryDisplay: () => displays[0],
+      getCursorScreenPoint: () => cursor,
+      getDisplayNearestPoint: p => displays.find(d => overlap(d.bounds, { x: p.x, y: p.y, width: 1, height: 1 })) || [...displays].sort((a, b) => dist(a, p) - dist(b, p))[0],
+      getDisplayMatching: r => [...displays].sort((a, b) => overlap(b.bounds, r) - overlap(a.bounds, r) || dist(a, { x: r.x + r.width / 2, y: r.y + r.height / 2 }) - dist(b, { x: r.x + r.width / 2, y: r.y + r.height / 2 }))[0],
+    };
+  }
+  function fakeWin(bounds, { minimized = false, normal = null } = {}) {
+    const w = { b: { ...bounds }, moves: [], destroyed: false };
+    w.getBounds = () => ({ ...w.b });
+    w.getNormalBounds = () => ({ ...(normal || w.b) });
+    w.isMinimized = () => minimized;
+    w.isDestroyed = () => w.destroyed;
+    w.setPosition = (x, y) => { w.moves.push([x, y]); w.b.x = x; w.b.y = y; };
+    return w;
+  }
+
+  await test('placement: centred over the anchor on its display, multi-monitor and negative coordinates', () => {
+    const P = core.placeWindow;
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: 100, y: 100, width: 1200, height: 800 }, workArea: PRIMARY.workArea }), { x: 460, y: 350 });
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: -2000, y: 100, width: 1200, height: 800 }, workArea: LEFT.workArea }), { x: -1640, y: 350 });
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: -2500, y: -150, width: 900, height: 500 }, workArea: LEFT.workArea }), { x: -2290, y: -50 });
+  });
+
+  await test('placement: anchor partly off-screen -> kept inside the work area; too large -> top-left on screen', () => {
+    const P = core.placeWindow;
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: -3000, y: -500, width: 800, height: 600 }, workArea: LEFT.workArea }), { x: -2560, y: -200 });
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: 1700, y: 900, width: 600, height: 400 }, workArea: PRIMARY.workArea }), { x: 1440, y: 780 });
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: 300, y: -40, width: 400, height: 100 }, workArea: PRIMARY.workArea }), { x: 260, y: 25 }, 'never under the menu bar');
+    assert.deepStrictEqual(P({ size: { width: 3000, height: 2000 }, anchorBounds: { x: 0, y: 0, width: 100, height: 100 }, workArea: PRIMARY.workArea }), { x: 0, y: 25 });
+  });
+
+  await test('placement: no (or a broken) anchor -> centred in the work area', () => {
+    const P = core.placeWindow;
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: null, workArea: PRIMARY.workArea }), { x: 720, y: 403 });
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: 5, y: 5, width: 0, height: 10 }, workArea: PRIMARY.workArea }), { x: 720, y: 403 });
+    assert.deepStrictEqual(P({ size: SIZE, anchorBounds: { x: NaN, y: 0, width: 10, height: 10 }, workArea: LEFT.workArea }), { x: -1520, y: 350 });
+    for (const v of Object.values(P({ size: { width: 481, height: 301 }, anchorBounds: { x: 0.5, y: 0.5, width: 101, height: 33 }, workArea: PRIMARY.workArea }))) assert.ok(Number.isInteger(v));
+  });
+
+  await test('placement (Electron side, fake screen): anchor window, minimised anchor, no anchor, re-open, resize', () => {
+    const scr = fakeScreen();
+    // a new window (Electron put it on the primary display) over a document window on the left monitor
+    let w = fakeWin({ x: 720, y: 390, width: 480, height: 300 });
+    core.positionWindow(w, fakeWin({ x: -2000, y: 100, width: 1200, height: 800 }), scr);
+    assert.deepStrictEqual(w.moves, [[-1640, 350]]);
+    // minimised anchor: its normal bounds, not Windows' -32000 parking position
+    w = fakeWin({ x: 0, y: 0, width: 480, height: 300 });
+    core.positionWindow(w, fakeWin({ x: -32000, y: -32000, width: 160, height: 28 }, { minimized: true, normal: { x: -2000, y: 100, width: 1200, height: 800 } }), scr);
+    assert.deepStrictEqual(w.moves, [[-1640, 350]]);
+    // no app window: the display under the cursor
+    w = fakeWin({ x: 0, y: 0, width: 480, height: 300 });
+    core.positionWindow(w, null, fakeScreen(undefined, { x: -100, y: 500 }));
+    assert.deepStrictEqual(w.moves, [[-1520, 350]]);
+    w = fakeWin({ x: 0, y: 0, width: 480, height: 300 });
+    core.positionWindow(w, null, scr);
+    assert.deepStrictEqual(w.b, { x: 720, y: 403, width: 480, height: 300 });
+    // a destroyed anchor counts as none
+    const dead = fakeWin({ x: -2000, y: 100, width: 1200, height: 800 });
+    dead.destroyed = true;
+    w = fakeWin({ x: 0, y: 0, width: 480, height: 300 });
+    core.positionWindow(w, dead, scr);
+    assert.deepStrictEqual([w.b.x, w.b.y], [720, 403]);
+    // already open: moved to the anchor's display; on the same display it stays where the user put it
+    w = fakeWin({ x: 100, y: 600, width: 480, height: 300 });
+    core.bringToAnchor(w, fakeWin({ x: -2000, y: 100, width: 1200, height: 800 }), scr);
+    assert.deepStrictEqual(w.moves, [[-1640, 350]]);
+    w = fakeWin({ x: 100, y: 600, width: 480, height: 300 });
+    core.bringToAnchor(w, fakeWin({ x: 1000, y: 100, width: 800, height: 600 }), scr);
+    assert.deepStrictEqual(w.moves, [], 'same display: not moved');
+    w = fakeWin({ x: 1800, y: 600, width: 480, height: 300 });
+    core.bringToAnchor(w, null, scr);
+    assert.deepStrictEqual(w.moves, [[1440, 600]], 'same display: only pulled back on screen');
+    // grows around its centre, stays on its display
+    w = fakeWin({ x: 720, y: 403, width: 480, height: 500 });
+    core.resizeKeepingCentre(w, { x: 720, y: 403, width: 480, height: 300 }, scr);
+    assert.deepStrictEqual(w.moves, [[720, 303]]);
+    w = fakeWin({ x: 720, y: 900, width: 480, height: 500 });
+    core.resizeKeepingCentre(w, { x: 720, y: 900, width: 480, height: 150 }, scr);
+    assert.deepStrictEqual(w.moves, [[720, 580]]);
+    // a broken screen never throws
+    assert.strictEqual(core.positionWindow(fakeWin({ x: 0, y: 0, width: 1, height: 1 }), null, {}), null);
+  });
+
+  // ------------------------------------------------------------------ update-main.js with a fake Electron
+  // The main-process module loaded the way the apps load it (generated/: update-main.js next to update-core.js,
+  // win-installer.js, update-strings.json and support-server.js), Electron, the server request and the installer faked.
+  function loadMain() {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'gen-'));
+    for (const f of ['update-main.js', 'update-core.js', 'win-installer.js', 'update-strings.json']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
+    fs.copyFileSync(path.join(__dirname, '..', 'support', 'support-server.js'), path.join(dir, 'support-server.js'));
+    const log = [];
+    const handlers = {};
+    const quitHandlers = [];
+    let focused = null;
+    const all = [];
+    class FakeBrowserWindow {
+      constructor(o) {
+        this.o = o; this.destroyed = false; this.shown = null; this.ev = {}; this.moves = [];
+        this.b = { x: 720, y: 390, width: o.width, height: o.height + 28 };
+        this.webContents = { send: () => {}, isLoading: () => false };
+        all.push(this);
+        log.push('window');
+      }
+      getBounds() { return { ...this.b }; }
+      setPosition(x, y) { this.moves.push([x, y]); this.b.x = x; this.b.y = y; }
+      isDestroyed() { return this.destroyed; }
+      isMinimized() { return false; }
+      isVisible() { return true; }
+      removeMenu() {}
+      loadFile() {}
+      once(ev, fn) { this.ev[ev] = fn; }
+      on(ev, fn) { this.ev[ev] = fn; }
+      show() { this.shown = 'show'; }
+      showInactive() { this.shown = 'inactive'; }
+      focus() { this.shown = 'focus'; }
+      setTitle() {}
+      close() { this.destroyed = true; if (this.ev.closed) this.ev.closed(); }
+      static getFocusedWindow() { return focused; }
+      static getAllWindows() { return all.filter(w => !w.destroyed); }
+      static fromWebContents(wc) { return all.find(w => w.webContents === wc) || null; }
+    }
+    const docWin = fakeWin({ x: -2000, y: 100, width: 1200, height: 800 });
+    docWin.isVisible = () => true;
+    const electron = {
+      app: { getName: () => 'Tabele', getVersion: () => '1.0.1', isPackaged: true, once: (ev, fn) => { if (ev === 'will-quit') quitHandlers.push(fn); },
+        quit: () => { log.push('quit'); quitHandlers.splice(0).forEach(f => f()); } },
+      autoUpdater: { on() {}, setFeedURL() {}, checkForUpdates() {}, quitAndInstall() { log.push('quitAndInstall'); } },
+      BrowserWindow: FakeBrowserWindow,
+      ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
+      shell: { openExternal() {} },
+      screen: fakeScreen(),
+    };
+    const Module = require('module');
+    const origLoad = Module._load;
+    Module._load = function (req, ...rest) { return req === 'electron' ? electron : origLoad.call(this, req, ...rest); };
+    let createUpdater, srv, wi;
+    try {
+      createUpdater = require(path.join(dir, 'update-main.js'));
+      srv = require(path.join(dir, 'support-server.js'));
+      wi = require(path.join(dir, 'win-installer.js'));
+    } finally { Module._load = origLoad; }
+    const exe = REL + 'Tabele-1.0.2-win-x64-setup.exe';
+    srv.request = async () => ({ status: 200, json: { ok: true, update: true, latest: '1.0.2', notes: '', page: null, download: exe,
+      auto: { kind: 'installer', url: exe, sha256: 'ab'.repeat(32), size: 1000 } } });
+    wi.download = async () => { log.push('download'); return { file: '/tmp/x/Tabele-1.0.2-win-x64-setup.exe' }; };
+    wi.launch = () => log.push('launch');
+    return { createUpdater, log, handlers, electron, docWin, all, setFocused: w => { focused = w; } };
+  }
+  async function installRun({ saves = [], dirty, platform = 'win32' } = {}) {
+    const h = loadMain();
+    let si = 0, di = 0;
+    let store = null;
+    const opts = {
+      app: 'tabele', pkg: { productName: 'Tabele' }, platform, env: { DOKUMENTI_SERVER: '' },
+      settings: { get: () => store, set: s => { store = s; } },
+      saveAll: async () => { h.log.push('save'); return saves[si++] || { errors: [] }; },
+      prepareQuit: () => h.log.push('prepareQuit'),
+    };
+    if (dirty) opts.isDirty = () => { h.log.push('dirty'); return dirty[di++]; };
+    const u = h.createUpdater(opts);
+    h.setFocused(h.docWin);
+    await u.checkNow();
+    assert.strictEqual(u.state().view, 'available');
+    assert.ok(u.state().canAuto);
+    h.log.length = 0;
+    await u.install();
+    return { h, u };
+  }
+
+  await test('update-main: Install and Restart (Windows) re-checks isDirty right before the quit; edited again -> later', async () => {
+    let { h, u } = await installRun();
+    assert.deepStrictEqual(h.log, ['download', 'save', 'prepareQuit', 'quit', 'launch'], 'without isDirty: as before');
+    ({ h, u } = await installRun({ dirty: [false] }));
+    assert.deepStrictEqual(h.log, ['download', 'save', 'dirty', 'prepareQuit', 'quit', 'launch']);
+    ({ h, u } = await installRun({ dirty: [true, false] }));
+    assert.deepStrictEqual(h.log, ['download', 'save', 'dirty', 'save', 'dirty', 'prepareQuit', 'quit', 'launch']);
+    ({ h, u } = await installRun({ dirty: [true, true] }));
+    assert.deepStrictEqual(h.log, ['download', 'save', 'dirty', 'save', 'dirty'], 'still edited: no prepareQuit, no quit, no installer');
+    assert.deepStrictEqual([u.state().view, u.state().errors], ['deferred', [u.t('deferred.edited')]]);
+    assert.ok(u.windows.update && !u.windows.update.isDestroyed(), 'the "installed later" window is shown');
+    ({ h, u } = await installRun({ dirty: [true], saves: [null, { errors: ['a.xlsx: disk full'] }] }));
+    assert.deepStrictEqual(h.log, ['download', 'save', 'dirty', 'save']);
+    assert.deepStrictEqual([u.state().view, u.state().errors], ['deferred', ['a.xlsx: disk full']]);
+  });
+
+  await test('update-main: the window opens over the app window on its display (manual, menu, Settings, automatic)', async () => {
+    const h = loadMain();
+    let store = null;
+    const u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', env: { DOKUMENTI_SERVER: '' },
+      settings: { get: () => store, set: s => { store = s; } }, saveAll: async () => ({ errors: [] }) });
+    // menu item: Electron passes the focused window
+    await u.menuItem().click({}, h.docWin);
+    let w = u.windows.update;
+    assert.deepStrictEqual(w.moves, [[-1640, 376]], 'centred over the document window on the left monitor');
+    w.ev['ready-to-show']();
+    assert.strictEqual(w.shown, 'show', 'a manual check comes to the front');
+    // asked again from a window on the primary display: the open window moves there, no second window
+    const other = fakeWin({ x: 200, y: 200, width: 1000, height: 700 });
+    other.isVisible = () => true;
+    await u.checkNow(other);
+    assert.strictEqual(u.windows.update, w);
+    assert.strictEqual(h.all.length, 1);
+    assert.deepStrictEqual(w.moves[w.moves.length - 1], [460, 426]);
+    assert.strictEqual(w.shown, 'focus');
+    // fit: grows around its centre
+    const before = w.getBounds();
+    w.setContentSize = (cw, ch) => { w.b.height = ch + 28; };
+    h.handlers['update:fit']({ sender: w.webContents }, before.height - 28 + 100);
+    assert.deepStrictEqual([w.b.x, w.b.y], [460, 376]);
+    w.close();
+    // Settings "Check Now": over the Settings window that asked
+    const settingsWin = new h.electron.BrowserWindow({ width: 600, height: 400 });
+    settingsWin.setPosition(-1200, 300);
+    h.handlers['update:check-now']({ sender: settingsWin.webContents });
+    await new Promise(r => setImmediate(r));
+    w = u.windows.update;
+    assert.notStrictEqual(w, settingsWin);
+    assert.deepStrictEqual(w.moves, [[-1140, 390]]);
+    w.close();
+    // automatic prompt: over the document window (afterLaunch's getter), never focused
+    u.afterLaunch(() => h.docWin);
+    u.scheduler.stop();
+    u.setSettings({ auto: true, skipped: null, prompted: null });
+    h.setFocused(null);
+    const r = await u.autoCheck({ now: 1e12 });
+    assert.ok(r.shown, JSON.stringify(r));
+    w = u.windows.update;
+    assert.deepStrictEqual(w.moves, [[-1640, 376]]);
+    w.ev['ready-to-show']();
+    assert.strictEqual(w.shown, 'inactive', 'an automatic prompt never takes the focus');
+    w.close();
   });
 
   // ------------------------------------------------------------------ Windows download

@@ -10,18 +10,25 @@
 //     settings: { get: () => settings.get('updates'), set: u => settings.set('updates', u) },
 //     saveAll: async () => ({ errors: [] }),   // the app's --save-all-and-quit saving, WITHOUT quitting
 //     prepareQuit: () => { … },                // let every window close without a prompt (forceClose, quitting = true)
+//     isDirty: () => boolean | Promise<boolean>, // optional: any unsaved changes now? Checked after saveAll, right
+//                                              // before the restart; dirty again -> saveAll once more; still dirty -> no restart
 //   });
 //   updater.menuItem()        { id: 'checkForUpdates', label, click }: macOS app menu under About; Windows Help menu
-//   updater.afterLaunch()     once, after the first window: automatic checks (20 s, then every 6 h) unless switched off
-//                             in Settings; never in test mode
-//   updater.checkNow()        a manual check: the window shows the result (also "up to date" and errors)
+//   updater.afterLaunch(getWindow)  once, after the first window: automatic checks (20 s, then every 6 h) unless switched
+//                             off in Settings; never in test mode. getWindow() (optional): the focused or first document
+//                             window, which an automatic prompt opens over
+//   updater.checkNow(anchor)  a manual check: the window shows the result (also "up to date" and errors), over `anchor`
+//                             (a BrowserWindow; default the focused window)
+// The update window opens centred over the app window it belongs to, on that window's display (never parentless on the
+// primary display); an open one is brought there instead of opening another.
 //   updater.refresh()         after a language change
 // The app's Settings window talks to it through its own invoke bridge (channels update:settings:*, see update-settings.js).
 // Network: main-process fetch with only app, version, platform and arch in the URL; never in test mode unless
 // DOKUMENTI_SERVER points at a local stub. macOS installs through Electron's autoUpdater (Squirrel.Mac), which only works
 // in a packaged app signed with a Developer ID; anything else gets "Download…" only. Windows downloads the setup .exe
 // (sha256 required) and runs it after saving and quitting.
-const { app: electronApp, autoUpdater, BrowserWindow, ipcMain, shell } = require('electron');
+const electron = require('electron');
+const { app: electronApp, autoUpdater, BrowserWindow, ipcMain, shell } = electron;
 const path = require('path');
 const server = require('./support-server');
 const core = require('./update-core');
@@ -107,13 +114,33 @@ module.exports = function createUpdater(opts) {
     return { state, buttons: core.buttons(state), platform };
   }
 
+  // the app window an update window belongs to: a usable BrowserWindow that is not the update window itself
+  const usable = w => !!w && typeof w.getBounds === 'function' && !(w.isDestroyed && w.isDestroyed()) && w !== windows.update &&
+    (!w.isVisible || w.isVisible() || (w.isMinimized && w.isMinimized()));
+  let getDocWindow = null;
+  function anchorFor(preferred) {
+    const cands = [preferred];
+    try { cands.push(BrowserWindow.getFocusedWindow()); } catch (e) { /* none */ }
+    if (typeof getDocWindow === 'function') { try { cands.push(getDocWindow()); } catch (e) { /* none */ } }
+    try { cands.push(...BrowserWindow.getAllWindows()); } catch (e) { /* none */ }
+    return cands.find(usable) || null;
+  }
+  // an automatic prompt: over the focused or first document window
+  function autoAnchor() {
+    let w = null;
+    try { w = BrowserWindow.getFocusedWindow(); } catch (e) { /* none */ }
+    if (!usable(w) && typeof getDocWindow === 'function') { try { w = getDocWindow(); } catch (e) { w = null; } }
+    return usable(w) ? w : anchorFor(null);
+  }
+
   let manualSeq = 0;
-  async function checkNow() {
-    if (busy) { openWindow(true); return state; }
+  async function checkNow(anchor) {
+    const at = anchorFor(anchor);
+    if (busy) { openWindow(true, at); return state; }
     const seq = ++manualSeq;
     state = { view: 'idle' };
     dispatch({ type: 'check' });
-    openWindow(true);
+    openWindow(true, at);
     const res = await fetchCheck();
     if (seq !== manualSeq) return state;
     dispatch({ type: 'result', res, current: current(), canAuto: await canAuto(res) });
@@ -134,7 +161,7 @@ module.exports = function createUpdater(opts) {
       setState({ prompted: { version: res.latest, at: now } });
       state = { view: 'idle' };
       dispatch({ type: 'result', res, current: current(), canAuto: await canAuto(res) });
-      openWindow(false);
+      openWindow(false, autoAnchor());
       return { shown: true };
     } finally { autoRunning = false; }
   }
@@ -190,15 +217,18 @@ module.exports = function createUpdater(opts) {
     });
   }
 
-  // update-downloaded / installer ready: save every document like --save-all-and-quit, then restart; if a save fails,
-  // stay open (macOS: Squirrel installs the downloaded update at the next quit).
+  // update-downloaded / installer ready: save every document like --save-all-and-quit, then (opts.isDirty) re-check
+  // right before the restart: edited again -> save once more; still edited, or a save fails -> stay open (macOS:
+  // Squirrel installs the downloaded update at the next quit; Windows: the installer is not started).
   async function saveAndRestart(restart) {
     dispatch({ type: 'downloaded' });
     dispatch({ type: 'saving' });
-    let result;
-    try { result = await opts.saveAll(); } catch (e) { result = { errors: [String(e && e.message || e)] }; }
-    const errors = result && Array.isArray(result.errors) ? result.errors : ['save failed'];
-    if (errors.length) { dispatch({ type: 'saveFailed', errors }); openWindow(true); return; }
+    const r = await core.saveForRestart({ saveAll: () => opts.saveAll(), isDirty: typeof opts.isDirty === 'function' ? () => opts.isDirty() : null });
+    if (!r.ok) {
+      dispatch({ type: 'saveFailed', errors: r.edited ? [t('deferred.edited')] : r.errors });
+      openWindow(true);
+      return;
+    }
     try { if (opts.prepareQuit) opts.prepareQuit(); } catch (e) { /* ignore */ }
     restart();
   }
@@ -213,10 +243,14 @@ module.exports = function createUpdater(opts) {
     return out;
   }
 
-  function openWindow(focus) {
+  // focus: a manual check comes to the front; an automatic prompt never takes the focus. anchor: the app window it
+  // belongs to (centred over it, on its display; core.placeWindow); none -> the display under the cursor.
+  function openWindow(focus, anchor) {
+    const at = anchor === undefined ? anchorFor(null) : anchor;
     const existing = windows.update;
     if (existing && !existing.isDestroyed()) {
       existing.webContents.send('update:state', view());
+      core.bringToAnchor(existing, at, electron.screen);
       if (testMode || !focus) existing.showInactive(); else { existing.show(); existing.focus(); }
       return existing;
     }
@@ -230,6 +264,7 @@ module.exports = function createUpdater(opts) {
     });
     windows.update = w;
     if (process.platform !== 'darwin') w.removeMenu();
+    core.positionWindow(w, at, electron.screen);
     w.loadFile(path.join(rendererDir, 'update.html'), { query: { app: dataApp } });
     // an automatic prompt never takes the focus from the document the user may be typing in
     w.once('ready-to-show', () => (testMode || !focus ? w.showInactive() : w.show()));
@@ -264,14 +299,23 @@ module.exports = function createUpdater(opts) {
   ipcMain.handle('update:info', guard(() => ({ lang: lang(), name, s: strings(['window.', 'checking.', 'uptodate.', 'error.', 'available.', 'downloading.', 'ready.', 'installing.', 'deferred.', 'failed.', 'button.']), ...view() })));
   ipcMain.handle('update:fit', guard((e, height) => {
     const w = BrowserWindow.fromWebContents(e.sender);
-    if (w && Number.isFinite(height)) w.setContentSize(WIDTH, Math.max(140, Math.min(640, Math.round(height))));
+    if (w && Number.isFinite(height)) {
+      const before = w.getBounds();
+      w.setContentSize(WIDTH, Math.max(140, Math.min(640, Math.round(height))));
+      core.resizeKeepingCentre(w, before, electron.screen); // grows around its centre and stays on its display
+    }
     return true;
   }));
   ipcMain.handle('update:action', guard((_e, a) => action(String(a))));
   // from the app's Settings window
   ipcMain.handle('update:settings:get', () => settingsInfo());
   ipcMain.handle('update:settings:set', (_e, on) => { setState({ auto: !!on }); return settingsInfo(); });
-  ipcMain.handle('update:check-now', () => { checkNow(); return true; });
+  // over the Settings window that asked (or its parent document window)
+  ipcMain.handle('update:check-now', e => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    checkNow(usable(w) ? w : (w && w.getParentWindow && w.getParentWindow()) || null);
+    return true;
+  });
 
   function settingsInfo() {
     return { lang: lang(), s: strings(['settings.']), auto: getState().auto, version: current(), name };
@@ -280,7 +324,8 @@ module.exports = function createUpdater(opts) {
   // ---- schedule
   const scheduler = core.createScheduler({ check: () => autoCheck(), enabled: () => getState().auto && allowNet() });
   let launched = false;
-  function afterLaunch() {
+  function afterLaunch(getWindow) {
+    if (typeof getWindow === 'function') getDocWindow = getWindow;
     if (launched || testMode) return; // test and smoke runs never check by themselves
     launched = true;
     scheduler.start();
@@ -293,7 +338,8 @@ module.exports = function createUpdater(opts) {
 
   return {
     t,
-    menuItem: () => ({ id: 'checkForUpdates', label: t('menu.check'), click: () => { checkNow(); } }),
+    // Electron passes the focused BrowserWindow as the click's second argument
+    menuItem: () => ({ id: 'checkForUpdates', label: t('menu.check'), click: (_item, focused) => { checkNow(focused || null); } }),
     afterLaunch, checkNow, autoCheck, refresh, install,
     state: () => state, settingsState: getState, setSettings: setState, settingsInfo,
     windows, opened, requests, scheduler, signature,

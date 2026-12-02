@@ -237,15 +237,20 @@ class Book {
     this._buildHF();
   }
 
-  static async open(file) {
+  /**
+   * Opens an .xlsx/.xlsm/.xls/.csv/.tsv. sheetBase is the localised default sheet name stem (as in create()): a
+   * CSV/TSV has no sheet names, so its one sheet is named sheetBase + "1" ("List1" in Bosnian).
+   */
+  static async open(file, { sheetBase = 'Sheet' } = {}) {
     const ext = path.extname(file).toLowerCase().slice(1);
     let wb;
     if (ext === 'xls' || ext === 'csv' || ext === 'tsv') {
-      wb = require('./importers').importWithSheetJS(file, ext);
+      wb = require('./importers').importWithSheetJS(file, ext, { sheetBase });
     } else {
       wb = new ExcelJS.Workbook();
       await wb.xlsx.readFile(file);
     }
+    if (wb.worksheets.length === 0) wb.addWorksheet(sheetBase + '1');
     return new Book(wb, { filePath: file, format: ext || 'xlsx' });
   }
 

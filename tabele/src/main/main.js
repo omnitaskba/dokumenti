@@ -7,6 +7,7 @@ const { Book } = require('../core/book');
 const i18n = require('../i18n');
 const settings = require('./settings');
 const { saveAllTarget } = require('../core/savetarget');
+const { saveErrorDetail } = require('../core/saveerror');
 const numfmt = require('../core/numfmt');
 const recent = require('../core/recent');
 const printer = require('../core/print');
@@ -54,6 +55,8 @@ const updater = require('./generated/update-main')({
   app: 'tabele', pkg: require('../../package.json'), testMode: SMOKE, lang: () => i18n.language(),
   settings: { get: () => settings.get('updates'), set: u => settings.set('updates', u) },
   saveAll: () => saveAll(),
+  // re-checked right before the restart: an edit typed after the save is saved again, or the restart waits
+  isDirty: () => anyDirty(),
   prepareQuit: () => { quitting = true; for (const d of docs.values()) d.forceClose = true; },
 });
 // About window + licence / third-party notices viewer (shared Dokumenti code, copied by scripts/sync-ui.js)
@@ -138,6 +141,17 @@ async function saveAll() {
   return { saved, open, errors };
 }
 
+/** Whether any document has unsaved changes now (an in-progress cell edit is committed first, so it counts). The
+ *  updater asks this after saveAll(), right before it quits to install. */
+async function anyDirty() {
+  for (const doc of [...docs.values()]) {
+    if (doc.win.isDestroyed()) continue;
+    await commitRendererEdit(doc);
+    if (doc.book.dirty) return true;
+  }
+  return false;
+}
+
 function writeResult(file, result) {
   if (!file) return;
   try {
@@ -170,8 +184,7 @@ async function saveAllAndQuit(resultFile) {
 // ------------------------------------------------------------------ windows
 
 function displayName(doc) {
-  if (doc.book.filePath) return path.basename(doc.book.filePath);
-  return t('doc.untitled') + (doc.untitledN > 1 ? ' ' + doc.untitledN : '');
+  return platform.docDisplayName({ filePath: doc.book.filePath, untitledN: doc.untitledN, untitledLabel: t('doc.untitled'), platform: process.platform });
 }
 
 function newBook() {
@@ -181,7 +194,9 @@ function newBook() {
 function updateTitle(doc) {
   if (doc.win.isDestroyed()) return;
   const dirty = doc.book.dirty;
-  doc.win.setTitle(displayName(doc) + (dirty ? ' — ' + t('window.edited') : ''));
+  // every change of the document's file (new, open via argv / second instance / Open / Open Recent / drop, Save,
+  // Save As, save-all), its dirty state or the language ends here
+  doc.win.setTitle(platform.windowTitle({ name: displayName(doc), dirty, editedLabel: t('window.edited'), appName: app.getName(), platform: process.platform }));
   if (IS_MAC) { // the dot in the close button + the title's proxy icon; macOS only
     doc.win.setDocumentEdited(dirty);
     doc.win.setRepresentedFilename(doc.book.filePath || '');
@@ -223,6 +238,9 @@ function createWindow(book) {
   docs.set(id, doc);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => (SMOKE ? win.showInactive() : win.show()));
+  // index.html's <title> would replace the document title once the page has loaded (a file opened at startup or
+  // from Explorer showed just "Tabele"): the title is the main process's alone (updateTitle)
+  win.on('page-title-updated', e => e.preventDefault());
   win.on('close', e => onWindowClose(e, doc));
   win.on('closed', () => docs.delete(id));
   updateTitle(doc);
@@ -258,7 +276,7 @@ async function openPath(file) {
   }
   let book;
   try {
-    book = await Book.open(file);
+    book = await Book.open(file, { sheetBase: t('sheet.defaultBase') }); // a CSV's one sheet: "List1" in Bosnian, as a new book
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: true, size: fileSize(file) });
   } catch (e) {
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: false, error: e, size: fileSize(file) });
@@ -369,7 +387,8 @@ async function saveDoc(doc, saveAs, si = 0) {
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: true, size: fileSize(target) });
   } catch (e) {
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: false, error: e });
-    await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveError.message'), detail: e.message });
+    console.error('[tabele] save failed:', target, e && e.code, e && e.message);
+    await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveError.message'), detail: saveErrorDetail(e, path.basename(target), t) });
     return false;
   }
   doc.untitledN = 0;
@@ -797,6 +816,9 @@ async function runSmoke(files) {
   wc.on('render-process-gone', (_e, d) => finish(false, 'renderer gone: ' + d.reason));
   wc.on('preload-error', (_e, p, err) => errors.push('preload: ' + err.message));
   const ready = await doc.ready;
+  // the opened file's name stays the window title once index.html has loaded (its <title> must not replace it)
+  const loadedTitle = doc.win.getTitle();
+  const titleOk = loadedTitle === platform.windowTitle({ name: path.basename(input), dirty: false, editedLabel: t('window.edited'), appName: app.getName(), platform: process.platform });
   if (process.env.TABELE_MEASURE) { // dev aid: chrome boxes of every group at several widths, en + bs, then exit
     const res = await measureChrome(doc, process.env.TABELE_MEASURE);
     return finish(res.ok, 'measure ' + res.summary);
@@ -891,11 +913,11 @@ async function runSmoke(files) {
     saveAllRes = { ok: false, report: 'FAIL threw ' + (err && err.stack || err) };
   }
   stage('done');
-  const summary = perf + interactive + `stages ${stages.join(' > ')}; rendered ${ready.cells} cells on first paint; edited B3 -> ${JSON.stringify(b3)}; ` +
+  const summary = perf + interactive + `stages ${stages.join(' > ')}; window title after load "${loadedTitle}" ${titleOk ? 'ok' : 'FAIL'}; rendered ${ready.cells} cells on first paint; edited B3 -> ${JSON.stringify(b3)}; ` +
     `grid shows B6 = "${result.checkText}"; saved B6 = ${JSON.stringify(b6)}; ` +
     `auto-fit all (${fit.ms} ms): ${fit.report} -> ${fit.ok ? 'ok' : 'FAIL'}; widths after save+re-read ${JSON.stringify(savedWidths)} ${widthsPersisted ? 'ok' : 'FAIL'}; ` +
     `design: ${design.report}; saved colours: ${savedDesign.report}; chrome: ${chrome.report}; language: ${lang.report}; quick bar: ${quickRes.report}; home: ${home.report}; saved home: ${savedHome.report}; chrome rows: ${rows.report}; data/view/file: ${data.report}; saved data: ${savedData.report}${big}; save-all-and-quit: ${saveAllRes.report}; about: ${aboutRes.report}; ${supportRes.report}; ${updateRes.report}; renderer errors: ${errors.length}`;
-  const ok = errors.length === 0 && ready.cells > 0 && b3 === 1300 && result.ok && !interactive.includes('FAIL') &&
+  const ok = errors.length === 0 && titleOk && ready.cells > 0 && b3 === 1300 && result.ok && !interactive.includes('FAIL') &&
     fit.ok && widthsPersisted && design.ok && savedDesign.ok && chrome.ok && lang.ok && quickRes.ok && home.ok && savedHome.ok && rows.ok && data.ok && savedData.ok && !big.includes('FAIL') && saveAllRes.ok && aboutRes.ok && supportRes.ok && updateRes.ok;
   finish(ok, summary + (errors.length ? ' ' + JSON.stringify(errors) : ''));
 }
@@ -2283,11 +2305,13 @@ if (primary && SAVE_ALL && !SMOKE) {
   for (const f of files) await openPath(f);
   if (docs.size === 0) createWindow(newBook());
   // diagnostics: `start` event and send timer when opted in; otherwise, once, the opt-in prompt a few seconds later
-  support.afterLaunch(() => {
+  // the focused or first document window: the first-run prompt and an automatic update prompt open over it
+  const docWindow = () => {
     const w = BrowserWindow.getFocusedWindow();
     const doc = (w && [...docs.values()].find(d => d.win === w)) || [...docs.values()][0];
     return doc ? doc.win : null;
-  });
+  };
+  support.afterLaunch(docWindow);
   // update checks: 20 s after launch, then every 6 h, unless switched off in Settings
-  updater.afterLaunch();
+  updater.afterLaunch(docWindow);
 });

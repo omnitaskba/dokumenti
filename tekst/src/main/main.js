@@ -7,14 +7,23 @@ const { execFile } = require('child_process');
 const i18n = require('../i18n');
 const settings = require('./settings');
 const { saveTarget, stalledSaveMessage } = require('./save-target');
+const paperLib = require('../shared/paper');
+const { saveErrorDetail } = require('./save-error');
 const recent = require('./recent');
+const platformLib = require('./platform');
+const { menuTemplate } = require('./menu');
 
 const { t } = i18n;
 app.setName('Tekst');
+const IS_MAC = process.platform === 'darwin';
+// Windows: taskbar grouping / jump list identity; the installer's Start-menu shortcut uses the same id
+if (process.platform === 'win32') app.setAppUserModelId(require('../../package.json').bundleId);
 
-const DOCX = ['docx'];
-const CONVERTED = ['doc', 'rtf', 'odt']; // converted to .docx with macOS textutil on open
-const OPENABLE = [...DOCX, ...CONVERTED];
+// macOS: .docx, plus .doc/.rtf/.odt converted with macOS textutil on open. Windows: .docx only; .doc/.rtf/.odt are
+// refused with a message (no textutil there). See platform.js formats().
+const FORMATS = platformLib.formats(process.platform);
+const DOCX = FORMATS.docx;
+const CONVERTED = FORMATS.converted;
 const SMOKE = process.argv.includes('--smoke-test');
 // `--save-all-and-quit [--result <json>]`: ask the running instance to save everything and quit.
 const SAVE_ALL = process.argv.includes('--save-all-and-quit');
@@ -50,6 +59,8 @@ const updater = require('./generated/update-main')({
   app: 'tekst', pkg: require('../../package.json'), dataApp: 'tekst', testMode: TEST_MODE, lang: () => i18n.getLanguage(),
   settings: { get: () => settings.load().updates, set: u => settings.update({ updates: u }) },
   saveAll: () => saveAllDocs(),
+  // re-checked right before the restart: an edit typed after the save is saved again, or the restart waits
+  isDirty: () => anyDocDirty(),
   prepareQuit: () => { quitting = true; for (const d of docs.values()) d.forceClose = true; },
 });
 // About window + licence / third-party notices viewer (shared Dokumenti code, copied by scripts/sync-ui.js)
@@ -59,7 +70,8 @@ const about = require('./generated/about-main')({
   report: support.aboutReport(),
 });
 
-// macOS may deliver files before 'ready' (Finder "Open With", `open -a`)
+// macOS may deliver files before 'ready' (Finder "Open With", `open -a`). Windows has no open-file event: Explorer
+// starts `Tekst.exe <file>`, read from process.argv at startup or forwarded by 'second-instance' below.
 app.on('open-file', (event, file) => {
   event.preventDefault();
   if (secondary) return;
@@ -68,19 +80,16 @@ app.on('open-file', (event, file) => {
 });
 
 function argvFiles(argv, cwd = process.cwd()) {
-  const out = [];
-  for (let i = 1; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a || a.startsWith('-')) { if (a === '--smoke-out' || a === '--result') i++; continue; }
-    const f = path.resolve(cwd, a);
-    try { if (fs.statSync(f).isFile() && OPENABLE.includes(ext(f))) out.push(f); } catch (e) { /* not a file */ }
-  }
-  return out;
+  return platformLib.argvFiles(argv, { cwd, isFile: f => fs.statSync(f).isFile(), platform: process.platform });
 }
 
-function argValue(argv, name) {
-  const i = argv.indexOf(name);
-  return i >= 0 ? argv[i + 1] : null;
+const argValue = platformLib.argValue;
+
+/** Brings a window to the front (Windows: also out of the taskbar when minimised). */
+function reveal(win) {
+  if (!IS_MAC && win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 function writeJsonAtomic(file, data) {
@@ -96,7 +105,9 @@ function writeJsonAtomic(file, data) {
 if (!SMOKE) {
   const resultPath = SAVE_ALL ? path.resolve(argValue(process.argv, '--result') || path.join(os.tmpdir(), `tekst-save-all-${process.pid}.json`)) : null;
   if (SAVE_ALL) fs.rmSync(resultPath, { force: true });
-  const primary = app.requestSingleInstanceLock(SAVE_ALL ? { saveAllAndQuit: true, result: resultPath } : {});
+  // the second instance's own argv and cwd travel as additionalData: on Windows Chromium may add switches to the
+  // command line it forwards
+  const primary = app.requestSingleInstanceLock(SAVE_ALL ? { saveAllAndQuit: true, result: resultPath } : { argv: process.argv, cwd: process.cwd() });
   if (!primary) {
     secondary = true;
     if (SAVE_ALL) waitForSaveAllResult(resultPath);
@@ -128,13 +139,15 @@ function waitForSaveAllResult(resultPath) {
   poll();
 }
 
-app.on('second-instance', (_e, argv, cwd, data) => {
+app.on('second-instance', (_e, chromiumArgv, chromiumCwd, data) => {
   if (data && data.saveAllAndQuit) { saveAllAndQuit(data.result); return; }
+  const argv = data && Array.isArray(data.argv) ? data.argv : chromiumArgv;
+  const cwd = data && typeof data.cwd === 'string' ? data.cwd : chromiumCwd;
   const files = argvFiles(argv, cwd);
   if (!appReady) { pendingOpen.push(...files); return; }
-  if (files.length) { for (const f of files) openPath(f); return; }
+  if (files.length) { files.reduce((p, f) => p.then(() => openPath(f)), Promise.resolve()); return; }
   const doc = [...docs.values()][0];
-  if (doc) { doc.win.show(); doc.win.focus(); } else createWindow();
+  if (doc) reveal(doc.win); else createWindow();
 });
 
 function ext(file) {
@@ -164,6 +177,7 @@ async function loadFile(file) {
     fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
     return { bytes, format, canSaveInPlace: false };
   }
+  if (FORMATS.refused.includes(format)) throw Object.assign(new Error(t('dialog.docxOnly.detail', { ext: format })), { unsupported: true, docxOnly: true });
   throw Object.assign(new Error(t('dialog.unsupported', { ext: format })), { unsupported: true });
 }
 
@@ -176,11 +190,16 @@ function displayName(doc) {
   return doc.untitled === 1 ? t('doc.untitled') : t('doc.untitledN', { n: doc.untitled });
 }
 
+// Every change of the document's file (new, open via argv / second instance / Open / Open Recent, Save, Save As,
+// save-all), its dirty state or the language ends here. Title text: platform.windowTitle (macOS "Name — Edited",
+// Windows "*Name - Tekst").
 function updateTitle(doc) {
   if (doc.win.isDestroyed()) return;
-  doc.win.setTitle(displayName(doc) + (doc.dirty ? ' — ' + t('doc.edited') : ''));
-  doc.win.setDocumentEdited(doc.dirty);
-  doc.win.setRepresentedFilename(doc.filePath || '');
+  doc.win.setTitle(platformLib.windowTitle({ name: displayName(doc), dirty: doc.dirty, editedLabel: t('doc.edited'), appName: 'Tekst', platform: process.platform }));
+  if (IS_MAC) { // the dot in the close button + the title's proxy icon; macOS only
+    doc.win.setDocumentEdited(doc.dirty);
+    doc.win.setRepresentedFilename(doc.filePath || '');
+  }
 }
 
 // The window ground before the page paints: --surface-window from the shared Dokumenti tokens.
@@ -279,7 +298,7 @@ function freshUntitled() {
 async function openPath(file) {
   file = path.resolve(file);
   for (const d of docs.values()) {
-    if (d.filePath === file) { d.win.show(); d.win.focus(); return d; }
+    if (platformLib.sameFile(d.filePath, file, process.platform)) { reveal(d.win); return d; }
   }
   let loaded;
   try {
@@ -287,7 +306,9 @@ async function openPath(file) {
     support.fileEvent({ action: 'open', format: ext(file), ok: true, size: loaded.bytes.length });
   } catch (e) {
     support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file) });
+    if (e.docxOnly) console.warn('[tekst] not opened (Tekst for Windows opens .docx files only):', file);
     if (SMOKE) console.error('[tekst] open failed', e.message);
+    else if (e.docxOnly) await dialog.showMessageBox({ type: 'info', title: 'Tekst', message: t('dialog.docxOnly.message'), detail: e.message });
     else await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail: e.message });
     return null;
   }
@@ -302,15 +323,20 @@ async function openPath(file) {
 async function openDialog(win) {
   const r = await dialog.showOpenDialog(win || undefined, {
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: t('filter.word'), extensions: OPENABLE }, { name: t('filter.all'), extensions: ['*'] }],
+    filters: platformLib.openDialogFilters(process.platform, t),
   });
   if (!r.canceled) for (const f of r.filePaths) await openPath(f);
 }
 
 function writeAtomic(target, bytes) {
   const tmp = path.join(path.dirname(target), `.${path.basename(target)}.tekst-${process.pid}.tmp`);
-  fs.writeFileSync(tmp, bytes);
-  fs.renameSync(tmp, target);
+  try {
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (e2) { /* nothing to clean up */ }
+    throw e;
+  }
 }
 
 // Called by the renderer with the exported .docx bytes.
@@ -342,8 +368,9 @@ async function saveDoc(doc, bytes, saveAs) {
     support.fileEvent({ action: 'save', format: 'docx', ok: true, size: bytes.byteLength || bytes.length });
   } catch (e) {
     support.fileEvent({ action: 'save', format: 'docx', ok: false, error: e, size: bytes.byteLength || bytes.length });
+    console.error('[tekst] save failed:', target, e && e.code, e && e.message);
     if (doc.silent) doc.silentError = e.message;
-    else await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail: e.message });
+    else await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail: saveErrorDetail(e, path.basename(target), t) });
     return false;
   }
   if (!(SMOKE && doc.smokeTarget)) {
@@ -380,6 +407,18 @@ const SAVE_TIMEOUT = Number(process.env.TEKST_SAVE_TIMEOUT_MS) || 60000;
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_r, reject) => setTimeout(() => reject(new Error(what + ' timed out')), ms))]);
 let savingAll = false;
 
+// Unsaved changes in a document: main's flag, or the editor's own (its doc:dirty message may still be on the way); if the
+// editor does not answer, main's flag.
+async function docDirty(doc) {
+  if (doc.dirty) return true;
+  try { return !!(await withTimeout(doc.win.webContents.executeJavaScript('window.__tekst && window.__tekst.isDirty()'), 5000, 'dirty check')); } catch (e) { return false; }
+}
+// Any document with unsaved changes now. The updater asks this after saveAllDocs(), right before it quits to install.
+async function anyDocDirty() {
+  for (const doc of [...docs.values()]) if (!doc.win.isDestroyed() && (await docDirty(doc))) return true;
+  return false;
+}
+
 // Saves every document with unsaved changes without any dialog (target from saveTarget()) and returns
 // { saved: [{from, to}], open: [paths], errors: [] }. Used by --save-all-and-quit and by the updater before it restarts.
 async function saveAllDocs() {
@@ -387,9 +426,7 @@ async function saveAllDocs() {
   try {
     for (const doc of [...docs.values()]) {
       if (doc.win.isDestroyed()) continue;
-      let dirty = doc.dirty;
-      try { dirty = dirty || !!(await withTimeout(doc.win.webContents.executeJavaScript('window.__tekst && window.__tekst.isDirty()'), 5000, 'dirty check')); } catch (e) { /* keep main's flag */ }
-      if (!dirty) continue;
+      if (!(await docDirty(doc))) continue;
       const from = doc.filePath || null;
       const label = from || displayName(doc);
       let to;
@@ -460,16 +497,16 @@ function focusedDoc() {
 // (app.addRecentDocument: Dock menu). The File ▸ Open Recent submenu is built from ours.
 function noteRecent(file) {
   if (TEST_MODE && !process.env.TEKST_TEST_RECENT) return;
-  const next = recent.addRecent(settings.load().recent, file, { tmpDirs: [os.tmpdir(), app.getPath('temp')] });
+  const next = recent.addRecent(settings.load().recent, file, { tmpDirs: [os.tmpdir(), app.getPath('temp')], platform: process.platform });
   if (JSON.stringify(next) === JSON.stringify(settings.load().recent)) return;
   settings.update({ recent: next });
-  if (!TEST_MODE) app.addRecentDocument(file);
+  if (!TEST_MODE) { try { app.addRecentDocument(file); } catch (e) { /* not fatal (Windows: jump list) */ } }
   buildMenu();
 }
 
 function clearRecent() {
   settings.update({ recent: [] });
-  if (!TEST_MODE) app.clearRecentDocuments();
+  if (!TEST_MODE) { try { app.clearRecentDocuments(); } catch (e) { /* not fatal */ } }
   buildMenu();
 }
 
@@ -593,132 +630,32 @@ function sendMenu(cmd) {
   };
 }
 
-// Editor shortcuts are handled inside the page by SuperDoc itself; the menu only displays them
-// (registerAccelerator: false) and runs the same command when picked with the mouse.
-function editorItem(label, accelerator, cmd) {
-  return { label, accelerator, registerAccelerator: false, click: sendMenu(cmd) };
-}
-
 function openSettings() {
   let doc = focusedDoc() || [...docs.values()][0];
   if (!doc) doc = createWindow();
-  doc.win.show();
-  doc.win.focus();
+  reveal(doc.win);
   doc.win.webContents.send('menu', 'settings');
 }
 
+// The template itself (per platform) is src/main/menu.js.
 function buildMenu() {
-  const template = [
-    {
-      label: 'Tekst',
-      submenu: [
-        { id: 'about', label: t('menu.app.about'), click: () => about.open() },
-        updater.menuItem(),
-        { type: 'separator' },
-        { id: 'settings', label: t('menu.app.settings'), accelerator: 'CmdOrCtrl+,', click: openSettings },
-        { type: 'separator' },
-        { role: 'services', label: t('menu.app.services') },
-        { type: 'separator' },
-        { role: 'hide', label: t('menu.app.hide') },
-        { role: 'hideOthers', label: t('menu.app.hideOthers') },
-        { role: 'unhide', label: t('menu.app.showAll') },
-        { type: 'separator' },
-        { role: 'quit', label: t('menu.app.quit') },
-      ],
+  const template = menuTemplate({
+    platform: process.platform,
+    t,
+    recent: recentSubmenu(),
+    spelling: settings.load().spelling,
+    report: support.menuItem(),
+    updates: updater.menuItem(),
+    actions: {
+      send: sendMenu,
+      about: () => about.open(),
+      settings: openSettings,
+      newDoc: () => { support.track('file.new'); createWindow(); },
+      open: () => { support.track('file.open'); openDialog(BrowserWindow.getFocusedWindow()); },
+      close: () => { const w = BrowserWindow.getFocusedWindow(); if (w) w.close(); },
+      setSpelling: checked => applySettings({ spelling: checked }),
     },
-    {
-      id: 'file',
-      label: t('menu.file'),
-      submenu: [
-        { id: 'new', label: t('menu.file.new'), accelerator: 'CmdOrCtrl+N', click: () => { support.track('file.new'); createWindow(); } },
-        { id: 'open', label: t('menu.file.open'), accelerator: 'CmdOrCtrl+O', click: () => { support.track('file.open'); openDialog(BrowserWindow.getFocusedWindow()); } },
-        { id: 'openRecent', label: t('menu.file.openRecent'), submenu: recentSubmenu() },
-        { type: 'separator' },
-        { id: 'close', label: t('menu.file.close'), accelerator: 'CmdOrCtrl+W', click: () => { const w = BrowserWindow.getFocusedWindow(); if (w) w.close(); } },
-        { id: 'save', label: t('menu.file.save'), accelerator: 'CmdOrCtrl+S', click: sendMenu('save') },
-        { id: 'saveAs', label: t('menu.file.saveAs'), accelerator: 'Shift+CmdOrCtrl+S', click: sendMenu('saveAs') },
-        { type: 'separator' },
-        { id: 'exportPdf', label: t('menu.file.exportPdf'), accelerator: 'Shift+CmdOrCtrl+E', click: sendMenu('exportPdf') },
-        { id: 'print', label: t('menu.file.print'), accelerator: 'CmdOrCtrl+P', click: sendMenu('print') },
-      ],
-    },
-    {
-      id: 'edit',
-      label: t('menu.edit'),
-      submenu: [
-        editorItem(t('menu.edit.undo'), 'CmdOrCtrl+Z', 'undo'),
-        editorItem(t('menu.edit.redo'), 'Shift+CmdOrCtrl+Z', 'redo'),
-        { type: 'separator' },
-        { role: 'cut', label: t('menu.edit.cut') },
-        { role: 'copy', label: t('menu.edit.copy') },
-        { role: 'paste', label: t('menu.edit.paste') },
-        { role: 'selectAll', label: t('menu.edit.selectAll') },
-        { type: 'separator' },
-        { id: 'find', ...editorItem(t('menu.edit.find'), 'CmdOrCtrl+F', 'find') },
-        { id: 'findReplace', ...editorItem(t('menu.edit.findReplace'), 'Alt+CmdOrCtrl+F', 'findReplace') },
-        editorItem(t('menu.edit.findNext'), 'CmdOrCtrl+G', 'findNext'),
-        editorItem(t('menu.edit.findPrevious'), 'Shift+CmdOrCtrl+G', 'findPrevious'),
-        { type: 'separator' },
-        { id: 'spelling', label: t('menu.edit.spelling'), type: 'checkbox', checked: settings.load().spelling, click: (item) => applySettings({ spelling: item.checked }) },
-        { id: 'wordCount', label: t('menu.edit.wordCount'), click: sendMenu('wordCount') },
-      ],
-    },
-    {
-      id: 'insert',
-      label: t('menu.insert'),
-      submenu: [
-        { id: 'pageBreak', ...editorItem(t('menu.insert.pageBreak'), 'CmdOrCtrl+Enter', 'pageBreak') },
-        { id: 'link', ...editorItem(t('menu.insert.link'), 'CmdOrCtrl+K', 'link') },
-      ],
-    },
-    {
-      id: 'format',
-      label: t('menu.format'),
-      submenu: [
-        editorItem(t('menu.format.bold'), 'CmdOrCtrl+B', 'bold'),
-        editorItem(t('menu.format.italic'), 'CmdOrCtrl+I', 'italic'),
-        editorItem(t('menu.format.underline'), 'CmdOrCtrl+U', 'underline'),
-        editorItem(t('menu.format.strikethrough'), 'Shift+CmdOrCtrl+X', 'strikethrough'),
-        { type: 'separator' },
-        editorItem(t('menu.format.alignLeft'), 'CmdOrCtrl+L', 'alignLeft'),
-        editorItem(t('menu.format.alignCenter'), 'CmdOrCtrl+E', 'alignCenter'),
-        editorItem(t('menu.format.alignRight'), 'CmdOrCtrl+R', 'alignRight'),
-        editorItem(t('menu.format.justify'), 'CmdOrCtrl+J', 'justify'),
-        { type: 'separator' },
-        editorItem(t('menu.format.bulletList'), 'Shift+CmdOrCtrl+8', 'bulletList'),
-        editorItem(t('menu.format.numberedList'), 'Shift+CmdOrCtrl+7', 'numberedList'),
-      ],
-    },
-    {
-      id: 'view',
-      label: t('menu.view'),
-      submenu: [
-        editorItem(t('menu.view.zoomIn'), 'CmdOrCtrl+=', 'zoomIn'),
-        editorItem(t('menu.view.zoomOut'), 'CmdOrCtrl+-', 'zoomOut'),
-        editorItem(t('menu.view.actualSize'), 'CmdOrCtrl+0', 'zoomReset'),
-        { type: 'separator' },
-        { role: 'togglefullscreen', label: t('menu.view.fullscreen') },
-        { type: 'separator' },
-        { role: 'toggleDevTools', label: t('menu.view.devtools') },
-      ],
-    },
-    {
-      role: 'windowMenu',
-      label: t('menu.window'),
-      submenu: [
-        { role: 'minimize', label: t('menu.window.minimize') },
-        { role: 'zoom', label: t('menu.window.zoom') },
-        { type: 'separator' },
-        { role: 'front', label: t('menu.window.front') },
-      ],
-    },
-    {
-      id: 'help',
-      role: 'help',
-      label: t('menu.help'),
-      submenu: [support.menuItem()],
-    },
-  ];
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
@@ -726,7 +663,7 @@ function buildMenu() {
 function applySettings(patch) {
   const s = settings.update(patch);
   i18n.setLanguage(s.language);
-  try { session.defaultSession.setSpellCheckerEnabled(s.spelling); } catch (e) { /* not fatal */ }
+  setupSpelling(s);
   buildMenu();
   about.refresh();
   support.refresh();
@@ -762,11 +699,28 @@ function printViewIpc(job, channel, args) {
   return null;
 }
 
-// The name shown on comments and tracked changes: the macOS full name, else the account name.
+// Paper of a new blank document from the system region (not the UI language): app.getLocaleCountryCode() is the
+// macOS Region / the Windows regional format's country; when it is empty, the country of the system locale.
+// TEKST_REGION overrides it in the smoke harness only.
+function systemCountry() {
+  if (TEST_MODE && process.env.TEKST_REGION) return process.env.TEKST_REGION;
+  let cc = '';
+  try { cc = app.getLocaleCountryCode(); } catch (e) { /* unknown */ }
+  if (!cc) { try { cc = paperLib.countryOfLocale(app.getSystemLocale()); } catch (e) { /* unknown */ } }
+  return cc;
+}
+function newDocumentPaper() {
+  return paperLib.defaultPaper(systemCountry());
+}
+
+// The name shown on comments and tracked changes: the macOS full name, else the account name (Windows: the account
+// name; /usr/bin/id is macOS only).
 let userNameCache = null;
 function fullUserName() {
   if (userNameCache) return userNameCache;
-  const short = os.userInfo().username;
+  let short = 'Tekst';
+  try { short = os.userInfo().username || short; } catch (e) { /* no account info */ }
+  if (!IS_MAC) { userNameCache = short; return short; }
   try {
     const full = require('child_process').execFileSync('/usr/bin/id', ['-F', short], { encoding: 'utf8', timeout: 2000 }).trim();
     userNameCache = full || short;
@@ -782,6 +736,7 @@ function registerIpc() {
       name: displayName(doc),
       fileName: doc.filePath ? path.basename(doc.filePath, path.extname(doc.filePath)) + '.docx' : null,
       bytes: bytes ? new Uint8Array(bytes) : null,
+      paper: bytes ? null : newDocumentPaper(), // only a new blank document gets the region's paper
       userName: fullUserName(),
       language: i18n.getLanguage(),
       spelling: settings.load().spelling,
@@ -808,6 +763,31 @@ function registerIpc() {
   handle('print:ready', () => true);
 }
 
+// Spelling. macOS: the system checker (its own languages; nothing is downloaded). Windows/Linux: Electron's Hunspell
+// checker, whose dictionaries Electron would download from Google's CDN by default: Tekst points the download URL at
+// a closed loopback port instead (platform.NO_DICTIONARY_DOWNLOAD_URL), so nothing leaves the machine. Without a
+// dictionary the checker reports no word as misspelt: spelling marks nothing and the right-click menu has no
+// suggestions, but everything else works. Languages: English (US) + Croatian for a Bosnian/Croatian/Serbian UI or
+// system (platform.spellCheckerLanguages), so a dictionary present in <userData>\Dictionaries is used.
+let spellingSetUp = false;
+function setupSpelling(s = settings.load()) {
+  const ses = session.defaultSession;
+  try { ses.setSpellCheckerEnabled(s.spelling); } catch (e) { /* not fatal */ }
+  if (IS_MAC) return;
+  try {
+    if (!spellingSetUp) {
+      spellingSetUp = true;
+      ses.setSpellCheckerDictionaryDownloadURL(platformLib.NO_DICTIONARY_DOWNLOAD_URL);
+      ses.on('spellcheck-dictionary-download-failure', (_e, lang) => console.warn('[tekst] no spelling dictionary for', lang, '(Tekst does not download dictionaries)'));
+      ses.on('spellcheck-dictionary-initialized', (_e, lang) => console.log('[tekst] spelling dictionary ready:', lang));
+    }
+    let system = [];
+    try { system = app.getPreferredSystemLanguages(); } catch (e) { system = [app.getLocale()]; }
+    const langs = platformLib.spellCheckerLanguages({ ui: s.language, system, available: ses.availableSpellCheckerLanguages || [] });
+    if (langs.length && JSON.stringify(langs) !== JSON.stringify(ses.getSpellCheckerLanguages())) ses.setSpellCheckerLanguages(langs);
+  } catch (e) { console.warn('[tekst] spelling setup failed', e.message); }
+}
+
 // Keep the editor fully offline: nothing may leave the machine.
 function blockNetwork() {
   session.defaultSession.webRequest.onBeforeRequest(
@@ -824,7 +804,9 @@ function blockNetwork() {
 // ------------------------------------------------------------------ lifecycle
 
 app.on('before-quit', () => { quitting = true; });
-app.on('window-all-closed', () => { /* stay running (macOS); the smoke test exits explicitly */ });
+// macOS: stay running (the smoke test exits explicitly). Windows/Linux: closing the last window quits (not while the
+// second process of --save-all-and-quit only waits for its result).
+app.on('window-all-closed', () => { if (!SMOKE && !SMOKE_HOST && !secondary && platformLib.quitWhenAllWindowsClosed(process.platform)) app.quit(); });
 app.on('activate', () => { if (appReady && docs.size === 0) createWindow(); });
 app.on('web-contents-created', (_e, wc) => {
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -835,7 +817,7 @@ app.whenReady().then(async () => {
   if (secondary) return;
   blockNetwork();
   i18n.setLanguage(settings.load().language);
-  try { session.defaultSession.setSpellCheckerEnabled(settings.load().spelling); } catch (e) { /* not fatal */ }
+  setupSpelling();
   registerIpc();
   buildMenu();
   appReady = true;
@@ -846,7 +828,9 @@ app.whenReady().then(async () => {
   for (const f of files) await openPath(f);
   if (docs.size === 0) createWindow();
   // diagnostics: `start` event and send timer when opted in; otherwise, once, the opt-in prompt a few seconds later
-  support.afterLaunch(() => { const d = focusedDoc() || [...docs.values()][0]; return d ? d.win : null; });
+  // the focused or first document window: the first-run prompt and an automatic update prompt open over it
+  const docWindow = () => { const d = focusedDoc() || [...docs.values()][0]; return d ? d.win : null; };
+  support.afterLaunch(docWindow);
   // update checks: 20 s after launch, then every 6 h, unless switched off in Settings
-  updater.afterLaunch();
+  updater.afterLaunch(docWindow);
 });

@@ -21,13 +21,20 @@
 // a toolbar "Report a problem…" button invokes 'support:open-feedback' (the renderer counts it as usage `app.report`).
 // Network: main-process fetch (Node's, so it is not caught by a session's webRequest blocking), never in test mode
 // unless DOKUMENTI_SERVER points at a local stub.
-const { app: electronApp, BrowserWindow, ipcMain, shell } = require('electron');
+const electron = require('electron');
+const { app: electronApp, BrowserWindow, ipcMain, shell } = electron;
 const os = require('os');
 const path = require('path');
 const server = require('./support-server');
 const feedback = require('./feedback-core');
 const diagnostics = require('./diagnostics-core');
 const STRINGS = require('./support-strings.json');
+// window placement (centred over the app window, on its display) lives in the updater's pure module; without it the
+// windows open where Electron puts them
+const place = (() => {
+  for (const p of ['./update-core', '../update/update-core']) { try { return require(p); } catch (e) { /* next */ } }
+  return null;
+})();
 
 const WIDTH = { feedback: 520, consent: 440 };
 const FLUSH_FIRST_MS = 30 * 1000;
@@ -128,9 +135,23 @@ module.exports = function createSupport(opts) {
     };
   }
 
+  // anchor: the app window it belongs to (the prompt's parent; for the report window the window it was asked from,
+  // else the focused one). Centred over it on its display, not on the primary display.
+  const usable = w => !!w && typeof w.getBounds === 'function' && !w.isDestroyed() && !Object.values(windows).includes(w);
+  function anchorFor(w) {
+    if (usable(w)) return w;
+    let f = null;
+    try { f = BrowserWindow.getFocusedWindow(); } catch (e) { /* none */ }
+    return usable(f) ? f : null;
+  }
   function openWindow(view, parent) {
+    const at = anchorFor(parent);
     const existing = windows[view];
-    if (existing && !existing.isDestroyed()) { if (testMode) existing.showInactive(); else { existing.show(); existing.focus(); } return existing; }
+    if (existing && !existing.isDestroyed()) {
+      if (place) place.bringToAnchor(existing, at, electron.screen);
+      if (testMode) existing.showInactive(); else { existing.show(); existing.focus(); }
+      return existing;
+    }
     const w = new BrowserWindow({
       width: WIDTH[view],
       height: view === 'feedback' ? 560 : 260,
@@ -144,6 +165,7 @@ module.exports = function createSupport(opts) {
     });
     windows[view] = w;
     if (process.platform !== 'darwin') w.removeMenu();
+    if (place) place.positionWindow(w, at, electron.screen);
     w.loadFile(path.join(rendererDir, 'support.html'), { query: { view, app: dataApp } });
     // the prompt never takes the focus from the document the user may be typing in
     w.once('ready-to-show', () => (testMode || view === 'consent' ? w.showInactive() : w.show()));
@@ -158,7 +180,11 @@ module.exports = function createSupport(opts) {
   ipcMain.handle('support:fit', guard((e, height) => {
     const w = BrowserWindow.fromWebContents(e.sender);
     const view = Object.keys(windows).find(k => windows[k] === w);
-    if (w && view && Number.isFinite(height)) w.setContentSize(WIDTH[view], Math.max(160, Math.min(900, Math.round(height))));
+    if (w && view && Number.isFinite(height)) {
+      const before = w.getBounds();
+      w.setContentSize(WIDTH[view], Math.max(160, Math.min(900, Math.round(height))));
+      if (place) place.resizeKeepingCentre(w, before, electron.screen);
+    }
     return true;
   }));
   ipcMain.handle('support:close', guard(e => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close(); return true; }));
@@ -176,7 +202,7 @@ module.exports = function createSupport(opts) {
   }));
   // from any of the app's windows (Settings section, error forwarding, usage, the privacy link, the toolbar's report button)
   ipcMain.handle('support:open-external', (_e, url) => openExternal(url));
-  ipcMain.handle('support:open-feedback', () => { openFeedback(); return true; });
+  ipcMain.handle('support:open-feedback', e => { openFeedback(BrowserWindow.fromWebContents(e.sender)); return true; });
   ipcMain.handle('support:error', (_e, err) => {
     if (!client.enabled() || !err || typeof err !== 'object') return false;
     const c = v => (typeof v === 'string' ? v.slice(0, 20000) : undefined);
@@ -269,11 +295,11 @@ module.exports = function createSupport(opts) {
     }
   }
 
-  const openFeedback = () => openWindow('feedback');
+  const openFeedback = anchor => openWindow('feedback', anchor && typeof anchor.getBounds === 'function' ? anchor : null);
   return {
     t,
-    menuItem: () => ({ id: 'reportProblem', label: t('menu.report'), click: () => openFeedback() }),
-    aboutReport: () => ({ label: () => t('about.report'), open: openFeedback }), // createAbout({ …, report: support.aboutReport() })
+    menuItem: () => ({ id: 'reportProblem', label: t('menu.report'), click: (_item, focused) => openFeedback(focused) }),
+    aboutReport: () => ({ label: () => t('about.report'), open: () => openFeedback() }), // createAbout({ …, report: support.aboutReport() })
     openFeedback,
     openConsent: parent => openWindow('consent', parent),
     afterLaunch,

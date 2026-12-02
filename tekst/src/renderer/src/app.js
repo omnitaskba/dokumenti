@@ -4,10 +4,11 @@
 // and the Document API at superdoc.activeEditor.doc.
 import { SuperDoc } from 'superdoc';
 import 'superdoc/style.css';
-import { createAdapter, failed, ensureStylesPart } from './sd1.js';
+import { createAdapter, failed, ensureStylesPart, blankDocument } from './sd1.js';
 import i18n from '../../i18n/index.js';
 import { hydrateIcons, superdocToolbarIcons } from './icons.js';
 import stats from '../../shared/text-stats.js';
+import shortcuts from '../../shared/shortcuts.js';
 import { createSpellingProvider } from './spelling.js';
 
 const { t } = i18n;
@@ -23,7 +24,7 @@ const $ = id => document.getElementById(id);
 let superdoc = null;
 let ready = false;
 let dirty = false;
-let info = null; // { name, fileName, bytes, userName, language, spelling, printView }
+let info = null; // { name, fileName, bytes, paper, userName, language, spelling, printView }
 
 // View state that must survive an editor rebuild (language change, spelling toggle).
 const view = {
@@ -152,8 +153,21 @@ const paragraphTarget = nodeId => ({ kind: 'block', nodeType: 'paragraph', nodeI
 
 // ------------------------------------------------------------------ chrome labels
 
+// Shortcut labels are written with macOS glyphs (<kbd>⇧⌘S</kbd>); on Windows they read "Ctrl+Shift+S" (the mac text
+// is kept in data-mac, so this can run again after a relabel).
+const PLATFORM = api.platform || 'darwin';
+function localizeShortcuts(root = document) {
+  for (const k of root.querySelectorAll('kbd')) {
+    if (k.dataset.mac === undefined) k.dataset.mac = k.textContent;
+    const text = shortcuts.label(k.dataset.mac, PLATFORM);
+    if (k.textContent !== text) k.textContent = text;
+    k.hidden = !text;
+  }
+}
+
 function applyLabels() {
   document.documentElement.lang = i18n.getLanguage();
+  localizeShortcuts();
   // icon-only buttons: the name goes to aria-label and to the styled dk-tooltip (no native title)
   for (const el of document.querySelectorAll('[data-i18n-label]')) el.setAttribute('aria-label', t(el.dataset.i18nLabel));
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
@@ -195,7 +209,7 @@ function makeButton({ id, iconName, label, tip, kbd, option, onClick, pressed, m
   const name = document.createElement('span');
   name.dataset.i18n = tip || label;
   tt.append(name);
-  if (kbd) { const k = document.createElement('kbd'); k.textContent = kbd; tt.append(k); }
+  if (kbd) { const k = document.createElement('kbd'); k.dataset.mac = kbd; k.textContent = shortcuts.label(kbd, PLATFORM); tt.append(k); }
   wrap.append(b, tt);
   b.addEventListener('mousedown', e => e.preventDefault()); // keep the document's selection
   b.addEventListener('click', (e) => {
@@ -1082,7 +1096,7 @@ async function replaceWordAt(x, y, word, replacement) {
 
 // ------------------------------------------------------------------ editor
 
-function editorOptions(bytes) {
+function editorOptions(bytes, isNewFile = false) {
   const opts = {
     selector: '#editor',
     documentMode: view.mode,
@@ -1130,7 +1144,11 @@ function editorOptions(bytes) {
     onException: (e) => { if (exporting) exportError = (e && e.error) || e || new Error('export failed'); console.error('[tekst] editor exception: ' + describe(e)); },
     onContentError: (e) => console.error('[tekst] content error: ' + describe(e)),
   };
-  if (bytes) opts.document = new File([bytes], info.fileName || 'document.docx', { type: DOCX_MIME });
+  if (bytes && isNewFile) {
+    // a new blank document (our template on the region's paper): passed the way SuperDoc passes its own blank
+    // when it gets no document (isNewFile: true), so it is treated as new, not as an opened file
+    opts.document = { type: DOCX_MIME, data: new File([bytes], 'blank.docx', { type: DOCX_MIME }), name: 'blank.docx', isNewFile: true };
+  } else if (bytes) opts.document = new File([bytes], info.fileName || 'document.docx', { type: DOCX_MIME });
   return opts;
 }
 
@@ -1179,11 +1197,11 @@ async function onEditorReady() {
   api.invoke('renderer:ready', { focused: editorHasFocus(), textLength: $('editor').innerText.length });
 }
 
-async function createEditor(bytes) {
+async function createEditor(bytes, isNewFile = false) {
   ready = false;
   document.body.classList.remove('ready');
-  if (bytes) bytes = await ensureStylesPart(bytes);
-  superdoc = new SuperDoc(editorOptions(bytes));
+  if (bytes && !isNewFile) bytes = await ensureStylesPart(bytes);
+  superdoc = new SuperDoc(editorOptions(bytes, isNewFile));
 }
 
 // SuperDoc reads its UI strings and proofing config at construction, so a language change or a
@@ -1307,24 +1325,8 @@ async function command(cmd) {
 // Keyboard shortcuts handled here (capture phase, before SuperDoc), so each has exactly one path.
 // ⌘B/⌘I/⌘U go through toggleInline (SuperDoc 1.x workaround above); ⌘Z/⇧⌘Z through SuperDoc's undo/redo
 // commands (1.x's own keymap missed ⇧⌘Z from synthesized key events). SuperDoc keeps the clipboard.
-const LETTER_KEYS = {
-  b: 'bold', i: 'italic', u: 'underline', z: 'undo', 'z+shift': 'redo',
-  'x+shift': 'strikethrough', e: 'alignCenter', l: 'alignLeft', r: 'alignRight', j: 'justify', k: 'link',
-  f: 'find', 'f+alt': 'findReplace', g: 'findNext', 'g+shift': 'findPrevious',
-};
-function shortcutFor(e) {
-  if (!e.metaKey || e.ctrlKey) return null;
-  if (e.key === 'Enter' && !e.shiftKey && !e.altKey) return 'pageBreak';
-  if (e.code === 'Digit7' && e.shiftKey) return 'numberedList';
-  if (e.code === 'Digit8' && e.shiftKey) return 'bulletList';
-  if (!e.altKey && (e.key === '=' || e.key === '+')) return 'zoomIn';
-  if (!e.shiftKey && !e.altKey && e.key === '-') return 'zoomOut';
-  if (!e.shiftKey && !e.altKey && e.code === 'Digit0') return 'zoomReset';
-  let letter = (e.key || '').toLowerCase();
-  if (!/^[a-z]$/.test(letter) && /^Key[A-Z]$/.test(e.code)) letter = e.code.slice(3).toLowerCase(); // ⌥ changes e.key on macOS
-  const mods = (e.shiftKey ? '+shift' : '') + (e.altKey ? '+alt' : '');
-  return LETTER_KEYS[letter + mods] || null;
-}
+// The key table per platform (⌘ on macOS, Ctrl on Windows, never Ctrl+Alt = AltGr there) is src/shared/shortcuts.js.
+const shortcutFor = e => shortcuts.commandForKey(e, PLATFORM);
 
 window.addEventListener('keydown', (e) => {
   // an Escape Tekst uses (closing a popover or the find bar) is not passed on to SuperDoc as well
@@ -1438,9 +1440,14 @@ async function init() {
   hydrateIcons();
   applyLabels();
   selectGroup('home');
-  const bytes = info.bytes;
+  let bytes = info.bytes;
   info.bytes = null;
-  await createEditor(bytes);
+  let isNewFile = false;
+  // a new document starts on the region's paper (A4, or Letter in the Letter countries); opened ones keep theirs
+  if (!bytes && info.paper) {
+    try { bytes = await blankDocument(info.paper); isNewFile = true; } catch (e) { console.warn('[tekst] blank ' + info.paper + ' document failed, using SuperDoc\'s default: ' + describe(e)); }
+  }
+  await createEditor(bytes, isNewFile);
 }
 
 window.__tekst = {

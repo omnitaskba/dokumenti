@@ -2,7 +2,8 @@
 // Self-test of the shared support module (plain Node, no Electron): `node support/test.js`.
 // Feedback validation and fallback URL, link allow-list, scrubbing, the diagnostics queue and batches (checked against
 // the stub's copy of the server rules), opt-out inertness, delete flow, strings parity, and one integration run of
-// both endpoints against the local stub server (127.0.0.1). Apps run it from their own tests too.
+// both endpoints against the local stub server (127.0.0.1), and the placement of the two windows (fake Electron). Apps
+// run it from their own tests too.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -411,6 +412,99 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
       assert.strictEqual(stub.requests[stub.requests.length - 1].method, 'DELETE');
       assert.notStrictEqual(c.state().installId, id);
     } finally { await stub.close(); }
+  });
+
+  // ------------------------------------------------------------------ window placement (support-main.js, fake Electron)
+  // Loaded the way the apps load it (generated/: next to the updater's update-core.js, which holds placeWindow).
+  function loadSupportMain({ withPlacement = true } = {}) {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'gen-'));
+    for (const f of ['support-main.js', 'support-server.js', 'feedback-core.js', 'diagnostics-core.js', 'support-strings.json']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
+    if (withPlacement) fs.copyFileSync(path.join(__dirname, '..', 'update', 'update-core.js'), path.join(dir, 'update-core.js'));
+    const all = [];
+    const handlers = {};
+    let focused = null;
+    const rect = b => ({ ...b });
+    class FakeBrowserWindow {
+      constructor(o) {
+        this.o = o; this.destroyed = false; this.moves = []; this.ev = {};
+        this.b = { x: 700, y: 300, width: o.width, height: o.height + 28 };
+        this.webContents = { send() {} };
+        all.push(this);
+      }
+      getBounds() { return rect(this.b); }
+      setPosition(x, y) { this.moves.push([x, y]); this.b.x = x; this.b.y = y; }
+      isDestroyed() { return this.destroyed; }
+      isMinimized() { return false; }
+      removeMenu() {} loadFile() {} show() {} showInactive() {} focus() {} setTitle() {}
+      once(ev, fn) { this.ev[ev] = fn; }
+      on(ev, fn) { this.ev[ev] = fn; }
+      close() { this.destroyed = true; if (this.ev.closed) this.ev.closed(); }
+      static getFocusedWindow() { return focused; }
+      static fromWebContents(wc) { return all.find(w => w.webContents === wc) || null; }
+    }
+    const PRIMARY = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 25, width: 1920, height: 1055 } };
+    const LEFT = { id: 2, bounds: { x: -2560, y: -200, width: 2560, height: 1440 }, workArea: { x: -2560, y: -200, width: 2560, height: 1400 } };
+    const screen = {
+      getPrimaryDisplay: () => PRIMARY,
+      getCursorScreenPoint: () => ({ x: 10, y: 10 }),
+      getDisplayNearestPoint: p => (p.x < 0 ? LEFT : PRIMARY),
+      getDisplayMatching: r => (r.x + r.width / 2 < 0 ? LEFT : PRIMARY),
+    };
+    const electron = {
+      app: { getName: () => 'Tekst', getVersion: () => '1.0.1', isPackaged: false, getPath: () => path.join(dir, 'userData'), getAppPath: () => dir, on() {}, quit() {} },
+      BrowserWindow: FakeBrowserWindow, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } }, shell: { openExternal() {} }, screen,
+    };
+    const Module = require('module');
+    const origLoad = Module._load;
+    Module._load = function (req, ...rest) { return req === 'electron' ? electron : origLoad.call(this, req, ...rest); };
+    const listeners = ['uncaughtExceptionMonitor', 'unhandledRejection'].map(e => process.listeners(e).slice());
+    let support;
+    try {
+      support = require(path.join(dir, 'support-main.js'))({ app: 'tekst', pkg: { productName: 'Tekst' }, testMode: true, env: { DOKUMENTI_SERVER: '' },
+        settings: { get: () => ({ asked: true, enabled: false, installId: null }), set() {} } });
+    } finally {
+      Module._load = origLoad;
+      // the module hooks process errors for diagnostics; not in this test process
+      ['uncaughtExceptionMonitor', 'unhandledRejection'].forEach((e, i) => process.listeners(e).filter(l => !listeners[i].includes(l)).forEach(l => process.removeListener(e, l)));
+    }
+    const docWin = new FakeBrowserWindow({ width: 1200, height: 772 });
+    docWin.b = { x: -2000, y: 100, width: 1200, height: 800 };
+    return { support, handlers, docWin, all, setFocused: w => { focused = w; } };
+  }
+
+  await test('windows: report window and first-run prompt open over the app window on its display, not on the primary', () => {
+    let h = loadSupportMain();
+    h.support.menuItem().click({}, h.docWin); // Electron passes the focused window
+    const fbw = h.support.windows.feedback;
+    assert.deepStrictEqual(fbw.moves, [[-1660, 206]], 'report window (520 wide) centred over the document window');
+    // asked again from a window on the primary display: moved there, no second window
+    const other = { getBounds: () => ({ x: 100, y: 100, width: 800, height: 600 }), isDestroyed: () => false, isMinimized: () => false };
+    h.support.openFeedback(other);
+    assert.strictEqual(h.support.windows.feedback, fbw);
+    assert.deepStrictEqual(fbw.moves[fbw.moves.length - 1], [240, 106]);
+    fbw.close();
+    // the toolbar button: over the window that asked
+    h.handlers['support:open-feedback']({ sender: h.docWin.webContents });
+    assert.deepStrictEqual(h.support.windows.feedback.moves, [[-1660, 206]], 'toolbar button: over the window that asked');
+    h.support.windows.feedback.close();
+    h.setFocused(h.docWin);
+    h.support.openFeedback();
+    assert.deepStrictEqual(h.support.windows.feedback.moves, [[-1660, 206]], 'no window given: the focused one');
+    h.support.windows.feedback.close();
+    // first-run prompt over the window afterLaunch's getter returned (its parent)
+    h.setFocused(null);
+    h.support.openConsent(h.docWin);
+    assert.deepStrictEqual(h.support.windows.consent.moves, [[-1620, 356]]);
+    assert.strictEqual(h.support.windows.consent.o.parent, h.docWin, 'still a child of the document window');
+    // fit: grows around its centre
+    const cw = h.support.windows.consent;
+    cw.setContentSize = (w, ht) => { cw.b.height = ht + 28; };
+    h.handlers['support:fit']({ sender: cw.webContents }, 388);
+    assert.deepStrictEqual([cw.b.x, cw.b.y], [-1620, 292]);
+    // without the updater's update-core.js next to it: opens where Electron puts it, nothing breaks
+    h = loadSupportMain({ withPlacement: false });
+    h.support.openFeedback(h.docWin);
+    assert.deepStrictEqual(h.support.windows.feedback.moves, []);
   });
 
   fs.rmSync(tmpRoot, { recursive: true, force: true });

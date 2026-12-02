@@ -19,7 +19,8 @@ function shippedPackages(metafile) {
 }
 
 // bundle = { metafile, legal } from scripts/bundle.js (bundle() or analyse())
-function build({ bundle, publicRelease = false, packages = null, reviewData = review }) {
+// platform: 'darwin' (default) | 'win32': only where the notices header says the legal files are
+function build({ bundle, publicRelease = false, packages = null, reviewData = review, platform = 'darwin' }) {
   const n = notices.generate({
     appName: pkg.productName, version: pkg.version, appLicence: 'the GNU Affero General Public License v3 (AGPL-3.0-only)', root,
     packages: packages || shippedPackages(bundle.metafile),
@@ -30,6 +31,7 @@ function build({ bundle, publicRelease = false, packages = null, reviewData = re
       text: bundle.legal.map(l => `--- ${l.file} ---\n${l.text.trim()}`).join('\n\n'),
     }] : [],
     publicRelease,
+    platform,
   });
   n.source = notices.sourceText({ appName: pkg.productName, version: pkg.version, licenceName: 'GNU Affero General Public License', pkg });
   return n;

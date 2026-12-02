@@ -2,7 +2,8 @@
 // Dokumenti in-app updater, the pure parts (plain Node, no Electron; shared, copied into each app's src/main/generated/
 // by its scripts/sync-ui.js): the server answer (dokumenti/server/API.md §4) parsed and validated, URL rules, semver
 // comparison, the check schedule, the prompt policy (skipped version, once per version per day), the settings state,
-// the macOS signature check, and the state machine of the update window. Unit-tested by update/test.js.
+// the macOS signature check, the state machine of the update window, the save-before-restart sequence, and window
+// placement (also used by support-main.js). Unit-tested by update/test.js.
 // support-server.js sits next to this file in the apps' generated/ folders, and in ../support/ in dokumenti-ui
 const server = (() => { try { return require('./support-server'); } catch (e) { return require('../support/support-server'); } })();
 
@@ -213,8 +214,86 @@ function buttons(st) {
   }
 }
 
+// ---------------------------------------------------------------- saving before the restart
+
+// "Install and Restart": save every document, then make sure nothing was edited while saving. `saveAll()` resolves
+// { errors: [] }; `isDirty()` (optional; boolean or a promise of one) says whether any document has unsaved changes now.
+// Without isDirty: one save, as before. With it: if something is dirty again after the save, save once more; still
+// dirty (or the check throws twice) -> no restart. -> { ok: true } | { ok: false, errors: [...], edited: boolean }
+async function saveForRestart({ saveAll, isDirty }) {
+  const save = async () => {
+    let r;
+    try { r = await saveAll(); } catch (e) { r = { errors: [String(e && e.message || e)] }; }
+    return r && Array.isArray(r.errors) ? r.errors : ['save failed'];
+  };
+  const dirty = async () => { try { return !!(await isDirty()); } catch (e) { return true; } }; // unknown counts as dirty
+  let errors = await save();
+  if (errors.length) return { ok: false, errors, edited: false };
+  if (typeof isDirty !== 'function' || !(await dirty())) return { ok: true };
+  errors = await save();
+  if (errors.length) return { ok: false, errors, edited: false };
+  if (await dirty()) return { ok: false, errors: [], edited: true };
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- window placement
+
+// Where a small window goes: centred over `anchorBounds` (the app window it belongs to; null -> centred in the work
+// area), then moved into `workArea` (the display's work area, without menu bar / taskbar) so that it is entirely on
+// screen; a window larger than the work area keeps its top-left corner on screen. All { x, y, width, height } in screen
+// coordinates (may be negative on multi-monitor setups). -> { x, y } (integers)
+function placeWindow({ size, anchorBounds, workArea }) {
+  const n = v => (Number.isFinite(v) ? v : 0);
+  const rect = r => r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0;
+  const wa = rect(workArea) ? workArea : { x: 0, y: 0, width: Math.max(1, n(size && size.width)), height: Math.max(1, n(size && size.height)) };
+  const w = Math.max(0, Math.round(n(size && size.width))), h = Math.max(0, Math.round(n(size && size.height)));
+  const a = rect(anchorBounds) ? anchorBounds : wa;
+  const x = Math.round(a.x + (a.width - w) / 2), y = Math.round(a.y + (a.height - h) / 2);
+  const clamp = (v, lo, size, len) => Math.round(Math.max(lo, Math.min(v, lo + len - size)));
+  return { x: clamp(x, wa.x, w, wa.width), y: clamp(y, wa.y, h, wa.height) };
+}
+
+// The Electron side of placeWindow (`screen` injected: Electron's screen module, or a fake in tests). `anchor` is a
+// BrowserWindow (minimised: its normal bounds), a bounds rect, or null (the display under the cursor, else the
+// primary display). Moves `win` and returns the position; never throws (a window that cannot be placed stays put).
+function anchorBounds(anchor) {
+  if (!anchor) return null;
+  if (typeof anchor.getBounds !== 'function') return anchor;
+  if (anchor.isDestroyed && anchor.isDestroyed()) return null;
+  return anchor.isMinimized && anchor.isMinimized() && anchor.getNormalBounds ? anchor.getNormalBounds() : anchor.getBounds();
+}
+function displayFor(screen, bounds) {
+  if (bounds) return screen.getDisplayMatching(bounds);
+  try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()); } catch (e) { return screen.getPrimaryDisplay(); }
+}
+function positionWindow(win, anchor, screen) {
+  try {
+    const own = win.getBounds();
+    const ab = anchorBounds(anchor);
+    const display = displayFor(screen, ab) || screen.getPrimaryDisplay();
+    const p = placeWindow({ size: own, anchorBounds: ab, workArea: display.workArea });
+    if (p.x !== own.x || p.y !== own.y) win.setPosition(p.x, p.y);
+    return p;
+  } catch (e) { return null; }
+}
+// An open window asked for again: over `anchor` if that is on another display, else where it is (kept on screen).
+function sameDisplay(screen, a, b) {
+  try { return screen.getDisplayMatching(a).id === screen.getDisplayMatching(b).id; } catch (e) { return true; }
+}
+function bringToAnchor(win, anchor, screen) {
+  const ab = anchorBounds(anchor);
+  let own;
+  try { own = win.getBounds(); } catch (e) { return null; }
+  return positionWindow(win, ab && !sameDisplay(screen, ab, own) ? ab : own, screen);
+}
+// After a window changed its size: keep its centre where it was, on its display.
+function resizeKeepingCentre(win, before, screen) {
+  return positionWindow(win, before, screen);
+}
+
 module.exports = {
   APPS, FIRST_CHECK_MS, CHECK_EVERY_MS, PROMPT_AGAIN_MS, NOTES_MAX,
   parseSemver, compareSemver, checkUrl, isAllowedFeed, cleanNotes, parseResponse, sanitizeState, shouldPrompt,
-  createScheduler, signatureKind, transition, buttons,
+  createScheduler, signatureKind, transition, buttons, saveForRestart,
+  placeWindow, anchorBounds, positionWindow, bringToAnchor, resizeKeepingCentre,
 };

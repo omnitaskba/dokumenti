@@ -22,7 +22,26 @@
   DeleteRegValue SHCTX "Software\Classes\.${EXT}\OpenWithProgids" "Tabele.${EXT}"
 !macroend
 
+; Install folder: electron-builder names a one-click per-user install after package.json "name" ("tabele"); a new install
+; goes to "<UserProgramFiles>\Tabele" instead. An existing install is left where it is: multiUser.nsh has already put
+; its recorded InstallLocation into $INSTDIR, so an upgrade of a "tabele" install still lands there (and the folder
+; names differ only in case, which Windows ignores anyway). A /D=… folder given on the command line is kept.
+!macro customInit
+  ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+  !insertmacro GetDParameter $1
+  ${GetFileName} $INSTDIR $2
+  ${If} $0 == ""
+  ${AndIf} $1 == ""
+  ${AndIf} $2 S== "${APP_FILENAME}"
+    ${GetParent} $INSTDIR $2
+    StrCpy $INSTDIR "$2\${PRODUCT_NAME}"
+  ${EndIf}
+!macroend
+
 !macro customInstall
+  ; electron-builder writes InstallLocation only under Software\<guid>; Settings > Apps and winget read it from the
+  ; uninstall entry (DisplayIcon, Publisher, DisplayVersion are electron-builder's own)
+  WriteRegStr SHCTX "${UNINSTALL_REGISTRY_KEY}" "InstallLocation" "$INSTDIR"
   !insertmacro TabeleType "xlsx" "Excel Workbook"
   !insertmacro TabeleType "xlsm" "Excel Macro-Enabled Workbook"
   !insertmacro TabeleType "xls" "Excel 97-2003 Workbook"

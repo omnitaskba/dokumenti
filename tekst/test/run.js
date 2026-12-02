@@ -218,7 +218,7 @@ async function test(name, fn) {
   });
 
   await test('i18n: every key used by app.js, main.js and the menus exists, non-empty, in en and bs', () => {
-    const src = ['src/renderer/src/app.js', 'src/main/main.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+    const src = ['src/renderer/src/app.js', 'src/main/main.js', 'src/main/menu.js', 'src/main/platform.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
     const keys = new Set([
       ...[...src.matchAll(/\bt\('([a-zA-Z][\w.]*)'(?!\s*\+)/g)].map(m => m[1]),
       ...[...src.matchAll(/\b(?:label|tip): '([a-z][\w]*\.[\w.]+)'/g)].map(m => m[1]),
@@ -402,7 +402,8 @@ async function test(name, fn) {
     assert.strictEqual(en['about.licence'], 'Free software under the GNU Affero General Public License v3');
     assert.strictEqual(en['about.source.offer'], 'Source code: available on request from OMNITASK d.o.o. Sarajevo');
     const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
-    assert.ok(/id: 'about'.*about\.open\(\)/.test(main) && !/role: 'about'/.test(main), 'menu item replaces the default panel');
+    const menuSrc = fs.readFileSync(path.join(root, 'src', 'main', 'menu.js'), 'utf8');
+    assert.ok(/about: \(\) => about\.open\(\)/.test(main) && /id: 'about'.*actions\.about\(\)/.test(menuSrc) && !/role: 'about'/.test(main + menuSrc), 'menu item replaces the default panel');
   });
 
   // ------------------------------------------------------------------ report form + opt-in diagnostics (shared support module)
@@ -440,7 +441,8 @@ async function test(name, fn) {
 
   await test('support: Tekst wiring (Help menu, About button, usage ids, file events, settings entry, Settings section)', () => {
     const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
-    assert.match(main, /id: 'help',\s*role: 'help',\s*label: t\('menu\.help'\),\s*submenu: \[support\.menuItem\(\)\]/);
+    assert.match(main, /report: support\.menuItem\(\),/); // Help menu (src/main/menu.js; checked per platform below)
+    assert.match(fs.readFileSync(path.join(root, 'src', 'main', 'menu.js'), 'utf8'), /\{ id: 'help', role: 'help', label: t\('menu\.help'\), submenu: report \? \[report\] : \[\] \}/);
     assert.match(main, /report: support\.aboutReport\(\)/);
     assert.match(main, /support\.afterLaunch\(/);
     assert.strictEqual((main.match(/support\.fileEvent\(\{ action: 'open'/g) || []).length, 2);
@@ -500,12 +502,20 @@ async function test(name, fn) {
     assert.match(main, /require\('\.\/generated\/update-main'\)\(\{\s*app: 'tekst', pkg: require\('\.\.\/\.\.\/package\.json'\), dataApp: 'tekst', testMode: TEST_MODE/);
     assert.match(main, /settings: \{ get: \(\) => settings\.load\(\)\.updates, set: u => settings\.update\(\{ updates: u \}\) \}/);
     assert.match(main, /saveAll: \(\) => saveAllDocs\(\),/);
+    // an edit made after the save (also one the editor has not reported yet) is caught right before the restart
+    assert.match(main, /isDirty: \(\) => anyDocDirty\(\),/);
+    assert.match(main, /async function anyDocDirty\(\) \{\s*for \(const doc of \[\.\.\.docs\.values\(\)\]\) if \(!doc\.win\.isDestroyed\(\) && \(await docDirty\(doc\)\)\) return true;/);
+    assert.match(main, /async function docDirty\(doc\) \{\s*if \(doc\.dirty\) return true;\s*try \{ return !!\(await withTimeout\(doc\.win\.webContents\.executeJavaScript\('window\.__tekst && window\.__tekst\.isDirty\(\)'\)/);
+    assert.match(main, /async function saveAllDocs\(\) \{[\s\S]{0,200}if \(!\(await docDirty\(doc\)\)\) continue;/, 'save-all and the re-check use the same dirty test');
     assert.match(main, /prepareQuit: \(\) => \{ quitting = true; for \(const d of docs\.values\(\)\) d\.forceClose = true; \}/);
     // --save-all-and-quit and the updater share one saving routine
     assert.match(main, /async function saveAllAndQuit\(resultPath\) \{[\s\S]{0,120}const result = await saveAllDocs\(\);/);
-    assert.match(main, /\{ id: 'about', label: t\('menu\.app\.about'\), click: \(\) => about\.open\(\) \},\s*updater\.menuItem\(\),/);
+    assert.match(main, /updates: updater\.menuItem\(\),/);
+    assert.match(main, /about: \(\) => about\.open\(\),/);
+    assert.match(read('src', 'main', 'menu.js'), /\{ id: 'about', label: t\('menu\.app\.about'\), click: \(\) => actions\.about\(\) \},\s*\.\.\.\(updates \? \[updates\] : \[\]\),/);
     assert.match(main, /updater\.refresh\(\)/);
-    assert.ok(main.indexOf('updater.afterLaunch()') > main.indexOf("if (SMOKE_HOST) return require('./smoke')"), 'no update checks in test runs');
+    assert.ok(main.indexOf('updater.afterLaunch(docWindow)') > main.indexOf("if (SMOKE_HOST) return require('./smoke')"), 'no update checks in test runs');
+    assert.match(main, /support\.afterLaunch\(docWindow\);/, 'automatic prompts open over the focused or first document window');
     const smoke = read('src', 'main', 'smoke.js');
     assert.match(smoke, /require\('\.\/generated\/update-smoke'\)\(updater/);
     assert.match(smoke, /async function updateSettingsCheck\(/);
@@ -545,6 +555,514 @@ async function test(name, fn) {
     assert.strictEqual(key('NSHumanReadableCopyright'), 'Copyright © 2026 OMNITASK d.o.o. Sarajevo');
     assert.strictEqual(key('LSApplicationCategoryType'), 'public.app-category.productivity');
     assert.ok(key('LSMinimumSystemVersion'));
+  });
+
+
+  // ---------------------------------------------------------------- Windows: platform helpers, menu, package
+  const shortcuts = require('../src/shared/shortcuts');
+  const platformLib = require('../src/main/platform');
+  const { menuTemplate } = require('../src/main/menu');
+  const winDir = path.join(root, 'dist', 'Tekst-win32-x64');
+  const winZip = path.join(root, 'dist', `Tekst-${require('../package.json').version}-win-x64.zip`);
+  const winSetup = path.join(root, 'dist', `Tekst-${require('../package.json').version}-win-x64-setup.exe`);
+
+  await test('shortcut labels: macOS glyphs unchanged on darwin, Ctrl+… on Windows (no Ctrl+Alt)', () => {
+    for (const k of ['⌘S', '⇧⌘S', '⇧⌘Z', '⌥⌘F', '⌘0', '⌘↩', 'esc', '⌘−', '⌘+', '⇧⌘G']) assert.strictEqual(shortcuts.label(k, 'darwin'), k);
+    const win = k => shortcuts.label(k, 'win32');
+    assert.strictEqual(win('⌘S'), 'Ctrl+S');
+    assert.strictEqual(win('⇧⌘S'), 'Ctrl+Shift+S');
+    assert.strictEqual(win('⇧⌘E'), 'Ctrl+Shift+E');
+    assert.strictEqual(win('⌘,'), 'Ctrl+,');
+    assert.strictEqual(win('⌘↩'), 'Ctrl+Enter');
+    assert.strictEqual(win('⌘−'), 'Ctrl+-');
+    assert.strictEqual(win('⌘+'), 'Ctrl++');
+    assert.strictEqual(win('⌘0'), 'Ctrl+0');
+    assert.strictEqual(win('⇧⌘G'), 'Ctrl+Shift+G');
+    assert.strictEqual(win('esc'), 'Esc');
+    assert.strictEqual(win('⇧⌘Z'), 'Ctrl+Y', 'Windows redo');
+    assert.strictEqual(win('⌥⌘F'), 'Ctrl+H', 'Windows replace (Ctrl+Alt+F = AltGr+F)');
+    assert.strictEqual(shortcuts.label('', 'win32'), '');
+    assert.strictEqual(shortcuts.acceleratorLabel('Shift+CmdOrCtrl+S', 'darwin'), '⇧⌘S');
+    assert.strictEqual(shortcuts.acceleratorLabel('Alt+CmdOrCtrl+F', 'darwin'), '⌥⌘F');
+    assert.strictEqual(shortcuts.acceleratorLabel('CmdOrCtrl+Enter', 'darwin'), '⌘↩');
+    assert.strictEqual(shortcuts.acceleratorLabel('CmdOrCtrl+-', 'darwin'), '⌘−');
+    assert.strictEqual(shortcuts.acceleratorLabel('Shift+CmdOrCtrl+S', 'win32'), 'Ctrl+Shift+S');
+    assert.strictEqual(shortcuts.acceleratorLabel('CmdOrCtrl+Enter', 'win32'), 'Ctrl+Enter');
+    assert.strictEqual(shortcuts.acceleratorLabel(undefined, 'win32'), '');
+  });
+
+  await test('renderer key handling per platform: ⌘ on macOS, Ctrl on Windows, Ctrl+Alt (AltGr) never a shortcut', () => {
+    const k = (key, mods = {}, code) => Object.assign({ key, code: code || (/^[a-z]$/i.test(key) ? 'Key' + key.toUpperCase() : ''), metaKey: false, ctrlKey: false, altKey: false, shiftKey: false }, mods);
+    const mac = e => shortcuts.commandForKey(e, 'darwin');
+    const win = e => shortcuts.commandForKey(e, 'win32');
+    const cmd = { metaKey: true }, ctrl = { ctrlKey: true };
+    // macOS: unchanged table
+    assert.strictEqual(mac(k('b', cmd)), 'bold');
+    assert.strictEqual(mac(k('z', { ...cmd, shiftKey: true })), 'redo');
+    assert.strictEqual(mac(k('ƒ', { ...cmd, altKey: true }, 'KeyF')), 'findReplace');
+    assert.strictEqual(mac(k('Enter', cmd)), 'pageBreak');
+    assert.strictEqual(mac(k('b', ctrl)), null, '⌃B is not ⌘B');
+    assert.strictEqual(mac(k('y', cmd)), null);
+    assert.strictEqual(mac(k('h', cmd)), null, '⌘H is Hide on macOS');
+    // Windows: Ctrl
+    const expect = { b: 'bold', i: 'italic', u: 'underline', z: 'undo', y: 'redo', e: 'alignCenter', l: 'alignLeft', r: 'alignRight', j: 'justify', k: 'link', f: 'find', h: 'findReplace', g: 'findNext' };
+    for (const [key, c] of Object.entries(expect)) assert.strictEqual(win(k(key, ctrl)), c, 'Ctrl+' + key);
+    assert.strictEqual(win(k('Z', { ...ctrl, shiftKey: true })), 'redo', 'Ctrl+Shift+Z still redoes');
+    assert.strictEqual(win(k('X', { ...ctrl, shiftKey: true })), 'strikethrough');
+    assert.strictEqual(win(k('G', { ...ctrl, shiftKey: true })), 'findPrevious');
+    assert.strictEqual(win(k('Enter', ctrl)), 'pageBreak');
+    assert.strictEqual(win(k('/', { ...ctrl, shiftKey: true }, 'Digit7')), 'numberedList', 'Bosnian layout: Shift+7 is "/"');
+    assert.strictEqual(win(k('(', { ...ctrl, shiftKey: true }, 'Digit8')), 'bulletList');
+    assert.strictEqual(win(k('+', ctrl, 'Equal')), 'zoomIn');
+    assert.strictEqual(win(k('=', { ...ctrl, shiftKey: true }, 'Digit0')), 'zoomIn', 'Bosnian layout: Shift+0 is "="');
+    assert.strictEqual(win(k('-', ctrl, 'Slash')), 'zoomOut');
+    assert.strictEqual(win(k('0', ctrl, 'Digit0')), 'zoomReset');
+    // AltGr = Ctrl+Alt on Windows: AltGr+F types "[", AltGr+Q "\\", AltGr+B "{", AltGr+V "@": never a command
+    for (const [key, code] of [['[', 'KeyF'], ['\\', 'KeyQ'], ['{', 'KeyB'], ['@', 'KeyV'], ['f', 'KeyF']]) assert.strictEqual(win(k(key, { ...ctrl, altKey: true }, code)), null, 'AltGr ' + code);
+    assert.strictEqual(win(k('b', cmd)), null, 'the Windows key is not a modifier for Tekst');
+    assert.strictEqual(win(k('b', { ...ctrl, metaKey: true })), null);
+    assert.strictEqual(win(k('b')), null);
+  });
+
+  await test('argv files: Windows paths (Explorer "Open with", second instance), refused .doc/.rtf/.odt, macOS paths', () => {
+    const exists = list => f => list.includes(f);
+    const winFiles = ['C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx', 'D:\\data\\a.docx', 'C:\\Users\\Ana\\out.json', 'C:\\Users\\Ana\\Old.doc', 'C:\\Users\\Ana\\L.RTF', 'C:\\Users\\Ana\\x.odt', 'C:\\Users\\Ana\\t.txt'];
+    const opt = cwd => ({ cwd, isFile: exists(winFiles), platform: 'win32' });
+    assert.deepStrictEqual(platformLib.argvFiles(['C:\\Users\\Ana\\AppData\\Local\\Programs\\Tekst\\Tekst.exe', 'C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx'], opt('C:\\Windows\\System32')),
+      ['C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx']);
+    // relative to the second instance's cwd, forward slashes, switches and the --result / --smoke-out values skipped
+    assert.deepStrictEqual(platformLib.argvFiles(['Tekst.exe', '--allow-file-access-from-files', '../data/a.docx', '--save-all-and-quit', '--result', 'out.json', '.', 'missing.docx'], opt('D:\\work')), ['D:\\data\\a.docx']);
+    assert.deepStrictEqual(platformLib.argvFiles(['Tekst.exe', 'Izvještaj 2026.docx', '--result=C:\\Users\\Ana\\out.json'], opt('C:\\Users\\Ana\\Documents')), ['C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx']);
+    // .doc/.rtf/.odt reach the app on Windows (so it can say why it does not open them); other types do not
+    assert.deepStrictEqual(platformLib.argvFiles(['Tekst.exe', 'Old.doc', 'L.RTF', 'x.odt', 't.txt'], opt('C:\\Users\\Ana')), ['C:\\Users\\Ana\\Old.doc', 'C:\\Users\\Ana\\L.RTF', 'C:\\Users\\Ana\\x.odt']);
+    // macOS: dev run `electron . file.docx`; --smoke-out value skipped
+    assert.deepStrictEqual(platformLib.argvFiles(['/x/Electron', '.', 'b.docx', '--smoke-test', 'c.rtf', '--smoke-out', 'o.docx'], { cwd: '/Users/ana', isFile: exists(['/Users/ana/b.docx', '/Users/ana/c.rtf', '/Users/ana/o.docx']), platform: 'darwin' }), ['/Users/ana/b.docx', '/Users/ana/c.rtf']);
+    assert.deepStrictEqual(platformLib.argvFiles(['/x/Tekst', '--result', '/tmp/r.docx'], { cwd: '/', isFile: () => true, platform: 'darwin' }), []);
+    assert.strictEqual(platformLib.argValue(['a', '--result', 'x.json'], '--result'), 'x.json');
+    assert.strictEqual(platformLib.argValue(['a', '--result=y.json'], '--result'), 'y.json');
+    assert.strictEqual(platformLib.argValue(['a'], '--result'), null);
+    assert.strictEqual(platformLib.quitWhenAllWindowsClosed('darwin'), false);
+    assert.strictEqual(platformLib.quitWhenAllWindowsClosed('win32'), true);
+    assert.strictEqual(platformLib.menuLabel('R&D.docx', 'win32'), 'R&&D.docx');
+    assert.strictEqual(platformLib.menuLabel('R&D.docx', 'darwin'), 'R&D.docx');
+    assert.ok(platformLib.sameFile('C:\\Users\\Ana\\A.DOCX', 'c:\\users\\ana\\a.docx', 'win32'));
+    assert.ok(!platformLib.sameFile('/Users/ana/A.docx', '/Users/ana/a.docx', 'darwin'));
+    assert.ok(platformLib.sameFile('/Users/ana/a.docx', '/Users/ana/x/../a.docx', 'darwin'));
+  });
+
+  await test('formats and Open dialog filters per platform: macOS .docx/.doc/.rtf/.odt, Windows .docx only', () => {
+    const tt = k => i18n.t(k);
+    assert.deepStrictEqual(platformLib.formats('darwin').openable, ['docx', 'doc', 'rtf', 'odt']);
+    assert.deepStrictEqual(platformLib.formats('darwin').refused, []);
+    assert.deepStrictEqual(platformLib.formats('win32').openable, ['docx']);
+    assert.deepStrictEqual(platformLib.formats('win32').converted, []);
+    assert.deepStrictEqual(platformLib.formats('win32').refused, ['doc', 'rtf', 'odt']);
+    assert.deepStrictEqual(platformLib.openDialogFilters('darwin', tt), [{ name: 'Word Documents', extensions: ['docx', 'doc', 'rtf', 'odt'] }, { name: 'All Files', extensions: ['*'] }]);
+    assert.deepStrictEqual(platformLib.openDialogFilters('win32', tt)[0], { name: 'Word Documents', extensions: ['docx'] });
+    assert.strictEqual(platformLib.extOf('C:\\A\\B.DocX', 'win32'), 'docx');
+    // the refusal message, localised
+    i18n.setLanguage('bs');
+    assert.strictEqual(i18n.t('dialog.docxOnly.message'), 'Tekst za Windows otvara samo .docx datoteke');
+    assert.match(i18n.t('dialog.docxOnly.detail', { ext: 'doc' }), /Ovo je \.doc datoteka/);
+    i18n.setLanguage('en');
+    assert.strictEqual(i18n.t('dialog.docxOnly.message'), 'Tekst for Windows opens .docx files only');
+    // main.js: refused formats are reported with that message before any conversion (textutil is macOS only)
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /if \(FORMATS\.refused\.includes\(format\)\) throw/);
+    assert.match(main, /t\('dialog\.docxOnly\.message'\)/);
+    assert.ok(main.indexOf('FORMATS.refused.includes(format)') < main.indexOf("throw Object.assign(new Error(t('dialog.unsupported'"));
+  });
+
+  await test('window title: macOS "Name — Edited"; Windows "Name - Tekst" / "*Name - Tekst" (file name from any open path)', () => {
+    const title = (name, dirty, platform) => platformLib.windowTitle({ name, dirty, editedLabel: i18n.t('doc.edited'), appName: 'Tekst', platform });
+    assert.strictEqual(title('Izvještaj.docx', false, 'darwin'), 'Izvještaj.docx');
+    assert.strictEqual(title('Izvještaj.docx', true, 'darwin'), 'Izvještaj.docx — Edited');
+    assert.strictEqual(title('Izvještaj.docx', false, 'win32'), 'Izvještaj.docx - Tekst');
+    assert.strictEqual(title('Izvještaj.docx', true, 'win32'), '*Izvještaj.docx - Tekst');
+    assert.strictEqual(title('Untitled 2', true, 'win32'), '*Untitled 2 - Tekst');
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    // one title function for every path; Mac-only window APIs guarded
+    assert.match(main, /doc\.win\.setTitle\(platformLib\.windowTitle\(\{ name: displayName\(doc\), dirty: doc\.dirty/);
+    assert.strictEqual((main.match(/\.setTitle\(/g) || []).length, 1);
+    assert.match(main, /if \(IS_MAC\) \{ \/\/ the dot in the close button[^\n]*\n\s*doc\.win\.setDocumentEdited\(doc\.dirty\);\n\s*doc\.win\.setRepresentedFilename/);
+    // saving (Save, Save As, save-all) and opening (argv, second instance, Open, Open Recent all go through openPath -> createWindow) update it
+    assert.match(main, /doc\.dirty = false;\n\s*updateTitle\(doc\);/);
+    assert.match(main, /docs\.set\(id, doc\);[\s\S]{0,900}updateTitle\(doc\);\n\s*return doc;/);
+  });
+
+  await test('main process: Windows lifecycle (AppUserModelID, quit on last window, single instance forwards files, no Mac-only binaries)', () => {
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /if \(process\.platform === 'win32'\) app\.setAppUserModelId\(require\('\.\.\/\.\.\/package\.json'\)\.bundleId\);/);
+    assert.match(main, /app\.on\('window-all-closed', \(\) => \{ if \(!SMOKE && !SMOKE_HOST && !secondary && platformLib\.quitWhenAllWindowsClosed\(process\.platform\)\) app\.quit\(\); \}\);/);
+    assert.match(main, /requestSingleInstanceLock\(SAVE_ALL \? \{ saveAllAndQuit: true, result: resultPath \} : \{ argv: process\.argv, cwd: process\.cwd\(\) \}\)/);
+    assert.match(main, /const argv = data && Array\.isArray\(data\.argv\) \? data\.argv : chromiumArgv;/);
+    // macOS-only binaries: textutil only through the converted formats (empty on Windows), /usr/bin/id only on macOS
+    assert.match(main, /if \(!IS_MAC\) \{ userNameCache = short; return short; \}\n\s*try \{\n\s*const full = require\('child_process'\)\.execFileSync\('\/usr\/bin\/id'/);
+    assert.match(main, /if \(CONVERTED\.includes\(format\)\) \{\n\s*const tmp = await textutilToDocx\(file\);/);
+    for (const bin of ['pgrep', 'ditto', 'codesign', '/Applications', 'osascript']) assert.ok(!main.includes(bin), bin + ' in main.js');
+    assert.ok(!/exec\w*\(\s*'open'/.test(main), '`open` command in main.js');
+    const build = fs.readFileSync(path.join(root, 'scripts', 'build.js'), 'utf8');
+    const winPart = build.slice(build.indexOf('async function packageWin'), build.indexOf("if (process.argv.includes('--release'))"));
+    for (const bin of ['pgrep', 'ditto', 'codesign', 'sips', 'iconutil', '/Applications', "'open'"]) assert.ok(!winPart.includes(bin), bin + ' in the Windows build path');
+    assert.ok(build.indexOf("if (process.argv.includes('--win'))") < build.indexOf("execFileSync('codesign'"), '--win returns before any codesign');
+  });
+
+  await test('spelling: Windows never downloads dictionaries (closed loopback URL); languages from UI/system and what Electron offers', () => {
+    assert.match(platformLib.NO_DICTIONARY_DOWNLOAD_URL, /^http:\/\/127\.0\.0\.1:9\//);
+    const avail = ['en-US', 'en-GB', 'hr', 'sr', 'sh', 'de', 'de-DE'];
+    assert.deepStrictEqual(platformLib.spellCheckerLanguages({ ui: 'bs', system: ['bs-Latn-BA'], available: avail }), ['hr', 'en-US']);
+    assert.deepStrictEqual(platformLib.spellCheckerLanguages({ ui: 'en', system: ['en-GB', 'hr-HR'], available: avail }), ['en-US', 'en-GB', 'hr']);
+    assert.deepStrictEqual(platformLib.spellCheckerLanguages({ ui: 'en', system: ['de-DE'], available: avail }), ['en-US', 'de-DE']);
+    assert.deepStrictEqual(platformLib.spellCheckerLanguages({ ui: 'bs', system: [], available: ['en-US', 'sh'] }), ['sh', 'en-US']);
+    assert.deepStrictEqual(platformLib.spellCheckerLanguages({ ui: 'bs', system: ['fr-FR'], available: [] }), [], 'never a code Electron does not list (it would throw)');
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    const fn = main.slice(main.indexOf('function setupSpelling'), main.indexOf('// Keep the editor fully offline'));
+    assert.ok(fn.indexOf('if (IS_MAC) return;') > 0 && fn.indexOf('if (IS_MAC) return;') < fn.indexOf('setSpellCheckerDictionaryDownloadURL(platformLib.NO_DICTIONARY_DOWNLOAD_URL)'));
+    assert.ok(fn.indexOf('setSpellCheckerDictionaryDownloadURL') < fn.indexOf('setSpellCheckerLanguages(langs)'), 'URL set before any language could start a download');
+    assert.ok(main.indexOf('blockNetwork();') < main.indexOf('setupSpelling();'));
+  });
+
+  // menu templates with stub actions; send() returns a click function that remembers its command
+  const reportItem = () => ({ id: 'reportProblem', label: 'Report a problem or request a feature…', click: () => {} });
+  const updatesItem = () => ({ id: 'checkForUpdates', label: 'Check for Updates…', click: () => {} });
+  const menuFor = (platform, lang = 'en', { report = reportItem(), updates = updatesItem() } = {}) => {
+    i18n.setLanguage(lang);
+    const send = cmd => Object.assign(() => {}, { cmd });
+    const tpl = menuTemplate({ platform, t: (k, v) => i18n.t(k, v), recent: [{ id: 'recent:0', label: 'R&D.docx', click: () => {} }],
+      spelling: true, report, updates, actions: { send, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setSpelling() {} } });
+    i18n.setLanguage('en');
+    return tpl;
+  };
+  const walk = (items, out = []) => { for (const it of items) { out.push(it); if (Array.isArray(it.submenu)) walk(it.submenu, out); } return out; };
+  const MAC_ONLY_ROLES = ['services', 'hide', 'hideOthers', 'unhide', 'front', 'zoom', 'windowMenu', 'window', 'about', 'minimize'];
+
+  await test('menu template per platform: macOS as before; Windows: Settings/Exit in File, About + Updates + Report in Help, no Mac-only roles', () => {
+    const mac = menuFor('darwin');
+    assert.deepStrictEqual(mac.map(m => m.id || m.role || m.label), ['Tekst', 'file', 'edit', 'insert', 'format', 'view', 'windowMenu', 'help']);
+    assert.deepStrictEqual(mac[0].submenu.map(i => i.id || i.role || i.type), ['about', 'checkForUpdates', 'separator', 'settings', 'separator', 'services', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']);
+    assert.strictEqual(mac[7].role, 'help');
+    assert.deepStrictEqual(mac[7].submenu.map(i => i.id), ['reportProblem']);
+    assert.ok(!walk(mac).some(i => i.id === 'quit'));
+    assert.strictEqual(walk(mac).find(i => i.id === 'recent:0').label, 'R&D.docx');
+    const win = menuFor('win32');
+    assert.deepStrictEqual(win.map(m => m.id), ['file', 'edit', 'insert', 'format', 'view', 'help']);
+    const file = win[0].submenu;
+    assert.deepStrictEqual(file.slice(-4).map(i => i.id || i.type), ['separator', 'settings', 'separator', 'quit']);
+    assert.strictEqual(file[file.length - 1].role, 'quit');
+    assert.strictEqual(file[file.length - 1].label, 'Exit');
+    assert.strictEqual(file.find(i => i.id === 'settings').accelerator, 'Ctrl+,');
+    assert.deepStrictEqual(win[5].submenu.map(i => i.id || i.type), ['about', 'checkForUpdates', 'separator', 'reportProblem']);
+    assert.strictEqual(win[5].submenu[0].label, 'About Tekst');
+    assert.strictEqual(typeof win[5].submenu[3].click, 'function');
+    assert.deepStrictEqual(menuFor('win32', 'en', { report: null, updates: null })[5].submenu.map(i => i.id), ['about']);
+    const all = walk(win);
+    assert.deepStrictEqual(all.filter(i => MAC_ONLY_ROLES.includes(i.role)).map(i => i.role), []);
+    for (const id of ['about', 'settings', 'reportProblem', 'checkForUpdates']) assert.strictEqual(all.filter(i => i.id === id).length, 1, id);
+    for (const id of ['about', 'settings', 'reportProblem', 'checkForUpdates']) assert.strictEqual(walk(mac).filter(i => i.id === id).length, 1, id);
+    assert.strictEqual(all.find(i => i.id === 'recent:0').label, 'R&&D.docx', '"&" doubled on Windows');
+    const bs = menuFor('win32', 'bs');
+    assert.strictEqual(bs[0].submenu[bs[0].submenu.length - 1].label, 'Izlaz');
+    assert.strictEqual(bs[5].label, 'Pomoć');
+    assert.strictEqual(bs[5].submenu[0].label, 'O aplikaciji Tekst');
+    // same commands on both platforms
+    const cmds = tpl => new Set(walk(tpl).filter(i => i.click && i.click.cmd).map(i => i.click.cmd));
+    assert.deepStrictEqual([...cmds(win)].sort(), [...cmds(mac)].sort());
+  });
+
+  await test('menu accelerators: no duplicates per platform; Windows redo Ctrl+Y, replace Ctrl+H, no Ctrl+Alt anywhere', () => {
+    for (const platform of ['darwin', 'win32']) {
+      const seen = new Map();
+      for (const it of walk(menuFor(platform))) {
+        if (!it.accelerator) continue;
+        const norm = it.accelerator.split('+').map(p => (/^(cmdorctrl|commandorcontrol)$/i.test(p) ? (platform === 'darwin' ? 'Cmd' : 'Ctrl') : p)).map(p => p.toLowerCase()).sort().join('+');
+        assert.ok(!seen.has(norm), `${platform}: ${it.accelerator} used by "${seen.get(norm)}" and "${it.label}"`);
+        seen.set(norm, it.label);
+        if (platform === 'win32') assert.ok(!/alt/i.test(it.accelerator), 'Ctrl+Alt is AltGr: ' + it.accelerator);
+      }
+    }
+    const win = walk(menuFor('win32'));
+    assert.strictEqual(win.find(i => i.id === 'findReplace').accelerator, 'Ctrl+H');
+    assert.strictEqual(win.find(i => i.click && i.click.cmd === 'redo').accelerator, 'Ctrl+Y');
+    const mac = walk(menuFor('darwin'));
+    assert.strictEqual(mac.find(i => i.id === 'findReplace').accelerator, 'Alt+CmdOrCtrl+F');
+    assert.strictEqual(mac.find(i => i.click && i.click.cmd === 'redo').accelerator, 'Shift+CmdOrCtrl+Z');
+  });
+
+  await test('editor shortcuts: every display-only menu accelerator is handled by the renderer key table (same key on both platforms)', () => {
+    // a menu item with registerAccelerator: false only shows its shortcut; commandForKey must produce its command
+    const toEvent = (accel, platform) => {
+      const parts = accel.split('+');
+      const key = parts.pop();
+      const m = new Set(parts.map(p => p.toLowerCase()));
+      const primary = m.has('cmdorctrl') || m.has('ctrl');
+      const e = { key: key.length === 1 ? key.toLowerCase() : key, code: /^[A-Z]$/.test(key) ? 'Key' + key : /^\d$/.test(key) ? 'Digit' + key : '',
+        metaKey: platform === 'darwin' && primary, ctrlKey: platform !== 'darwin' && primary, altKey: m.has('alt'), shiftKey: m.has('shift') };
+      return e;
+    };
+    let checked = 0;
+    for (const platform of ['darwin', 'win32']) {
+      for (const it of walk(menuFor(platform)).filter(i => i.registerAccelerator === false)) {
+        assert.strictEqual(shortcuts.commandForKey(toEvent(it.accelerator, platform), platform), it.click.cmd, `${platform} ${it.accelerator}`);
+        checked++;
+      }
+    }
+    assert.ok(checked >= 40, 'checked ' + checked);
+  });
+
+  await test('tooltip shortcuts (index.html, app.js) match the menu accelerators on macOS and Windows', () => {
+    const html = fs.readFileSync(path.join(root, 'src', 'renderer', 'index.html'), 'utf8');
+    const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'app.js'), 'utf8');
+    const pairs = [];
+    for (const m of html.matchAll(/data-cmd="(\w+)"[^>]*><\/button>\s*<span class="dk-tooltip"[^>]*><span[^>]*>[^<]*<\/span><kbd>([^<]+)<\/kbd>/g)) pairs.push([m[1], m[2]]);
+    const byId = { 'find-prev': 'findPrevious', 'find-next': 'findNext', 'find-toggle-replace': 'findReplace', 'zoom-out': 'zoomOut', 'zoom-in': 'zoomIn', 'zoom-value': 'zoomReset' };
+    for (const m of html.matchAll(/id="([\w-]+)"[^>]*>(?:<\/button>)?<span class="dk-tooltip"[^>]*><span[^>]*>[^<]*<\/span><kbd>([^<]+)<\/kbd>/g)) if (byId[m[1]]) pairs.push([byId[m[1]], m[2]]);
+    for (const m of app.matchAll(/id: 'btn-(\w+)'[^}\n]*?kbd: '([^']+)'/g)) pairs.push([{ pagebreak: 'pageBreak' }[m[1]] || m[1], m[2]]);
+    assert.ok(pairs.length >= 12, 'found ' + pairs.length + ' ' + JSON.stringify(pairs));
+    let checked = 0;
+    for (const platform of ['darwin', 'win32']) {
+      const items = walk(menuFor(platform));
+      for (const [cmd, kbd] of pairs) {
+        const item = items.find(i => (i.click && i.click.cmd === cmd) || i.id === cmd) || (cmd === 'new' && items.find(i => i.id === 'new')) || (cmd === 'open' && items.find(i => i.id === 'open'));
+        assert.ok(item, cmd);
+        // zoom in: the tooltip shows ⌘+ / Ctrl++, the menu ⌘= / Ctrl+=; the key table takes both (tested above)
+        const norm = l => (cmd === 'zoomIn' ? l.replace(/=$/, '+') : l);
+        assert.strictEqual(norm(shortcuts.label(kbd, platform)), norm(shortcuts.acceleratorLabel(item.accelerator, platform)), `${platform} ${cmd}: tooltip ${kbd}`);
+        checked++;
+      }
+    }
+    assert.ok(checked >= 26, 'checked ' + checked);
+    // the renderer relabels every <kbd> through shortcuts.label with the platform from the preload
+    assert.match(app, /const PLATFORM = api\.platform \|\| 'darwin';/);
+    assert.match(fs.readFileSync(path.join(root, 'src', 'main', 'preload.js'), 'utf8'), /platform: process\.platform,/);
+    assert.match(app, /const shortcutFor = e => shortcuts\.commandForKey\(e, PLATFORM\);/);
+  });
+
+  await test('Open Recent on Windows: drive paths, case-insensitive, %TEMP% skipped', () => {
+    const r = require('../src/main/recent');
+    const win = { tmpDirs: ['C:\\Users\\Ana\\AppData\\Local\\Temp'], platform: 'win32' };
+    assert.deepStrictEqual(r.addRecent([], 'C:\\Users\\Ana\\Documents\\Izvještaj.docx', win), ['C:\\Users\\Ana\\Documents\\Izvještaj.docx']);
+    assert.deepStrictEqual(r.addRecent(['c:\\users\\ana\\documents\\izvještaj.docx', 'D:\\b.docx'], 'C:\\Users\\Ana\\Documents\\Izvještaj.docx', win), ['C:\\Users\\Ana\\Documents\\Izvještaj.docx', 'D:\\b.docx']);
+    for (const bad of ['C:\\Users\\Ana\\AppData\\Local\\Temp\\x.docx', 'c:\\users\\ana\\appdata\\local\\temp\\Outlook\\y.docx', 'D:\\w\\tekst-smoke-1\\s.docx'])
+      assert.deepStrictEqual(r.addRecent([], bad, win), [], bad);
+    assert.deepStrictEqual(r.removeRecent(['C:\\A.docx', 'D:\\b.docx'], 'c:\\a.DOCX', 'win32'), ['D:\\b.docx']);
+  });
+
+  await test('Windows icon: build/icon.ico has 16…256 px entries and is what make-icon.js draws', () => {
+    const ico = fs.readFileSync(path.join(root, 'build', 'icon.ico'));
+    assert.strictEqual(ico.readUInt16LE(2), 1);
+    const n = ico.readUInt16LE(4);
+    assert.deepStrictEqual(Array.from({ length: n }, (_, i) => ico[6 + i * 16] || 256), [16, 24, 32, 48, 64, 128, 256]);
+    assert.strictEqual(ico.readUInt32BE(ico.readUInt32LE(6 + 6 * 16 + 12)), 0x89504e47, '256 px entry is PNG');
+    assert.ok(Buffer.compare(require('../scripts/make-icon').ico(), ico) === 0, 'npm run icon:win regenerates it byte for byte');
+  });
+
+  await test('Windows installer config: per user, folder "Tekst", InstallLocation, "Open with" for .docx only (never the default handler)', () => {
+    const { config, WIN_FILE_TYPES } = require('../scripts/installer-win');
+    const pkg = require('../package.json');
+    assert.strictEqual(pkg.devDependencies['electron-builder'], '26.18.1', 'pinned');
+    const c = config({ root, pkg, outDir: path.join(tmp, 'inst') });
+    assert.strictEqual(c.appId, pkg.bundleId);
+    assert.strictEqual(c.productName, 'Tekst');
+    assert.strictEqual(c.nsis.oneClick, true);
+    assert.strictEqual(c.nsis.perMachine, false);
+    assert.strictEqual(c.nsis.allowElevation, false);
+    assert.strictEqual(c.nsis.createStartMenuShortcut, true);
+    assert.strictEqual(c.nsis.deleteAppDataOnUninstall, false);
+    assert.strictEqual(c.nsis.packElevateHelper, false);
+    assert.strictEqual(c.win.signAndEditExecutable, false);
+    assert.strictEqual(c.nsis.artifactName, 'Tekst-${version}-win-x64-setup.${ext}'.replace('${version}', pkg.version));
+    assert.ok(!c.fileAssociations, 'electron-builder fileAssociations would make Tekst the default handler');
+    assert.deepStrictEqual(WIN_FILE_TYPES.map(f => f.ext), ['docx']);
+    const nsh = fs.readFileSync(c.nsis.include, 'utf8');
+    const code = nsh.split('\n').filter(l => !l.trim().startsWith(';')).join('\n');
+    assert.match(code, /!insertmacro TekstType "docx" /);
+    assert.match(code, /!insertmacro TekstUntype "docx"/);
+    for (const ext of ['doc', 'rtf', 'odt']) assert.ok(!new RegExp(`"${ext}"|\\.${ext}\\b`).test(code), ext + ' registered');
+    assert.match(code, /\.\$\{EXT\}\\OpenWithProgids" "Tekst\.\$\{EXT\}" ""/);
+    assert.ok(!/WriteRegStr SHCTX "Software\\Classes\\\.\$\{EXT\}" ""/.test(code), 'never writes the .ext default value');
+    assert.ok(!/DeleteRegKey[^\n]*Classes\\\.\$\{EXT\}/.test(code), 'never deletes a .ext key');
+    assert.match(code, /WriteRegStr SHCTX "\$\{UNINSTALL_REGISTRY_KEY\}" "InstallLocation" "\$INSTDIR"/);
+    assert.match(code, /!macro customInit[\s\S]*\$\{If\} \$R2 == "\$\{APP_FILENAME\}"[\s\S]*StrCpy \$INSTDIR "\$R1\\\$\{PRODUCT_FILENAME\}"/);
+  });
+
+  await test('update module on Windows: Help > Check for Updates…, installer path wired with Tekst\'s save-all', () => {
+    const upd = fs.readFileSync(path.join(root, 'src', 'main', 'generated', 'update-main.js'), 'utf8');
+    assert.match(upd, /res\.auto\.kind === 'installer'\) return platform === 'win32'/);
+    assert.match(upd, /winInstaller\.launch\(file\)/);
+    assert.match(upd, /core\.saveForRestart\(\{ saveAll: \(\) => opts\.saveAll\(\), isDirty: /, 'the installer path saves (and re-checks) like macOS');
+    const wi = require('../src/main/generated/win-installer.js');
+    assert.throws(() => wi.launch('C:\\x\\Tekst-9.9.9-win-x64-setup.exe', { platform: 'darwin', spawn: () => { throw new Error('must not run'); } }), /only runs on Windows/);
+    let spawned = null;
+    wi.launch('/abs/Tekst-9.9.9-win-x64-setup.exe', { platform: 'win32', spawn: (f, a, o) => { spawned = { f, a, o }; return { unref() {} }; } });
+    assert.deepStrictEqual([spawned.f, spawned.a, spawned.o.detached, spawned.o.shell], ['/abs/Tekst-9.9.9-win-x64-setup.exe', [], true, false]);
+    // the setup.exe name the update server serves for win32 matches what installer-win.js builds
+    const { config } = require('../scripts/installer-win');
+    assert.match(config({ root, pkg: { ...require('../package.json'), version: '9.9.9' }, outDir: tmp }).nsis.artifactName, /^Tekst-9\.9\.9-win-x64-setup\.\$\{ext\}$/);
+  });
+
+  await test('update: Windows check against the local stub (no real server): installer kind, Tekst-<v>-win-x64-setup.exe', async () => {
+    const gen = p => require(path.join(root, 'src', 'main', 'generated', p));
+    const core = gen('update-core.js'), server = gen('support-server.js'), stubs = gen('update-stub-server.js');
+    const version = require('../package.json').version;
+    const stub = await stubs.start({ latest: '99.0.0' });
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const r = core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tekst', version, platform: 'win32', arch: 'x64' }, env), undefined, { timeoutMs: 5000 }), { app: 'tekst', current: version, platform: 'win32' }, env);
+      assert.strictEqual(r.update, true);
+      assert.strictEqual(r.auto.kind, 'installer');
+      assert.match(r.download, /Tekst-99\.0\.0-win-x64-setup\.exe$/);
+    } finally { await stub.close(); }
+  });
+
+  await test('built Windows app (when present): PE x64 exe with icon + version info, app.asar with bundle + generated files, legal files, zip, setup', async () => {
+    if (!fs.existsSync(path.join(winDir, 'Tekst.exe'))) { console.log('     (no dist/Tekst-win32-x64: run npm run build:win)'); return; }
+    const exePath = path.join(winDir, 'Tekst.exe');
+    const head = Buffer.alloc(4096);
+    const fd = fs.openSync(exePath, 'r'); fs.readSync(fd, head, 0, 4096, 0); fs.closeSync(fd);
+    const pe = head.readUInt32LE(0x3c);
+    assert.strictEqual(head.toString('latin1', 0, 2), 'MZ');
+    assert.strictEqual(head.toString('latin1', pe, pe + 4), 'PE\0\0');
+    assert.strictEqual(head.readUInt16LE(pe + 4), 0x8664, 'x64');
+    assert.strictEqual(head.readUInt16LE(pe + 24), 0x20b, 'PE32+');
+    assert.strictEqual(head.readUInt16LE(pe + 24 + 68), 2, 'GUI subsystem');
+    const res = path.join(winDir, 'resources');
+    for (const f of ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'SOURCE.txt', 'LICENSE.electron.txt', 'LICENSES.chromium.html']) assert.ok(fs.statSync(path.join(res, f)).size > 500, f);
+    assert.ok(!fs.existsSync(path.join(winDir, 'LICENSE')), 'Electron\'s LICENSE moved into resources');
+    assert.ok(!fs.existsSync(path.join(res, 'elevate.exe')), 'the installer build did not add elevate.exe');
+    const noticesText = fs.readFileSync(path.join(res, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
+    assert.match(noticesText, /"resources" folder next to Tekst\.exe/);
+    assert.match(noticesText, /^superdoc 1\.47\.2\nLicence: AGPL-3\.0/m);
+    assert.ok(!/docx-engine/i.test(noticesText));
+    assert.match(fs.readFileSync(path.join(res, 'build-number.txt'), 'utf8'), /^\d{12}\n$/);
+    // app.asar: the renderer bundle, the generated shared files, the main process; no sources/tests/build files
+    const asar = require('@electron/asar');
+    const files = asar.listPackage(path.join(res, 'app.asar')).map(f => f.replace(/\\/g, '/'));
+    for (const f of ['/package.json', '/src/main/main.js', '/src/main/menu.js', '/src/main/platform.js', '/src/shared/shortcuts.js', '/src/renderer/index.html', '/src/renderer/build/app.js', '/src/renderer/build/app.css',
+      '/src/renderer/generated/tokens.css', '/src/renderer/generated/icons.js', '/src/renderer/generated/about.html', '/src/renderer/generated/support.html', '/src/renderer/generated/update.html',
+      '/src/main/generated/about-main.js', '/src/main/generated/support-main.js', '/src/main/generated/update-main.js', '/src/main/generated/win-installer.js', '/src/i18n/bs.json']) assert.ok(files.includes(f), 'app.asar lacks ' + f);
+    for (const f of files) assert.ok(!/^\/(src\/renderer\/src|test|scripts|build|docs|dist)\//.test(f) && f !== '/sample.docx' && f !== '/README.md', 'app.asar ships ' + f);
+    for (const f of ['tokens.css', 'components.css', 'icons.js', 'toolbar.js']) {
+      assert.ok(asar.extractFile(path.join(res, 'app.asar'), 'src/renderer/generated/' + f).equals(fs.readFileSync(path.join(root, '..', 'dokumenti-ui', f.endsWith('.js') && f !== 'toolbar.js' ? 'icons/' + f : f))), f + ' matches dokumenti-ui');
+    }
+    const bundledApp = asar.extractFile(path.join(res, 'app.asar'), 'src/renderer/build/app.js').toString('utf8');
+    assert.ok(bundledApp.includes('Ctrl+Y') && bundledApp.includes('Ctrl+H'), 'Windows shortcut table bundled into the renderer');
+    const notices = require('../../dokumenti-ui/scripts/notices');
+    const entries = [...noticesText.matchAll(/^={78}\n(\S+) (\S+)\nLicence:/gm)].map(m => ({ name: m[1], version: m[2] }));
+    notices.verifyPackaged(winDir, entries, root);
+    // version resource + icon, read back with resedit (what @electron/packager wrote them with)
+    const R = await import(require.resolve('resedit', { paths: [require.resolve('@electron/packager', { paths: [root] })] }));
+    const exe = R.NtExecutable.from(fs.readFileSync(exePath), { ignoreCert: true });
+    const rsrc = R.NtExecutableResource.from(exe);
+    const vi = R.Resource.VersionInfo.fromEntries(rsrc.entries)[0];
+    const strings = vi.getStringValues(vi.getAllLanguagesForStringValues()[0]);
+    const pkg = require('../package.json');
+    assert.strictEqual(strings.ProductName, 'Tekst');
+    assert.strictEqual(strings.CompanyName, 'OMNITASK d.o.o. Sarajevo');
+    assert.strictEqual(strings.ProductVersion, pkg.version);
+    assert.strictEqual(strings.FileVersion, pkg.version + '.0');
+    assert.strictEqual(strings.LegalCopyright, pkg.copyright);
+    assert.strictEqual(strings.OriginalFilename, 'Tekst.exe');
+    const groups = R.Resource.IconGroupEntry.fromEntries(rsrc.entries);
+    assert.strictEqual(groups.length, 1);
+    assert.deepStrictEqual(groups[0].icons.map(i => i.width || 256), [16, 24, 32, 48, 64, 128, 256]);
+    if (fs.existsSync(winZip)) {
+      const JSZip = require('jszip');
+      const zip = await JSZip.loadAsync(fs.readFileSync(winZip), { checkCRC32: true });
+      const names = Object.values(zip.files).filter(f => !f.dir).map(f => f.name);
+      const count = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? count(path.join(d, e.name)) : 1), 0);
+      assert.strictEqual(names.length, count(winDir));
+      for (const f of ['Tekst/Tekst.exe', 'Tekst/resources/app.asar', 'Tekst/resources/THIRD-PARTY-NOTICES.txt', 'Tekst/resources/build-number.txt']) assert.ok(names.includes(f), f);
+      const zExe = await zip.file('Tekst/Tekst.exe').async('nodebuffer');
+      assert.ok(zExe.equals(fs.readFileSync(exePath)), 'Tekst.exe in the zip is byte-identical (CRC checked)');
+      const zAsar = await zip.file('Tekst/resources/app.asar').async('nodebuffer');
+      assert.ok(zAsar.equals(fs.readFileSync(path.join(res, 'app.asar'))));
+    }
+    if (fs.existsSync(winSetup)) {
+      const s = Buffer.alloc(4096);
+      const sfd = fs.openSync(winSetup, 'r'); fs.readSync(sfd, s, 0, 4096, 0); fs.closeSync(sfd);
+      assert.strictEqual(s.toString('latin1', 0, 2), 'MZ');
+      assert.strictEqual(s.toString('latin1', s.readUInt32LE(0x3c), s.readUInt32LE(0x3c) + 4), 'PE\0\0');
+      assert.ok(fs.statSync(winSetup).size > 50 * 1048576, 'setup contains the app');
+      assert.ok(fs.statSync(winSetup).mtimeMs >= fs.statSync(path.join(res, 'app.asar')).mtimeMs - 1000, 'setup built from the current package');
+    }
+  });
+
+  await test('paper: defaultPaper(countryCode) is Letter in the Letter countries, A4 elsewhere and when unknown', () => {
+    const { defaultPaper, countryOfLocale, LETTER_COUNTRIES } = require('../src/shared/paper');
+    for (const cc of ['US', 'us', 'CA', 'MX', 'PH', 'CL', 'CO', 'VE', 'CR', 'GT', 'PA', 'DO', 'PR', ' us ']) assert.strictEqual(defaultPaper(cc), 'letter', cc);
+    for (const cc of ['BA', 'ba', 'HR', 'RS', 'DE', 'GB', 'FR', 'AU', 'IN', 'BR', 'AR', 'JP', '', null, undefined, 'USA', 'en-US']) assert.strictEqual(defaultPaper(cc), 'a4', String(cc));
+    assert.ok(LETTER_COUNTRIES.size < 20, 'small documented list');
+    assert.strictEqual(countryOfLocale('bs-BA'), 'BA');
+    assert.strictEqual(countryOfLocale('en_US'), 'US');
+    assert.strictEqual(countryOfLocale('zh-Hans-CN'), 'CN');
+    assert.strictEqual(countryOfLocale('sr-Latn-RS'), 'RS');
+    assert.strictEqual(countryOfLocale('en'), '');
+    assert.strictEqual(countryOfLocale(''), '');
+  });
+
+  await test('paper: setPageSize sets w:pgSz in every sectPr and keeps the margins', () => {
+    const { setPageSize } = require('../src/shared/paper');
+    const mar = '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>';
+    const xml = `<w:document><w:body><w:p><w:pPr><w:sectPr><w:pgSz w:w="12240" w:h="15840" w:orient="portrait"/>${mar}</w:sectPr></w:pPr></w:p><w:sectPr w:rsidR="1"><w:pgSz w:w="12240" w:h="15840"/>${mar}<w:cols w:space="720"/></w:sectPr></w:body></w:document>`;
+    const a4 = setPageSize(xml, 'a4');
+    assert.strictEqual((a4.match(/<w:pgSz w:w="11906" w:h="16838"\/>/g) || []).length, 2);
+    assert.ok(!a4.includes('12240'));
+    assert.strictEqual(a4.split(mar).length - 1, 2, 'margins unchanged');
+    assert.ok(a4.includes('<w:sectPr w:rsidR="1"><w:pgSz w:w="11906" w:h="16838"/>' + mar + '<w:cols w:space="720"/></w:sectPr>'));
+    assert.ok(setPageSize(`<w:body><w:sectPr>${mar}</w:sectPr></w:body>`, 'letter').includes('<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>' + mar));
+    assert.ok(setPageSize('<w:body><w:sectPr/></w:body>', 'a4').includes('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>'));
+    assert.ok(setPageSize('<w:body><w:p/></w:body>', 'a4').includes('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body>'));
+    assert.throws(() => setPageSize(xml, 'a5'));
+  });
+
+  await test('paper: new-document .docx from SuperDoc 1.47.2\'s blank template has pgSz A4 for BA and Letter for US', async () => {
+    // the same steps as sd1.js blankDocument(defaultPaper(country)), on the template SuperDoc ships (BlankDOCX)
+    const JSZip = require('jszip');
+    const { defaultPaper, setPageSize } = require('../src/shared/paper');
+    const chunks = path.join(root, 'node_modules', 'superdoc', 'dist', 'chunks');
+    const file = fs.readdirSync(chunks).find(f => /^blank-docx-.*\.es\.js$/.test(f));
+    assert.ok(file, 'SuperDoc blank-docx chunk');
+    const b64 = fs.readFileSync(path.join(chunks, file), 'utf8').match(/base64,([A-Za-z0-9+/=]+)/)[1];
+    const tpl = await JSZip.loadAsync(Buffer.from(b64, 'base64'));
+    const original = await tpl.file('word/document.xml').async('string');
+    assert.ok(/<w:pgSz w:w="12240" w:h="15840"\/>/.test(original), 'SuperDoc\'s own blank is US Letter (the bug)');
+    const marOf = x => (x.match(/<w:pgMar [^>]*\/>/) || [])[0];
+    for (const [cc, w, h] of [['BA', 11906, 16838], ['US', 12240, 15840], ['DE', 11906, 16838], ['CA', 12240, 15840]]) {
+      const zip = await JSZip.loadAsync(Buffer.from(b64, 'base64'));
+      zip.file('word/document.xml', setPageSize(original, defaultPaper(cc)));
+      const out = path.join(tmp, `new-${cc}.docx`);
+      fs.writeFileSync(out, await zip.generateAsync({ type: 'nodebuffer' }));
+      const { read } = await readDocx(out);
+      const xml = await read('word/document.xml');
+      const sz = xml.match(/<w:pgSz [^>]*\/>/g);
+      assert.deepStrictEqual(sz, [`<w:pgSz w:w="${w}" w:h="${h}"/>`], cc);
+      assert.strictEqual(marOf(xml), marOf(original), cc + ' margins unchanged');
+    }
+  });
+
+  await test('save error: localised detail by error code, file name only, en/bs', () => {
+    const { saveErrorKey, saveErrorDetail, SAVE_ERROR_KEYS } = require('../src/main/save-error');
+    const err = (code, msg) => Object.assign(new Error(msg || code + ': x'), code ? { code } : {});
+    const raw = err('EPERM', "EPERM: operation not permitted, rename 'C:\\Users\\a\\Documents\\.Report.docx.tekst-1.tmp' -> 'C:\\Users\\a\\Documents\\Report.docx'");
+    for (const [code, key] of [['EACCES', 'permission'], ['EPERM', 'permission'], ['EROFS', 'permission'], ['EBUSY', 'busy'], ['ETXTBSY', 'busy'],
+      ['ENOSPC', 'full'], ['ENOENT', 'missing'], ['EIO', 'generic'], [undefined, 'generic']]) assert.strictEqual(saveErrorKey(err(code)), 'dialog.saveError.' + key, String(code));
+    assert.strictEqual(saveErrorKey(null), 'dialog.saveError.generic');
+    for (const lang of ['en', 'bs']) {
+      i18n.setLanguage(lang);
+      for (const k of SAVE_ERROR_KEYS) assert.ok(i18n.DICTIONARIES[lang][k], lang + ' ' + k);
+      const d = saveErrorDetail(raw, 'Report.docx', i18n.t);
+      assert.ok(d.includes('Report.docx'), d);
+      assert.ok(!/EPERM|rename|Users|\\|tekst-1\.tmp|\{name\}/.test(d), d);
+      for (const c of ['EACCES', 'EBUSY', 'ENOSPC', 'ENOENT', 'EIO']) {
+        const s = saveErrorDetail(err(c), 'Report.docx', i18n.t);
+        assert.ok(s.length > 10 && !s.includes(c) && !s.includes('{name}'), lang + ' ' + c + ': ' + s);
+      }
+    }
+    i18n.setLanguage('bs');
+    assert.ok(saveErrorDetail(err('EBUSY'), 'a.docx', i18n.t).includes('drugom programu'));
+    assert.ok(saveErrorDetail(err('ENOSPC'), 'a.docx', i18n.t).startsWith('Disk je pun'));
+    i18n.setLanguage('en');
+    assert.ok(saveErrorDetail(err('EROFS'), 'a.docx', i18n.t).includes('read-only'));
   });
 
   fs.rmSync(tmp, { recursive: true, force: true });

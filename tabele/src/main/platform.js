@@ -37,4 +37,24 @@ const quitWhenAllWindowsClosed = platform => !isMac(platform);
 /** Native menu labels: on Windows/Linux "&" marks the mnemonic letter, so a literal "&" must be doubled. */
 const menuLabel = (label, platform) => (isMac(platform) || typeof label !== 'string' ? label : label.replace(/&/g, '&&'));
 
-module.exports = { isMac, argValue, argvFiles, quitWhenAllWindowsClosed, menuLabel };
+/**
+ * A document's name: the file name, or the localised "Untitled" ("Untitled 2", … for later ones).
+ *   { filePath, untitledN, untitledLabel, platform }
+ */
+function docDisplayName({ filePath, untitledN = 0, untitledLabel, platform = process.platform }) {
+  if (filePath) return pathFor(platform).basename(filePath);
+  return untitledLabel + (untitledN > 1 ? ' ' + untitledN : '');
+}
+
+/**
+ * The document window's native title. macOS: "book.xlsx", "book.xlsx — Edited" (the close button's dot and the
+ * proxy icon come from setDocumentEdited / setRepresentedFilename). Windows/Linux convention: "book.xlsx - Tabele",
+ * "*book.xlsx - Tabele" with unsaved changes (as Notepad, Paint).
+ *   { name (docDisplayName), dirty, editedLabel (t('window.edited')), appName, platform }
+ */
+function windowTitle({ name, dirty, editedLabel, appName = 'Tabele', platform = process.platform }) {
+  if (isMac(platform)) return name + (dirty ? ' — ' + editedLabel : '');
+  return (dirty ? '*' : '') + name + ' - ' + appName;
+}
+
+module.exports = { isMac, argValue, argvFiles, quitWhenAllWindowsClosed, menuLabel, docDisplayName, windowTitle };

@@ -220,6 +220,30 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.equal(c.getValue(0, 1, 0), 'Äpfel');
     assert.equal(c.getValue(0, 2, 1), 4);
     assert.equal(c.canSaveInPlace, false);
+    assert.deepEqual(c.sheetNames(), ['Sheet1']);
+  });
+
+  await test('CSV/TSV sheet name: the localised default of a new workbook ("List1" in Bosnian), not SheetJS\'s "Sheet1"', async () => {
+    const csv = path.join(tmp, 'names.csv');
+    fs.writeFileSync(csv, 'a,b\n1,2\n');
+    const tsv = path.join(tmp, 'names.tsv');
+    fs.writeFileSync(tsv, 'a\tb\n1\t2\n');
+    i18n.setLanguage('bs');
+    const base = i18n.t('sheet.defaultBase');
+    i18n.setLanguage('en');
+    assert.equal(base, 'List');
+    assert.deepEqual(Book.create({ sheetBase: base }).sheetNames(), ['List1']);
+    const c = await Book.open(csv, { sheetBase: base });
+    assert.deepEqual(c.sheetNames(), ['List1']);
+    assert.equal(c.getValue(0, 1, 1), 2);
+    assert.deepEqual((await Book.open(tsv, { sheetBase: base })).sheetNames(), ['List1']);
+    assert.deepEqual((await Book.open(csv, { sheetBase: 'Sheet' })).sheetNames(), ['Sheet1']);
+    // an .xlsx keeps its own sheet names
+    const x = path.join(tmp, 'names.xlsx');
+    await c.save(x);
+    assert.deepEqual((await Book.open(x, { sheetBase: 'Sheet' })).sheetNames(), ['List1']);
+    // main.js opens every file with the UI language's stem
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8'), /Book\.open\(file, \{ sheetBase: t\('sheet\.defaultBase'\) \}\)/);
   });
 
   await test('50,000-row sheet loads and recalculates', async () => {
@@ -1684,9 +1708,13 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.match(main, /settings: \{ get: \(\) => settings\.get\('updates'\), set: u => settings\.set\('updates', u\) \}/);
     assert.match(main, /saveAll: \(\) => saveAll\(\),/, 'installs reuse the --save-all-and-quit saving');
     assert.match(main, /prepareQuit: \(\) => \{ quitting = true; for \(const d of docs\.values\(\)\) d\.forceClose = true; \}/);
+    // an edit made after the save (also an open cell editor) is caught right before the restart
+    assert.match(main, /isDirty: \(\) => anyDirty\(\),/);
+    assert.match(main, /async function anyDirty\(\) \{\s*for \(const doc of \[\.\.\.docs\.values\(\)\]\) \{\s*if \(doc\.win\.isDestroyed\(\)\) continue;\s*await commitRendererEdit\(doc\);\s*if \(doc\.book\.dirty\) return true;/);
     assert.match(main, /updates: updater\.menuItem\(\),/);
     assert.match(main, /updater\.refresh\(\)/);
-    assert.ok(main.indexOf('updater.afterLaunch()') > main.indexOf('if (SMOKE) return runSmoke(files);'), 'no update checks in smoke mode');
+    assert.ok(main.indexOf('updater.afterLaunch(docWindow)') > main.indexOf('if (SMOKE) return runSmoke(files);'), 'no update checks in smoke mode');
+    assert.match(main, /support\.afterLaunch\(docWindow\);/, 'automatic prompts open over the focused or first document window');
     assert.match(main, /require\('\.\/generated\/update-smoke'\)\(updater/);
     assert.match(main, /async function updateSettingsCheck\(/);
     assert.match(read('src', 'main', 'settings.js'), /updates: \{\s*default: \(\) => sanitizeUpdates\(null\)/);
@@ -1795,6 +1823,43 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.equal(platformLib.quitWhenAllWindowsClosed('win32'), true);
     assert.equal(platformLib.menuLabel('Merge & centre', 'win32'), 'Merge && centre');
     assert.equal(platformLib.menuLabel('Merge & centre', 'darwin'), 'Merge & centre');
+  });
+
+  await test('window title: macOS "book.xlsx — Edited" unchanged; Windows "*book.xlsx - Tabele"; untitled localised', () => {
+    const title = (platform, filePath, dirty, lang = 'en', untitledN = 1) => {
+      i18n.setLanguage(lang);
+      const name = platformLib.docDisplayName({ filePath, untitledN, untitledLabel: i18n.t('doc.untitled'), platform });
+      const r = platformLib.windowTitle({ name, dirty, editedLabel: i18n.t('window.edited'), appName: 'Tabele', platform });
+      i18n.setLanguage('en');
+      return r;
+    };
+    // macOS: exactly as before (setDocumentEdited / setRepresentedFilename add the dot and the proxy icon)
+    assert.equal(title('darwin', '/Users/ana/Budžet 2026.xlsx', false), 'Budžet 2026.xlsx');
+    assert.equal(title('darwin', '/Users/ana/Budžet 2026.xlsx', true), 'Budžet 2026.xlsx — Edited');
+    assert.equal(title('darwin', '/Users/ana/a.csv', true, 'bs'), 'a.csv — Izmijenjeno');
+    assert.equal(title('darwin', null, false), 'Untitled');
+    assert.equal(title('darwin', null, true, 'bs', 3), 'Bez naslova 3 — Izmijenjeno');
+    // Windows: "<file> - Tabele", a leading "*" for unsaved changes, Windows paths (argv, second instance, Save As)
+    assert.equal(title('win32', 'C:\\Users\\Ana\\Documents\\book.xlsx', false), 'book.xlsx - Tabele');
+    assert.equal(title('win32', 'C:\\Users\\Ana\\Documents\\book.xlsx', true), '*book.xlsx - Tabele');
+    assert.equal(title('win32', 'D:\\data\\test1.xlsx', false, 'bs'), 'test1.xlsx - Tabele');
+    assert.equal(title('win32', null, false, 'bs'), 'Bez naslova - Tabele');
+    assert.equal(title('win32', null, true, 'en', 2), '*Untitled 2 - Tabele');
+    assert.equal(title('linux', '/home/ana/a.tsv', true), '*a.tsv - Tabele');
+    // main.js: one title function for every path that sets the document's file, and index.html's <title> never wins
+    const mainSrc = fs.readFileSync(path.join(appRoot, 'src', 'main', 'main.js'), 'utf8');
+    assert.match(mainSrc, /win\.on\('page-title-updated', e => e\.preventDefault\(\)\)/);
+    assert.equal((mainSrc.match(/doc\.win\.setTitle\(|\.win\.setTitle\(/g) || []).length, 1, 'document titles are set only in updateTitle');
+    assert.match(mainSrc, /doc\.win\.setTitle\(platform\.windowTitle\(/);
+    assert.match(mainSrc, /return platform\.docDisplayName\(/);
+    // createWindow (new, open in a new window), openPath's reuse of an untitled window (argv, second instance, Open,
+    // Open Recent, drop), saveDoc (Save / Save As), saveAll, language change, every mutating command
+    const fnBody = name => { const i = mainSrc.indexOf(name); assert.ok(i >= 0, name); return mainSrc.slice(i, mainSrc.indexOf('\n}\n', i)); };
+    assert.match(fnBody('function createWindow('), /updateTitle\(doc\)/);
+    assert.match(fnBody('async function openPath('), /reuse\.book = book;[\s\S]*updateTitle\(reuse\)[\s\S]*return createWindow\(book\)/);
+    assert.match(fnBody('async function saveAll('), /updateTitle\(doc\)/);
+    for (const caller of ['async function openDialog(', 'async function openRecent(']) assert.match(fnBody(caller), /openPath\(/);
+    assert.match(mainSrc, /app\.on\('second-instance'[\s\S]{0,600}openPath\(f\)/);
   });
 
   // menu templates with stub actions; send() returns a click function that remembers its command
@@ -1925,6 +1990,21 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.match(nsh, /\.\$\{EXT\}\\OpenWithProgids" "Tabele\.\$\{EXT\}" ""/);
     assert.ok(!/WriteRegStr SHCTX "Software\\Classes\\\.\$\{EXT\}" ""/.test(nsh), 'never writes the .ext default value');
     assert.ok(!/DeleteRegKey[^\n]*Classes\\\.\$\{EXT\}/.test(nsh), 'never deletes a .ext key');
+    // uninstall entry: InstallLocation (electron-builder writes DisplayIcon, Publisher = CompanyName, DisplayVersion)
+    assert.match(nsh, /WriteRegStr SHCTX "\$\{UNINSTALL_REGISTRY_KEY\}" "InstallLocation" "\$INSTDIR"/);
+    assert.equal(pkg.author, 'OMNITASK d.o.o. Sarajevo', 'electron-builder\'s Publisher (COMPANY_NAME) comes from package.json author');
+    const tpl = fs.readFileSync(path.join(appRoot, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'include', 'installer.nsh'), 'utf8');
+    for (const v of ['DisplayVersion', 'DisplayIcon', 'Publisher']) assert.match(tpl, new RegExp(`WriteRegStr SHELL_CONTEXT "\\$\\{UNINSTALL_REGISTRY_KEY\\}" "${v}"`), v);
+    assert.ok(!/UNINSTALL_REGISTRY_KEY\}"? InstallLocation/.test(tpl), 'electron-builder still leaves InstallLocation out of the uninstall entry');
+    // install folder "Tabele" for new installs only: an existing (lowercase "tabele") install or /D=… is kept
+    const init = nsh.slice(nsh.indexOf('!macro customInit'), nsh.indexOf('!macroend', nsh.indexOf('!macro customInit')));
+    assert.match(init, /ReadRegStr \$0 HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/);
+    assert.match(init, /\$\{If\} \$0 == ""\n\s+\$\{AndIf\} \$1 == ""\n\s+\$\{AndIf\} \$2 S== "\$\{APP_FILENAME\}"/);
+    assert.match(init, /StrCpy \$INSTDIR "\$2\\\$\{PRODUCT_NAME\}"/);
+    const multiUser = fs.readFileSync(path.join(appRoot, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'multiUser.nsh'), 'utf8');
+    assert.match(multiUser, /ReadRegStr \$perUserInstallationFolder HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/, 'upgrades reuse the recorded folder');
+    const installerNsi = fs.readFileSync(path.join(appRoot, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'installer.nsi'), 'utf8');
+    assert.ok(installerNsi.indexOf('!insertmacro initMultiUser') < installerNsi.indexOf('!insertmacro customInit'), 'customInit runs after initMultiUser set $INSTDIR');
   });
 
   await test('built Windows app (when present): PE x64 exe with icon + version info, app.asar, legal files, zip', async () => {
@@ -1974,6 +2054,42 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
       for (const f of ['Tabele/Tabele.exe', 'Tabele/resources/app.asar', 'Tabele/resources/THIRD-PARTY-NOTICES.txt']) assert.ok(names.includes(f), f);
       assert.equal(dir.files.find(f => f.path === 'Tabele/Tabele.exe').uncompressedSize, fs.statSync(exePath).size);
     }
+  });
+
+  await test('save error: localised detail by error code, file name only, en/bs', () => {
+    const { saveErrorKey, saveErrorDetail, SAVE_ERROR_KEYS } = require('../src/core/saveerror');
+    const err = (code, msg) => Object.assign(new Error(msg || code + ': x'), code ? { code } : {});
+    const raw = err('EPERM', "EPERM: operation not permitted, rename 'C:\\Users\\a\\Documents\\.Book.xlsx.tabele-tmp' -> 'C:\\Users\\a\\Documents\\Book.xlsx'");
+    for (const [code, key] of [['EACCES', 'permission'], ['EPERM', 'permission'], ['EROFS', 'permission'], ['EBUSY', 'busy'], ['ETXTBSY', 'busy'],
+      ['ENOSPC', 'full'], ['ENOENT', 'missing'], ['EIO', 'generic'], [undefined, 'generic']]) assert.equal(saveErrorKey(err(code)), 'dialog.saveError.' + key, String(code));
+    assert.equal(saveErrorKey(null), 'dialog.saveError.generic');
+    for (const lang of ['en', 'bs']) {
+      const strings = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', lang + '.json'), 'utf8'));
+      i18n.setLanguage(lang);
+      for (const k of SAVE_ERROR_KEYS) assert.ok(strings[k], lang + ' ' + k);
+      const d = saveErrorDetail(raw, 'Book.xlsx', i18n.t);
+      assert.ok(d.includes('Book.xlsx'), d);
+      assert.ok(!/EPERM|rename|Users|\\|tabele-tmp|\{name\}/.test(d), d);
+      for (const c of ['EACCES', 'EBUSY', 'ENOSPC', 'ENOENT', 'EIO']) {
+        const s = saveErrorDetail(err(c), 'Book.xlsx', i18n.t);
+        assert.ok(s.length > 10 && !s.includes(c) && !s.includes('{name}') && !s.startsWith('dialog.'), lang + ' ' + c + ': ' + s);
+      }
+    }
+    i18n.setLanguage('bs');
+    assert.ok(saveErrorDetail(err('EBUSY'), 'a.xlsx', i18n.t).includes('drugom programu'));
+    i18n.setLanguage('en');
+    assert.ok(saveErrorDetail(err('EROFS'), 'a.xlsx', i18n.t).includes('read-only'));
+  });
+
+  await test('save error: a real failed save into a missing folder gives the "missing" key', async () => {
+    const { saveErrorKey } = require('../src/core/saveerror');
+    const { Book } = require('../src/core/book');
+    const book = Book.create();
+    let e = null;
+    try { await book.save(path.join(tmp, 'no-such-folder', 'x.xlsx')); } catch (err) { e = err; }
+    assert.ok(e, 'save must fail');
+    assert.equal(saveErrorKey(e), 'dialog.saveError.missing', e.code + ' ' + e.message);
+    assert.ok(!fs.existsSync(path.join(tmp, 'no-such-folder')));
   });
 
   console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

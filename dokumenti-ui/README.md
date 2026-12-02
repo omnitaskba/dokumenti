@@ -123,6 +123,18 @@ only those four values are sent, nothing is stored.
   otherwise "Download…" only. When the update is downloaded, every document is saved like `--save-all-and-quit`; if a
   save fails nothing restarts (Squirrel installs the update at the next quit), else `quitAndInstall()`. Any
   `autoUpdater` error shows a message with "Download…".
+- Edits during the install (both platforms; `update-core.js` `saveForRestart`): after `saveAll` the module asks the
+  app's optional `isDirty()` right before `prepareQuit`; dirty again → `saveAll` once more; still dirty (or a save
+  fails) → no restart, the window shows "The update will be installed later" ("A document was changed while it was being
+  saved."). An `isDirty` that throws counts as dirty. Without `isDirty` it behaves as before (one save).
+- Window placement (`update-core.js` `placeWindow({ size, anchorBounds, workArea })`, pure; `positionWindow` /
+  `bringToAnchor` / `resizeKeepingCentre` do the Electron side with `screen` injected): the update window opens centred
+  over the app window it belongs to (menu item: the focused window; Settings "Check Now": the Settings window; automatic
+  prompt: `afterLaunch(getWindow)`'s window, else the focused one), on that window's display, inside its work area; no
+  app window → the display under the cursor. An open window is brought to the anchor's display, not opened twice. Not
+  modal; an automatic prompt still never takes the focus. When the window grows (fit) it keeps its centre. The support
+  module's report window and first-run prompt use the same helper (`support-main.js` loads `update-core.js` from its
+  folder; without it they open where Electron puts them).
 - Windows (`auto.kind: 'installer'`, needs `sha256` and `size`): `win-installer.js` downloads the `.exe` to a temp
   folder (every redirect checked, https only), checks size and sha256 (refuses and deletes on a mismatch), saves every
   document, quits and starts the installer detached. Unit-tested with injected fetch/fs/spawn; not yet run on Windows.
@@ -149,11 +161,17 @@ only those four values are sent, nothing is stored.
      app: '<app>', pkg: require('../../package.json'), dataApp: '<accent>', testMode: TEST_MODE, lang: () => <'en'|'bs'>,
      settings: { get: () => <settings>.updates, set: u => <store { updates: u }> },
      saveAll: () => <the --save-all-and-quit saving, WITHOUT quitting; resolves { errors: [] }>,
+     isDirty: () => <any document with unsaved changes NOW, including edits the renderer has not reported yet; boolean or Promise>,
      prepareQuit: () => { quitting = true; for (const d of docs.values()) d.forceClose = true; },
    });
    ```
-   Menu: `updater.menuItem()` after About (macOS app menu) / after About in Help (Windows). After a language change:
-   `updater.refresh()`. After the first window (not in test mode): `updater.afterLaunch()`.
+   `isDirty` is optional (without it: one save, as before) but every app should pass it; use the same dirty test as
+   `saveAll` (Tabele: commit the open cell editor, then `book.dirty`; Tekst: `doc.dirty` or the editor's
+   `window.__tekst.isDirty()`).
+   Menu: `updater.menuItem()` after About (macOS app menu) / after About in Help (Windows); keep its `click` as given
+   (it uses Electron's focused-window argument). After a language change: `updater.refresh()`. After the first window
+   (not in test mode): `updater.afterLaunch(docWindow)` with the same getter as `support.afterLaunch` (the focused or
+   first document window; `updater.afterLaunch()` still works and falls back to the focused/any window).
 4. Settings UI: `<div id="settings-updates"></div>` above the Diagnostics section, `<script src="generated/update-settings.js">`,
    and `DokumentiUpdate.mountUpdates(el, invoke)` once (`.refresh()` after a language change).
 5. Smoke: `const upd = await require('./generated/update-smoke')(updater, { setLanguage, shot })`, then the app's own

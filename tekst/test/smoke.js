@@ -60,6 +60,15 @@ async function sampleWords() {
   process.exit(appFailed || bad.length || featureBad || saveAllBad ? 1 : 0);
 })();
 
+// Page sizes of every section in a saved .docx, e.g. "11906x16838" ('' when unreadable).
+async function pgSizes(f) {
+  try {
+    const { read } = await readDocx(f);
+    const xml = await read('word/document.xml');
+    return [...new Set([...xml.matchAll(/<w:pgSz\b[^>]*?w:w="(\d+)"[^>]*?w:h="(\d+)"/g)].map(m => m[1] + 'x' + m[2]))].join(',');
+  } catch (e) { return ''; }
+}
+
 // --save-all-and-quit: a host instance (own temporary profile + Documents folder, so its
 // single-instance lock is separate from any running user instance) opens a .docx, an .rtf
 // (next to an existing <name>.docx) and an untitled window and types a marker into each.
@@ -81,7 +90,8 @@ async function saveAllTest() {
   const blocker = path.join(work, 'Letter.docx'); // must not be overwritten → "Letter 2.docx"
   fs.writeFileSync(blocker, 'existing file');
   const env = { ...process.env, TEKST_USER_DATA: path.join(dir, 'profile'), TEKST_DOCUMENTS_DIR: docsDir,
-    TEKST_SAVEALL_MARKER: SA_MARKER, TEKST_SAVEALL_NEEDLES: JSON.stringify({ 'Report.docx': 'The end of the sample document', 'Letter.rtf': 'Save-all RTF probe line' }) };
+    TEKST_SAVEALL_MARKER: SA_MARKER, TEKST_SAVEALL_NEEDLES: JSON.stringify({ 'Report.docx': 'The end of the sample document', 'Letter.rtf': 'Save-all RTF probe line' }),
+    TEKST_REGION: 'BA' }; // the new (untitled) document must be A4
 
   const results = [];
   const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'ok  ' : 'FAIL'} save-all: ${name}${detail ? ' (' + detail + ')' : ''}`); };
@@ -125,6 +135,7 @@ async function saveAllTest() {
   check('Letter 2.docx has the RTF text and the marker', letterText.includes(SA_MARKER) && letterText.includes('Save-all RTF probe line'), letterText.slice(0, 80));
   check('existing Letter.docx and the original Letter.rtf untouched', fs.readFileSync(blocker, 'utf8') === 'existing file' && rtfBefore.equals(fs.readFileSync(rtf)));
   if (untitled) check('untitled file has the marker', (await docText(untitled.to)).includes(SA_MARKER));
+  if (untitled) check('new document in region BA saved as A4 (w:pgSz 11906 × 16838)', (await pgSizes(untitled.to)) === '11906x16838', await pgSizes(untitled.to));
 
   const result2 = path.join(dir, 'result2.json');
   const r2 = spawnSync(bin, ['--save-all-and-quit', '--result', result2], { env, encoding: 'utf8', timeout: 30000 });
@@ -149,7 +160,8 @@ async function saveAllObscured(mode) {
   const report = path.join(dir, 'Report.docx');
   fs.copyFileSync(sample, report);
   const env = { ...process.env, TEKST_USER_DATA: path.join(dir, 'profile'), TEKST_DOCUMENTS_DIR: docsDir, TEKST_SAVEALL_MARKER: SA_MARKER,
-    TEKST_SAVEALL_NEEDLES: JSON.stringify({ 'Report.docx': 'The end of the sample document' }), TEKST_SAVEALL_OBSCURE: mode };
+    TEKST_SAVEALL_NEEDLES: JSON.stringify({ 'Report.docx': 'The end of the sample document' }), TEKST_SAVEALL_OBSCURE: mode,
+    TEKST_REGION: mode === 'hide' ? 'US' : 'BA' }; // US: the new document is Letter, the opened A4 sample stays A4
   const results = [];
   const check = (name, ok, detail) => { results.push(ok); console.log(`${ok ? 'ok  ' : 'FAIL'} save-all (${mode}): ${name}${detail ? ' (' + detail + ')' : ''}`); };
   const host = spawn(bin, ['--smoke-saveall-host', report], { env });
@@ -183,5 +195,10 @@ async function saveAllObscured(mode) {
   const reportText = await docText(report);
   const untitledText = untitled ? await docText(untitled.to) : '';
   check('files on disk have the marker', reportText.includes(SA_MARKER) && reportText.includes('Sarajevo') && untitledText.includes(SA_MARKER));
+  if (mode === 'hide') {
+    const newSz = untitled ? await pgSizes(untitled.to) : '';
+    const openedSz = await pgSizes(report);
+    check('region US: new document saved as Letter (12240 × 15840), opened A4 document still A4', newSz === '12240x15840' && openedSz === '11906x16838', `new ${newSz}, opened ${openedSz}`);
+  }
   return results.some(ok => !ok);
 }

@@ -67,6 +67,11 @@
   "dialog.openFailed": "“{name}” couldn't be opened.",
   "dialog.unsupported": "Tekst can't open .{ext} files.",
   "dialog.saveFailed": "The document could not be saved.",
+  "dialog.saveError.permission": "You don't have permission to save “{name}” in this folder, or the file is read-only. Use Save As to choose another location.",
+  "dialog.saveError.busy": "“{name}” is open in another program. Close it there and try again.",
+  "dialog.saveError.full": "The disk is full. Free up some space or use Save As to choose another location.",
+  "dialog.saveError.missing": "The folder for “{name}” no longer exists. Use Save As to choose another location.",
+  "dialog.saveError.generic": "Something went wrong while writing “{name}”. Try again, or use Save As to choose another location.",
   "dialog.exportFailed": "The document could not be exported.",
   "dialog.editorFailed": "The document could not be opened.",
   "filter.word": "Word Documents",
@@ -259,5 +264,8 @@
   "dialog.pdfFailed": "The PDF could not be created.",
   "dialog.printFailed": "The document could not be printed.",
   "dialog.imageFailed": "The image could not be inserted.",
-  "filter.pdf": "PDF Document"
+  "filter.pdf": "PDF Document",
+  "menu.file.exit": "Exit",
+  "dialog.docxOnly.message": "Tekst for Windows opens .docx files only",
+  "dialog.docxOnly.detail": "This is a .{ext} file. Open it in Word or another program and save it as a Word document (.docx), then open that file in Tekst."
 }

@@ -6,6 +6,8 @@
 // No SuperDoc internals (Pinia stores, ProseMirror state) are touched. See README "Built on SuperDoc 1.x".
 import { createSuperDocUI } from 'superdoc/ui';
 import JSZip from 'jszip';
+import { BlankDOCX } from 'superdoc';
+import paperLib from '../../shared/paper.js';
 
 const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const failed = r => !r || r === false || r.success === false || r.ok === false;
@@ -187,5 +189,17 @@ export async function ensureStylesPart(bytes) {
       zip.file(ctPath, ct);
     }
   }
+  return zip.generateAsync({ type: 'uint8array' });
+}
+
+// A new blank document: SuperDoc's own blank template (its public BlankDOCX export, what it would load
+// with no document) with the page size set to `paper` ('a4' | 'letter', chosen by the main process from
+// the system region, see src/shared/paper.js). Margins and everything else are SuperDoc's.
+export async function blankDocument(paper) {
+  const b64 = String(BlankDOCX).replace(/^data:[^,]*,/, '');
+  const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const zip = await JSZip.loadAsync(raw);
+  const xml = await zip.file('word/document.xml').async('string');
+  zip.file('word/document.xml', paperLib.setPageSize(xml, paper));
   return zip.generateAsync({ type: 'uint8array' });
 }

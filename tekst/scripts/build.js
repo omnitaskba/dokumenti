@@ -1,6 +1,10 @@
 'use strict';
 // Bundles the renderer, packages Tekst.app for darwin-arm64 and ad-hoc signs it.
 // Usage: node scripts/build.js [--install]   (--install copies to /Applications/Tekst.app)
+//        node scripts/build.js --win [--installer]   (npm run build:win / npm run installer:win): UNSIGNED Windows x64
+//        build, cross-packaged from macOS (or built on Windows): dist/Tekst-win32-x64/ and the portable
+//        dist/Tekst-<version>-win-x64.zip; --installer also the per-user NSIS installer
+//        dist/Tekst-<version>-win-x64-setup.exe (scripts/installer-win.js). Nothing macOS-specific runs for --win.
 //        node scripts/build.js --release [--skip-notarize] [--dry-run] [--universal]   (npm run release): Developer ID
 //        signature + hardened runtime, signed DMG, notarised and stapled, via ../dokumenti-ui/scripts/release.js
 //        (see the README). No ad-hoc signature, never installs.
@@ -54,7 +58,7 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
     extendInfo: { ...meta.extendInfo, CFBundleDocumentTypes: docTypes, NSHighResolutionCapable: true },
     ignore: [
       /^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build\/icon\.png$/, /^\/build\/entitlements\.mac\.plist$/, /^\/src\/renderer\/src($|\/)/,
-      /^\/sample\.docx$/, /^\/README\.md$/, /^\/\.DS_Store$/,
+      /^\/build\/icon\.ico$/, /^\/docs($|\/)/, /^\/sample\.docx$/, /^\/README\.md$/, /^\/\.DS_Store$/,
     ],
   });
   const app = path.join(outDir, 'Tekst.app');
@@ -65,7 +69,93 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
   return app;
 }
 
+// ---------------------------------------------------------------- Windows (x64, unsigned)
+
+const WIN_ARCH = 'x64';
+const winDir = () => path.join(root, 'dist', `Tekst-win32-${WIN_ARCH}`);
+const winZip = () => path.join(root, 'dist', `Tekst-${pkg.version}-win-${WIN_ARCH}.zip`);
+
+/**
+ * dist/Tekst-win32-x64/Tekst.exe + resources/app.asar, then the portable zip. @electron/packager 20 writes the exe's
+ * icon and version resource itself with `resedit` (pure JS: no wine, works from macOS); the Windows Electron is
+ * downloaded by @electron/get (cached). Legal files go into resources/ (where the About window reads them, as
+ * Contents/Resources on the Mac); Electron's own LICENSE + LICENSES.chromium.html, which packager leaves next to the
+ * exe, are moved there too (LICENSE.electron.txt). resources/build-number.txt: the build number About shows.
+ */
+async function packageWin() {
+  const ico = path.join(root, 'build', 'icon.ico');
+  if (!fs.existsSync(ico)) execFileSync(process.execPath, [path.join(__dirname, 'make-icon.js'), '--ico'], { stdio: 'inherit' });
+  const bundled = await bundle();
+  const legal = require('./notices').build({ bundle: bundled, platform: 'win32' });
+  for (const w of legal.warnings) console.warn('notices: WARNING ' + w);
+  const buildNumber = release().buildNumber(root); // YYYYMMDDHHmm, shown in About
+  const [outDir] = await packager({
+    dir: root,
+    name: 'Tekst',
+    executableName: 'Tekst',
+    platform: 'win32',
+    arch: WIN_ARCH,
+    out: path.join(root, 'dist'),
+    overwrite: true,
+    asar: true,
+    prune: true,
+    icon: ico,
+    appVersion: pkg.version,
+    buildVersion: `${pkg.version}.0`, // FileVersion must be a.b.c.d with 16-bit parts (the Mac build number does not fit)
+    appCopyright: pkg.copyright,
+    win32metadata: {
+      CompanyName: pkg.author, // OMNITASK d.o.o. Sarajevo
+      ProductName: pkg.productName,
+      FileDescription: pkg.productName,
+      InternalName: pkg.productName,
+      OriginalFilename: 'Tekst.exe',
+    },
+    ignore: [
+      /^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/docs($|\/)/, /^\/src\/renderer\/src($|\/)/,
+      /^\/sample\.docx$/, /^\/README\.md$/, /^\/\.DS_Store$/,
+    ],
+  });
+  const tmpLegal = fs.mkdtempSync(path.join(os.tmpdir(), 'tekst-win-legal-'));
+  for (const f of ['LICENSE', 'LICENSES.chromium.html']) {
+    fs.copyFileSync(path.join(outDir, f), path.join(tmpLegal, f));
+    fs.rmSync(path.join(outDir, f));
+  }
+  notices().installLegal(outDir, { root, noticesText: legal.text, sourceText: legal.source, electronDir: tmpLegal });
+  fs.rmSync(tmpLegal, { recursive: true, force: true });
+  fs.writeFileSync(path.join(outDir, 'resources', 'build-number.txt'), buildNumber + '\n');
+  const v = notices().verifyPackaged(outDir, legal.entries, root);
+  console.log(`packaged ${outDir} (win32-${WIN_ARCH}, ${pkg.version} build ${buildNumber}, unsigned); legal files in resources, ${v.shipped} packages in app.asar all listed in the notices`);
+  return outDir;
+}
+
+/** Zips dist/Tekst-win32-x64 as Tekst/… (unzip anywhere and run Tekst\Tekst.exe), with jszip (devDependency). */
+async function zipDir(dir, zipFile, top) {
+  const JSZip = require('jszip');
+  const zip = new JSZip();
+  const add = (abs, rel) => {
+    for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+      const a = path.join(abs, e.name), r = rel + '/' + e.name;
+      if (e.isDirectory()) add(a, r);
+      else zip.file(r, fs.readFileSync(a), { date: fs.statSync(a).mtime });
+    }
+  };
+  add(dir, top);
+  fs.rmSync(zipFile, { force: true });
+  await new Promise((resolve, reject) => {
+    zip.generateNodeStream({ type: 'nodebuffer', streamFiles: true, compression: 'DEFLATE', compressionOptions: { level: 9 }, platform: 'DOS' })
+      .pipe(fs.createWriteStream(zipFile)).on('finish', resolve).on('error', reject);
+  });
+  return zipFile;
+}
+
 (async () => {
+  if (process.argv.includes('--win')) {
+    const dir = await packageWin();
+    const zip = await zipDir(dir, winZip(), 'Tekst');
+    console.log(`portable zip ${zip} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB): unzip, run Tekst\\Tekst.exe`);
+    if (process.argv.includes('--installer')) await require('./installer-win').build({ root, pkg, appDir: dir });
+    return;
+  }
   if (process.argv.includes('--release')) {
     process.exitCode = await release().run({
       appName: 'Tekst', version: pkg.version, root,
