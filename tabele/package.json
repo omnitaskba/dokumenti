@@ -1,7 +1,7 @@
 {
   "name": "tabele",
   "productName": "Tabele",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "A very simple spreadsheet app for opening, editing and saving Excel files.",
   "main": "src/main/main.js",
   "private": true,
