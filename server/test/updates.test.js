@@ -523,7 +523,7 @@ test('release assets keep GitHub download counts (admin only, never in an answer
 
 // ---------- pages ----------
 
-test('landing links straight to the newest universal DMG per app', async () => {
+test('landing links straight to the newest universal DMG and Windows installer per app', async () => {
   const list = fixture();
   const s = await start({ fetch: releasesFetch(list) });
   try {
@@ -532,7 +532,13 @@ test('landing links straight to the newest universal DMG per app', async () => {
     // Tekst only has an arm64 DMG: link to its release page instead
     assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases/tag/tekst-v1.0.0">Download Tekst`));
     const bs = await (await s.req('/?lang=bs')).text();
-    assert.match(bs, /Tabele-1\.0\.2-universal\.dmg">Preuzmi Tabele/);
+    assert.match(bs, /Tabele-1\.0\.2-universal\.dmg">Preuzmi Tabele za Mac/);
+    // Windows: the newest release's x64 installer, next to the Mac button
+    assert.match(html, new RegExp(`class="button" href="${DL}/tabele-v1.0.2/Tabele-1.0.2-win-x64-setup.exe">Download Tabele for Windows`));
+    assert.match(bs, /Tabele-1\.0\.2-win-x64-setup\.exe">Preuzmi Tabele za Windows/);
+    // Tekst has no Windows installer: Mac only
+    assert.doesNotMatch(html, /Download Tekst for Windows/);
+    assert.match(html, /Download Tekst for Mac/);
   } finally { await s.close(); }
 });
 
@@ -542,6 +548,7 @@ test('landing falls back to the releases page without data', async () => {
     const html = await (await s.req('/')).text();
     assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases">Download Tabele`));
     assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases">Download Tekst`));
+    assert.doesNotMatch(html, /for Windows/);
   } finally { await s.close(); }
 });
 

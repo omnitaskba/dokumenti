@@ -71,6 +71,7 @@ h3 { font-size: 14px; margin: 0 0 6px; }
 .app-tekst { --accent: var(--tekst); }
 .app-prezentacije { --accent: var(--prezentacije); }
 .app-skripta { --accent: var(--skripta); }
+.downloads { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .button {
   display: inline-block;

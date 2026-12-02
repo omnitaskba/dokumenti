@@ -13,11 +13,17 @@ test('landing renders in English and Bosnian', async () => {
     assert.match(enHtml, /Download Tabele/);
     assert.match(enHtml, /href="https:\/\/github.com\/omnitaskba\/dokumenti\/releases"/);
     assert.match(enHtml, /href="\/privacy"/);
+    assert.match(enHtml, /macOS 13 or later \(Apple Silicon or Intel\) or Windows 10\/11 \(64-bit\)/);
+    assert.match(enHtml, /Windows versions are not yet signed/);
+    assert.match(enHtml, /href="https:\/\/github.com\/omnitaskba\/dokumenti#windows">How to install on Windows/);
 
     const bs = await (await s.req('/?lang=bs')).text();
     assert.match(bs, /<html lang="bs">/);
     assert.match(bs, /Preuzmi Tabele/);
     assert.match(bs, /uređuje/);
+    assert.match(bs, /macOS 13 ili noviji \(Apple Silicon ili Intel\) ili Windows 10\/11 \(64-bitni\)/);
+    assert.match(bs, /Verzije za Windows još nisu potpisane/);
+    assert.match(bs, /#windows">Kako instalirati na Windowsu/);
 
     const al = await (await s.req('/', { headers: { 'accept-language': 'hr-HR,hr;q=0.9,en;q=0.5' } })).text();
     assert.match(al, /lang="bs"/);

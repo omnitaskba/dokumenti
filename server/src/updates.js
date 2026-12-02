@@ -231,15 +231,25 @@ export function findSquirrel(releases, { version, arch }) {
   return null;
 }
 
-/** For the landing page: the newest release's DMG (universal preferred), or that release's page. */
+/**
+ * For the landing page: { mac, win }. mac is the newest release's DMG (universal preferred) or that
+ * release's page; win is the newest release's x64 installer (exe). Either is null when no release has one.
+ */
 export function landingDownload(releases) {
+  let mac = null;
+  let win = null;
   for (const r of releases || []) {
-    const dmgs = r.assets.filter((a) => a.kind === 'dmg');
-    if (!dmgs.length) continue;
-    const universal = dmgs.find((a) => a.arch === 'universal');
-    return universal ? universal.url : r.page;
+    if (!mac) {
+      const dmgs = r.assets.filter((a) => a.kind === 'dmg');
+      if (dmgs.length) {
+        const universal = dmgs.find((a) => a.arch === 'universal');
+        mac = universal ? universal.url : r.page;
+      }
+    }
+    if (!win) win = pickAsset(r, 'exe', 'x64')?.url || null;
+    if (mac && win) break;
   }
-  return null;
+  return { mac, win };
 }
 
 // ---------- GitHub, cached ----------

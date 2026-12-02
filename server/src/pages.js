@@ -7,6 +7,7 @@ import { landingDownload } from './updates.js';
 const RELEASES = 'https://github.com/omnitaskba/dokumenti/releases';
 const SOURCE = 'https://github.com/omnitaskba/dokumenti';
 const ISSUES = 'https://github.com/omnitaskba/dokumenti/issues';
+const WINDOWS_HELP = 'https://github.com/omnitaskba/dokumenti#windows';
 const CONTACT = 'hello@omnitask.ba';
 
 /** ?lang=bs|en wins; otherwise the first supported language in Accept-Language. */
@@ -40,8 +41,12 @@ const T = {
     prezentacije: 'Presentations. In development.',
     skripta: 'Writes screenplays in the standard layout. Opens and saves Fountain files, imports and exports Final Draft (.fdx).',
     download: (a) => `Download ${a}`,
+    forMac: (a) => `Download ${a} for Mac`,
+    forWin: (a) => `Download ${a} for Windows`,
     soon: 'Not available yet',
-    req: 'Requires a Mac (Apple Silicon or Intel) with macOS 13 or later. The apps are signed and notarised by Apple.',
+    req: 'Requires macOS 13 or later (Apple Silicon or Intel) or Windows 10/11 (64-bit). The Mac apps are signed and notarised by Apple.',
+    winNote: 'The Windows versions are not yet signed, so Windows shows a warning when you download and install them.',
+    winHow: 'How to install on Windows',
     allReleases: 'All versions and release notes',
     source: 'Source code on GitHub',
     problems: 'Report a problem: use “Report a problem” in the app, or open an issue on GitHub.',
@@ -56,8 +61,12 @@ const T = {
     prezentacije: 'Prezentacije. U izradi.',
     skripta: 'Piše scenarije u standardnom formatu. Otvara i sprema Fountain datoteke, uvozi i izvozi Final Draft (.fdx).',
     download: (a) => `Preuzmi ${a}`,
+    forMac: (a) => `Preuzmi ${a} za Mac`,
+    forWin: (a) => `Preuzmi ${a} za Windows`,
     soon: 'Još nije dostupno',
-    req: 'Potreban je Mac (Apple Silicon ili Intel) s macOS-om 13 ili novijim. Aplikacije su potpisane i ovjerene kod Applea.',
+    req: 'Potreban je macOS 13 ili noviji (Apple Silicon ili Intel) ili Windows 10/11 (64-bitni). Aplikacije za Mac su potpisane i ovjerene kod Applea.',
+    winNote: 'Verzije za Windows još nisu potpisane, pa Windows prikazuje upozorenje pri preuzimanju i instalaciji.',
+    winHow: 'Kako instalirati na Windowsu',
     allReleases: 'Sve verzije i bilješke o izdanjima',
     source: 'Izvorni kod na GitHubu',
     problems: 'Prijava problema: u aplikaciji izaberite „Prijavi problem“ ili otvorite issue na GitHubu.',
@@ -82,7 +91,15 @@ const APPS = [
   { id: 'skripta', name: 'Skripta', available: true },
 ];
 
-/** downloads: { tabele: url, … } from the update feed; missing apps link to the releases page. */
+function downloadButtons(t, a, d) {
+  if (!d?.mac) return html`<div class="downloads"><a class="button" href="${RELEASES}">${t.download(a.name)}</a></div>`;
+  return html`<div class="downloads"><a class="button" href="${d.mac}">${t.forMac(a.name)}</a>${d.win ? html`<a class="button" href="${d.win}">${t.forWin(a.name)}</a>` : ''}</div>`;
+}
+
+/**
+ * downloads: { tabele: { mac, win }, … } from the update feed. An app without a Mac link gets one button to
+ * the releases page; a Windows button appears only when a Windows installer exists.
+ */
 export function renderLanding(lang, downloads = {}) {
   const t = T[lang];
   const body = html`
@@ -95,12 +112,13 @@ ${APPS.map(
   (a) => html`<article class="card app app-${a.id}">
   <h2><span class="dot" aria-hidden="true"></span>${a.name}</h2>
   <p>${t[a.id]}</p>
-  ${a.available ? html`<a class="button" href="${downloads[a.id] || RELEASES}">${t.download(a.name)}</a>` : html`<span class="button disabled" aria-disabled="true">${t.soon}</span>`}
+  ${a.available ? downloadButtons(t, a, downloads[a.id]) : html`<span class="button disabled" aria-disabled="true">${t.soon}</span>`}
 </article>`,
 )}
 </section>
 <section class="card plain">
   <p>${t.req}</p>
+  <p>${t.winNote} <a href="${WINDOWS_HELP}">${t.winHow}</a>.</p>
   <ul class="links">
     <li><a href="${RELEASES}">${t.allReleases}</a></li>
     <li><a href="${SOURCE}">${t.source}</a></li>
