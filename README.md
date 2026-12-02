@@ -17,9 +17,9 @@ The apps are in English and Bosnian.
 Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 
 1. Download the app you want:
-   - [Tabele 1.0.3](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.3/Tabele-1.0.3-universal.dmg)
-   - [Tekst 1.0.3](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.3/Tekst-1.0.3-universal.dmg)
-   - [Skripta 1.0.0](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.0/Skripta-1.0.0-universal.dmg)
+   - [Tabele 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.4/Tabele-1.0.4-universal.dmg)
+   - [Tekst 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.4/Tekst-1.0.4-universal.dmg)
+   - [Skripta 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.1/Skripta-1.0.1-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
@@ -31,13 +31,20 @@ warning.
 To open files with these apps by default: select an `.xlsx` (or `.docx`) file in Finder, press ⌘I, choose Tabele
 (or Tekst) under "Open with" and click "Change All…".
 
-### Windows (test builds)
+### Windows
 
-Tabele for Windows is in testing. Test builds are on the [releases page](https://github.com/omnitaskba/dokumenti/releases)
-under "Pre-release"; the file is named `Tabele-<version>-win-x64-…-setup.exe`. Requirements: Windows 10 or 11, 64-bit.
+Requirements: Windows 10 or 11, 64-bit.
 
-The test builds are **not yet signed**, so Windows warns you twice: once when downloading and once when installing.
-Both warnings are expected. Only continue if you downloaded the file from the link above.
+1. Download the installer of the app you want:
+   - [Tabele 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.4/Tabele-1.0.4-win-x64-setup.exe)
+   - [Tekst 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.4/Tekst-1.0.4-win-x64-setup.exe)
+   - [Skripta 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.1/Skripta-1.0.1-win-x64-setup.exe)
+
+   Each release on the [releases page](https://github.com/omnitaskba/dokumenti/releases) also has a portable
+   `…-win-x64.zip` (unzip it anywhere and run the `.exe` inside).
+
+The Windows builds are **not yet signed**, so Windows warns you twice: once when downloading and once when
+installing. Both warnings are expected. Only continue if you downloaded the file from the links above.
 
 1. **Download** the `…-setup.exe` file. If the browser says the file "isn't commonly downloaded" or "could harm your
    device", open the downloads list, click the **…** next to the file and choose **Keep**, then **Keep anyway**
@@ -46,14 +53,15 @@ Both warnings are expected. Only continue if you downloaded the file from the li
 3. Click **More info** (a small link under the text). The window now shows the app name and "Publisher: Unknown
    publisher".
 4. Click **Run anyway**. (This button only appears after you click *More info*.)
-5. The installer needs no administrator password. It installs Tabele for your user account, adds it to the Start
+5. The installer needs no administrator password. It installs the app for your user account, adds it to the Start
    menu and the desktop, and starts it.
 
 Good to know:
 
-- Tabele does not make itself the default app for spreadsheets. To open a file with it, right-click the file and
-  choose **Open with → Tabele**.
-- To remove it: **Settings → Apps → Installed apps → Tabele → Uninstall**. Your settings are kept.
+- The apps do not make themselves the default app for any file type. To open a file with one, right-click the file
+  and choose **Open with → Tabele** (or Tekst, Skripta).
+- Tekst for Windows opens and saves `.docx` only; it cannot open `.doc` files.
+- To remove an app: **Settings → Apps → Installed apps → (the app) → Uninstall**. Your settings are kept.
 - If there is no *More info* link or no *Run anyway* button, your organisation's security policy blocks unsigned
   apps; ask your administrator, or wait for the signed version.
 
@@ -67,7 +75,7 @@ Good to know:
 
 ### Tekst: what to know before relying on it
 
-- Tekst saves `.docx`. A `.doc` file is converted when opened and saved as a new `.docx`.
+- Tekst saves `.docx`. On macOS a `.doc` file is converted when opened and saved as a new `.docx`.
 - Complex documents (text boxes, embedded charts, unusual layouts) may look different than in Word. Keep a copy of
   important files until you have checked the result.
 - Page numbers cannot be inserted yet, and dates are inserted as plain text.
