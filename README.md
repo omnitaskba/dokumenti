@@ -6,6 +6,7 @@ Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo.
 | --- | --- | --- |
 | **Tabele** | Opens, edits and saves Excel spreadsheets (`.xlsx`; imports `.xls`, `.csv`, `.tsv`) | Available |
 | **Tekst** | Opens, edits and saves Word documents (`.docx`; imports `.doc`) | Available |
+| **Skripta** | Writes screenplays in the standard layout; opens and saves Fountain files, imports and exports Final Draft (`.fdx`), exports PDF | Available |
 
 The apps are in English and Bosnian.
 
@@ -18,6 +19,7 @@ Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 1. Download the app you want:
    - [Tabele 1.0.3](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.3/Tabele-1.0.3-universal.dmg)
    - [Tekst 1.0.3](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.3/Tekst-1.0.3-universal.dmg)
+   - [Skripta 1.0.0](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.0/Skripta-1.0.0-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
@@ -74,6 +76,8 @@ Good to know:
 
 - `tabele/` — the Tabele app (Electron).
 - `tekst/` — the Tekst app (Electron).
+- `skripta/` — the Skripta app (Electron).
+- `server/` — the companion service behind https://dokumenti.omnitask.ba (feedback, opt-in diagnostics, update check).
 - `dokumenti-ui/` — the look shared by all Dokumenti apps: colours and sizes (`tokens.json`), components, the icon
   pack, the toolbar layout script and the release scripts. Each app copies what it needs from here when it builds.
 
@@ -84,7 +88,7 @@ You do not need any of this to use the apps: the downloads above are complete an
 You need Node.js 22 or later and macOS.
 
 ```
-cd tabele          # or: cd tekst
+cd tabele          # or: cd tekst, cd skripta
 npm install
 npm test          # unit tests
 npm start         # run in development
@@ -95,7 +99,7 @@ Signed, notarised release builds are described in `dokumenti-ui/docs/RELEASING.m
 
 ## Licence
 
-Tabele and the shared `dokumenti-ui` package are free software under the
+Tabele, Skripta and the shared `dokumenti-ui` package are free software under the
 [GNU General Public License, version 3](LICENSE). Tekst is free software under the
 [GNU Affero General Public License, version 3](tekst/LICENSE), because it is built on the AGPL-licensed
 [SuperDoc](https://github.com/superdoc-dev/superdoc) editor (version 1.47.2). Tabele includes HyperFormula (GPL-3.0), ExcelJS (MIT) and
