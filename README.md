@@ -17,9 +17,9 @@ The apps are in English and Bosnian.
 Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 
 1. Download the app you want:
-   - [Tabele 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.4/Tabele-1.0.4-universal.dmg)
-   - [Tekst 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.4/Tekst-1.0.4-universal.dmg)
-   - [Skripta 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.1/Skripta-1.0.1-universal.dmg)
+   - [Tabele 1.0.5](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.5/Tabele-1.0.5-universal.dmg)
+   - [Tekst 1.0.5](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.5/Tekst-1.0.5-universal.dmg)
+   - [Skripta 1.0.2](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.2/Skripta-1.0.2-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
@@ -36,9 +36,9 @@ To open files with these apps by default: select an `.xlsx` (or `.docx`) file in
 Requirements: Windows 10 or 11, 64-bit.
 
 1. Download the installer of the app you want:
-   - [Tabele 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.4/Tabele-1.0.4-win-x64-setup.exe)
-   - [Tekst 1.0.4](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.4/Tekst-1.0.4-win-x64-setup.exe)
-   - [Skripta 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.1/Skripta-1.0.1-win-x64-setup.exe)
+   - [Tabele 1.0.5](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.5/Tabele-1.0.5-win-x64-setup.exe)
+   - [Tekst 1.0.5](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.5/Tekst-1.0.5-win-x64-setup.exe)
+   - [Skripta 1.0.2](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.2/Skripta-1.0.2-win-x64-setup.exe)
 
    Each release on the [releases page](https://github.com/omnitaskba/dokumenti/releases) also has a portable
    `…-win-x64.zip` (unzip it anywhere and run the `.exe` inside).
