@@ -40,8 +40,11 @@ async function clickAtEndOf(wc, js, needle) {
 const UI_LABELS = `(() => {
   return { file: document.getElementById('filebtn').textContent.trim(),
     zoomIn: document.getElementById('zoom-in').getAttribute('aria-label'),
-    // SuperDoc tooltips (shown on hover) come from ui.toolbar.strings; its aria-labels are fixed English
+    // SuperDoc tooltips (shown on hover) come from ui.toolbar.strings; its aria-labels are fixed English and renamed by
+    // Tekst on the controls adopted into the Type strip (shared/sd-labels.js)
     superdoc: ['bold', 'italic', 'undo', 'list'].map(n => { const it = window.__tekst.superdoc.toolbar.getToolbarItemByName(n); return it && it.tooltip && (it.tooltip.value ?? it.tooltip); }),
+    aria: ['bold', 'fontFamily', 'textAlign', 'undo'].map(n => { const b = document.querySelector('#group-home .tk-sd [data-item="btn-' + n + '"]'); const el = b && (b.querySelector('input[aria-label]') || b.closest('[aria-label]')); return el && el.getAttribute('aria-label'); }),
+    ariaCount: document.querySelectorAll('#group-home .tk-sd [aria-label]').length,
     lang: window.__tekst.language(), ready: window.__tekst.isReady() };
 })()`;
 
@@ -459,6 +462,7 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     await press(wc, 'Escape');
     const bsMenu = { labels: bsMenuState.open ? bsMenuState.labels : null, closed: !(await js(MENU_STATE)).open };
     const bsOk = bs.ui.file === 'Datoteka' && bs.ui.zoomIn === 'Uvećaj' && bs.ui.superdoc.includes('Podebljano') &&
+      bs.ui.aria.join('|') === 'Podebljano|Font|Poravnanje|Poništi' && bs.ui.ariaCount >= 20 &&
       bsMenu.labels === 'Novo|Otvori…|Sačuvaj|Sačuvaj kao…|Štampaj…|Izvezi kao PDF…|Postavke…' && bsMenu.closed &&
       bs.menu.file === 'Datoteka' && bs.menu.edit === 'Uredi' && bs.menu.save === 'Sačuvaj' && bs.menu.saveAs === 'Sačuvaj kao…' &&
       bs.menu.settings === 'Postavke…' && bs.menu.openRecent === 'Otvori nedavno' && bs.menu.print === 'Štampaj…' && bs.menu.exportPdf === 'Izvezi kao PDF…' &&
@@ -473,6 +477,7 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     if (stripsBs && !stripsBs.ok) return fail('primary menu check (bs) failed: ' + stripsBs.report);
     const en = await switchTo('en');
     const enOk = en.ui.file === 'File' && en.ui.superdoc.includes('Bold') && !en.ui.superdoc.includes('Podebljano') &&
+      en.ui.aria.join('|') === 'Bold|Font family|Alignment|Undo' &&
       en.menu.file === 'File' && en.menu.edit === 'Edit' && en.menu.save === 'Save' && en.menu.settings === 'Settings…' &&
       en.menu.openRecent === 'Open Recent' && en.menu.clearRecent === 'Clear Menu' && en.menu.print === 'Print…' && en.menu.exportPdf === 'Export as PDF…' && en.menu.findReplace === 'Find and Replace…' &&
       en.text.includes(MARKER) && doc.dirty;
@@ -545,7 +550,7 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       `features: ${Object.keys(features.notes).length} checks ok (state kept across rebuild: group ${viewAfter.group}, zoom ${viewAfter.zoom}%, comments ${viewAfter.commentsPanel ? 'sidebar' : 'inline'}); PDF ${features.notes.pdfPages} pages -> ${pdfOut}; `;
     const summary = look + `opened ${path.basename(input)}, editor ready in ${tReady}ms; ${EXPECT.length} text probes visible (incl. header/footer); ` +
       `pages ${facts.pages}, images drawn ${facts.imgs}; typed "${MARKER}" via input events; title while dirty "${titleDirty}"; ` +
-      `bs UI: menu ${bs.menu.file}/${bs.menu.edit}/${bs.menu.saveAs}, File "${bs.ui.file}", file menu "${bsMenu.labels}" + SuperDoc tooltips ${bs.ui.superdoc.join('/')}; back to en: ${en.menu.file}/${en.menu.edit}, "${en.ui.file}"; ` +
+      `bs UI: menu ${bs.menu.file}/${bs.menu.edit}/${bs.menu.saveAs}, File "${bs.ui.file}", file menu "${bsMenu.labels}" + SuperDoc tooltips ${bs.ui.superdoc.join('/')}, aria-labels ${bs.ui.aria.join('/')} (${bs.ui.ariaCount}); back to en: ${en.menu.file}/${en.menu.edit}, "${en.ui.file}"; ` +
       `support: ${sup.report}; settings: ${diagSettings.report}; update: ${upd.report}; updates settings: ${updSettings.report}; help tab: ${helpTab.report}; ` +
       `settings in temp profile; close prompt "${closePrompt.message}" (Cancel keeps window, Don't Save closes); saved ${size} bytes to ${out}; about: ${aboutRes.report}; blocked network requests ${doc.blocked.length}; renderer errors ${errors.length}`;
     const ok = errors.length === 0 && doc.blocked.length === 0 && !interactive.includes('FAIL') && features.ok;

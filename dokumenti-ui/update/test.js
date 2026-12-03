@@ -3,7 +3,8 @@
 // Versions, check URL, response parsing/validation (malformed answers ignored), URL allow-lists, settings sanitising,
 // prompt policy (skip, once per version per day), the schedule (injected clock), the window state machine, the macOS
 // signature check, saving before the restart (isDirty re-check), window placement (multi-monitor, fake screen), the
-// Windows download (redirects, size, sha256, refusal paths) and launch, update-main.js under a fake Electron (install
+// Windows download (redirects, size, sha256, refusal paths), launch and the cleanup of old downloads, the
+// "update was not installed" check after an attempted install, update-main.js under a fake Electron (install
 // sequence, where the window opens), strings parity, and an integration run against the local update stub (127.0.0.1).
 // Apps run it from their own tests too.
 const assert = require('assert');
@@ -499,7 +500,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       auto: { kind: 'installer', url: exe, sha256: 'ab'.repeat(32), size: 1000 } } });
     wi.download = async () => { log.push('download'); return { file: '/tmp/x/Tabele-1.0.2-win-x64-setup.exe' }; };
     wi.launch = () => log.push('launch');
-    return { createUpdater, log, handlers, electron, docWin, all, srv, setFocused: w => { focused = w; } };
+    return { createUpdater, log, handlers, electron, docWin, all, srv, wi, setFocused: w => { focused = w; } };
   }
   async function installRun({ saves = [], dirty, platform = 'win32' } = {}) {
     const h = loadMain();
@@ -595,7 +596,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     h.srv.request = async (method, url) => { urls.push(url); return answer; };
     const u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', env: { DOKUMENTI_SERVER: '' }, clock: () => now,
       settings: { get: () => store, set: s => { store = s; } }, saveAll: async () => ({ errors: [] }) });
-    const sent = () => { const q = new URL(urls[urls.length - 1]).searchParams; return [...q.keys()].filter(k => !['version', 'platform', 'arch'].includes(k)).map(k => k + '=' + q.get(k)).join('&'); };
+    const sent = () => { const q = new URL(urls[urls.length - 1]).searchParams; assert.strictEqual(q.get('lang'), 'en', 'the UI language goes with every check'); return [...q.keys()].filter(k => !['version', 'platform', 'arch', 'lang'].includes(k)).map(k => k + '=' + q.get(k)).join('&'); };
     const C0 = { first: false, day: null };
     // failed checks (network, 503, 429, malformed, HTML) change nothing: the flags go again next time
     for (const bad of [{ status: 0 }, { status: 503 }, { status: 429 }, { status: 200, json: { ok: true, update: 'yes' } }, { status: 200, json: null }]) {
@@ -638,12 +639,221 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     await u.autoCheck();
     assert.strictEqual(urls.length, n);
     assert.deepStrictEqual(u.settingsState().counted, { first: true, day: '2026-12-02' });
-    // every URL: only version/platform/arch and the two flags with value 1
+    // every URL: only version/platform/arch/lang and the two flags with value 1
     for (const url of urls) {
       const q = new URL(url).searchParams;
-      assert.ok([...q.keys()].every(k => ['version', 'platform', 'arch', 'first', 'daily'].includes(k)), url);
+      assert.ok([...q.keys()].every(k => ['version', 'platform', 'arch', 'lang', 'first', 'daily'].includes(k)), url);
       assert.ok(['first', 'daily'].every(k => !q.has(k) || q.get(k) === '1'), url);
     }
+  });
+
+  await test('check URL: the UI language (lang=en|bs) only when given', () => {
+    const q = lang => new URL(core.checkUrl({ app: 'tabele', version: '1.0.1', platform: 'win32', arch: 'x64', lang }, ENV)).searchParams;
+    assert.strictEqual(q(undefined).has('lang'), false);
+    assert.strictEqual(q('bs').get('lang'), 'bs');
+    assert.strictEqual(q('en').get('lang'), 'en');
+    assert.strictEqual(q('de').get('lang'), 'en');
+    assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams('version=1.0.1&platform=win32&arch=x64&lang=bs')), null);
+    assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams('version=1.0.1&platform=win32&arch=x64&lang=de')), 'lang');
+    assert.strictEqual(stubServer.checkQuery('tabele', new URLSearchParams('version=1.0.1&arch=x64&lang=bs'), { squirrel: true }), 'lang');
+  });
+
+  await test('installOutcome: failed only when still exactly the old version, once, within a week', () => {
+    const at = Date.parse('2026-12-02T10:00:00Z');
+    const st = { pending: { from: '1.0.3', to: '1.0.4', at } };
+    assert.strictEqual(core.installOutcome(null, '1.0.3', at), 'none');
+    assert.strictEqual(core.installOutcome({ auto: true }, '1.0.3', at), 'none', 'never attempted (e.g. "Later", or the save failed)');
+    assert.strictEqual(core.installOutcome(st, '1.0.4', at + 5000), 'installed');
+    assert.strictEqual(core.installOutcome(st, '1.0.5', at + 5000), 'installed');
+    assert.strictEqual(core.installOutcome(st, '1.0.3', at + 5000), 'failed');
+    assert.strictEqual(core.installOutcome(st, '1.0.3', at + core.PENDING_MAX_MS + 1), 'clear', 'too old');
+    assert.strictEqual(core.installOutcome(st, '1.0.3', at - 1), 'clear', 'clock went back');
+    assert.strictEqual(core.installOutcome(st, '1.0.2', at + 5000), 'clear', 'another version');
+    for (const bad of [{ from: '1.0.3', to: 'x', at }, { from: '1.0.3', to: '1.0.4' }, { from: 3, to: '1.0.4', at }, 'x', []]) {
+      assert.ok(!('pending' in core.sanitizeState({ pending: bad })), JSON.stringify(bad));
+      assert.strictEqual(core.installOutcome({ pending: bad }, '1.0.3', at), 'none', JSON.stringify(bad));
+    }
+    assert.deepStrictEqual(core.sanitizeState({ pending: { from: '1.0.3', to: '1.0.4', at, x: 1 } }).pending, { from: '1.0.3', to: '1.0.4', at });
+  });
+
+  await test('state machine: "not installed" view with Later and Try Again', () => {
+    const st = core.transition({ view: 'idle' }, { type: 'notInstalled', current: '1.0.3', latest: '1.0.4' });
+    assert.deepStrictEqual(st, { view: 'notinstalled', current: '1.0.3', latest: '1.0.4' });
+    assert.deepStrictEqual(core.buttons(st), ['later', 'retry']);
+    assert.strictEqual(core.transition(st, { type: 'check' }).view, 'checking');
+    const busy = { view: 'downloading', percent: 5 };
+    assert.strictEqual(core.transition(busy, { type: 'notInstalled', current: '1.0.3', latest: '1.0.4' }), busy);
+    assert.deepStrictEqual(core.transition({ view: 'idle' }, { type: 'notInstalled', current: 'x', latest: '1.0.4' }), { view: 'idle' });
+    for (const l of ['en', 'bs']) for (const k of ['notinstalled.title', 'notinstalled.text', 'button.retry']) assert.ok(STRINGS[l][k], l + ' ' + k);
+  });
+
+  await test('update-main: an attempted Windows install is remembered; next start: not installed -> message once, installed -> nothing', async () => {
+    const h = loadMain();
+    let store = null, now = Date.parse('2026-12-02T10:00:00Z');
+    const mk = () => h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', env: { DOKUMENTI_SERVER: '' }, clock: () => now,
+      settings: { get: () => store, set: v => { store = v; } }, saveAll: async () => ({ errors: [] }), prepareQuit: () => {} });
+    // "Later": nothing remembered
+    let u = mk();
+    h.setFocused(h.docWin);
+    await u.checkNow();
+    h.handlers['update:action']({ sender: u.windows.update.webContents }, 'later');
+    assert.strictEqual(u.settingsState().pending, undefined);
+    assert.strictEqual(u.reportInstallOutcome(), 'none');
+    // Install and Restart: remembered right before the quit, the installer is started in will-quit
+    await u.checkNow();
+    assert.strictEqual(await u.install(), true);
+    assert.deepStrictEqual(store.pending, { from: '1.0.1', to: '1.0.2', at: now });
+    assert.deepStrictEqual(h.log.slice(-3), ['download', 'quit', 'launch']);
+    // the next start, still 1.0.1 (the installer gave up): the message, once, without taking the focus
+    now += 60 * 1000;
+    u = mk();
+    h.setFocused(h.docWin);
+    assert.strictEqual(u.reportInstallOutcome(), 'failed');
+    assert.ok(!('pending' in store), 'cleared: shown only once');
+    assert.deepStrictEqual(u.state(), { view: 'notinstalled', current: '1.0.1', latest: '1.0.2' });
+    const w = u.windows.update;
+    assert.ok(w && !w.isDestroyed());
+    w.ev['ready-to-show']();
+    assert.strictEqual(w.shown, 'inactive');
+    const info = h.handlers['update:info']({ sender: w.webContents });
+    assert.strictEqual(info.s['notinstalled.title'], 'The update was not installed');
+    assert.deepStrictEqual(info.buttons, ['later', 'retry']);
+    // Try Again: a manual check in the same window, which offers the update again
+    await h.handlers['update:action']({ sender: w.webContents }, 'retry');
+    await new Promise(r => setTimeout(r, 0));
+    assert.strictEqual(u.state().view, 'available');
+    assert.strictEqual(u.windows.update, w);
+    w.close();
+    // the start after that: nothing
+    u = mk();
+    assert.strictEqual(u.reportInstallOutcome(), 'none');
+    assert.strictEqual(u.windows.update, null);
+    // a successful update: the new version runs -> no message, cleared
+    store = { ...store, pending: { from: '1.0.0', to: '1.0.1', at: now } };
+    u = mk();
+    assert.strictEqual(u.reportInstallOutcome(), 'installed');
+    assert.ok(!('pending' in store));
+    assert.strictEqual(u.windows.update, null);
+  });
+
+  await test('update-main: a failed save (postponed install) remembers nothing', async () => {
+    const h = loadMain();
+    let store = null;
+    const u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', env: { DOKUMENTI_SERVER: '' },
+      settings: { get: () => store, set: v => { store = v; } }, saveAll: async () => ({ errors: ['a.xlsx: disk full'] }) });
+    h.setFocused(h.docWin);
+    await u.checkNow();
+    await u.install();
+    assert.strictEqual(u.state().view, 'deferred');
+    assert.strictEqual(u.settingsState().pending, undefined);
+    assert.ok(!h.log.includes('launch'));
+  });
+
+  await test('old downloads: only stale dokumenti-update-XXXXXX folders of plain files directly in the temp folder', () => {
+    const now = Date.parse('2026-12-02T10:00:00Z');
+    const old = now - win.STALE_MS - 1;
+    const f = (name, mtimeMs = old, file = true) => ({ name, file, mtimeMs });
+    const d = (name, files, extra) => ({ name, dir: true, files, mtimeMs: old, ...extra });
+    assert.deepStrictEqual(win.staleDownloads([
+      d('dokumenti-update-AbC123', [f('Tabele-1.0.4-win-x64-setup.exe')]),
+      d('dokumenti-update-empty1', []),
+      d('dokumenti-update-fresh1', [f('Tekst-1.0.4-win-x64-setup.exe', now - 1000)]), // another app downloading now
+      d('dokumenti-update-new123', [], { mtimeMs: now - 5 }),
+      d('dokumenti-update-sub123', [f('x', old, false)]), // a sub-folder or link inside: left alone
+      d('dokumenti-update-link12', [f('a.exe')], { dir: false }), // the folder itself is a link
+      d('dokumenti-update-toolong7', [f('a.exe')]),
+      d('dokumenti-update-', [f('a.exe')]),
+      d('dokumenti-updates-abc123', [f('a.exe')]),
+      d('other-AbC123', [f('a.exe')]),
+      d('dokumenti-update-keep12', [f('a.exe')]),
+      d('dokumenti-update-dots12', [f('..')]),
+      null, { name: 5 },
+    ], now, { keep: ['dokumenti-update-keep12'] }), ['dokumenti-update-AbC123', 'dokumenti-update-empty1']);
+    assert.deepStrictEqual(win.staleDownloads('x', now), []);
+    assert.deepStrictEqual(win.staleDownloads([d('dokumenti-update-AbC123', [f('a')])], NaN), []);
+
+    // on disk, in a stand-in temp folder
+    const tmp = fs.mkdtempSync(path.join(tmpRoot, 'tmp-'));
+    const mk = (rel, content) => { const p = path.join(tmp, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); if (content != null) fs.writeFileSync(p, content); return p; };
+    mk('dokumenti-update-Old111/Tabele-1.0.4-win-x64-setup.exe', 'MZ');
+    fs.mkdirSync(path.join(tmp, 'dokumenti-update-Old222'));
+    mk('dokumenti-update-Fresh1/Tekst-1.0.4-win-x64-setup.exe', 'MZ');
+    mk('dokumenti-update-Nest11/sub/a.exe', 'MZ');
+    mk('dokumenti-update-other/a.exe', 'MZ'); // 5 characters: not mkdtemp's pattern
+    mk('outside/keep.txt', 'keep');
+    mk('dokumenti-update-Lnk111/a.exe', 'MZ');
+    fs.symlinkSync(path.join(tmp, 'outside'), path.join(tmp, 'dokumenti-update-Link11'));
+    fs.symlinkSync(path.join(tmp, 'outside', 'keep.txt'), path.join(tmp, 'dokumenti-update-Lnk111', 'link.txt'));
+    const age = p => { const t = new Date(now - win.STALE_MS - 60000); fs.utimesSync(p, t, t); };
+    for (const rel of ['dokumenti-update-Old111/Tabele-1.0.4-win-x64-setup.exe', 'dokumenti-update-Old111', 'dokumenti-update-Old222',
+      'dokumenti-update-Nest11/sub/a.exe', 'dokumenti-update-Nest11/sub', 'dokumenti-update-Nest11', 'dokumenti-update-other/a.exe', 'dokumenti-update-other',
+      'dokumenti-update-Lnk111/a.exe', 'dokumenti-update-Lnk111', 'outside/keep.txt', 'outside']) age(path.join(tmp, rel));
+    const removed = win.cleanupDownloads({ tmpdir: tmp, now });
+    assert.deepStrictEqual(removed.sort(), ['dokumenti-update-Old111', 'dokumenti-update-Old222']);
+    assert.deepStrictEqual(fs.readdirSync(tmp).sort(), ['dokumenti-update-Fresh1', 'dokumenti-update-Link11', 'dokumenti-update-Lnk111', 'dokumenti-update-Nest11', 'dokumenti-update-other', 'outside']);
+    assert.strictEqual(fs.readFileSync(path.join(tmp, 'outside', 'keep.txt'), 'utf8'), 'keep');
+    assert.ok(fs.existsSync(path.join(tmp, 'dokumenti-update-Nest11', 'sub', 'a.exe')));
+    assert.deepStrictEqual(win.cleanupDownloads({ tmpdir: path.join(tmp, 'missing'), now }), [], 'no temp folder: nothing, no throw');
+    // a file that cannot be removed (in use): that folder stays, the others go, no throw
+    mk('dokumenti-update-Busy11/a.exe', 'MZ');
+    mk('dokumenti-update-Old333/a.exe', 'MZ');
+    for (const rel of ['dokumenti-update-Busy11/a.exe', 'dokumenti-update-Busy11', 'dokumenti-update-Old333/a.exe', 'dokumenti-update-Old333']) age(path.join(tmp, rel));
+    const fakeFs = { ...fs, unlinkSync: p => { if (p.includes('Busy11')) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return fs.unlinkSync(p); } };
+    assert.deepStrictEqual(win.cleanupDownloads({ fs: fakeFs, tmpdir: tmp, now }), ['dokumenti-update-Old333']);
+    assert.ok(fs.existsSync(path.join(tmp, 'dokumenti-update-Busy11', 'a.exe')));
+  });
+
+  await test('update-main: download cleanup is skipped while an update runs', async () => {
+    const h = loadMain();
+    let store = null;
+    const u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', env: { DOKUMENTI_SERVER: '' },
+      settings: { get: () => store, set: v => { store = v; } }, saveAll: async () => ({ errors: [] }) });
+    const tmp = fs.mkdtempSync(path.join(tmpRoot, 'tmp-'));
+    fs.mkdirSync(path.join(tmp, 'dokumenti-update-Old999'));
+    const t = new Date(Date.now() - win.STALE_MS - 60000);
+    fs.utimesSync(path.join(tmp, 'dokumenti-update-Old999'), t, t);
+    // win-installer.js of the copy under test is the one update-main loaded
+    h.setFocused(h.docWin);
+    await u.checkNow();
+    let release;
+    h.wi.download = () => new Promise(r => { release = r; });
+    const p = u.install();
+    await new Promise(r => setImmediate(r));
+    assert.strictEqual(u.state().view, 'downloading');
+    assert.deepStrictEqual(u.cleanupDownloads({ tmpdir: tmp }), [], 'busy: nothing removed');
+    assert.ok(fs.existsSync(path.join(tmp, 'dokumenti-update-Old999')));
+    release({ file: '/tmp/x/a.exe' });
+    await p;
+    assert.deepStrictEqual(u.cleanupDownloads({ tmpdir: tmp }), [], 'installing (quitting): still nothing');
+    // the next start
+    const u2 = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', env: { DOKUMENTI_SERVER: '' },
+      settings: { get: () => store, set: v => { store = v; } }, saveAll: async () => ({ errors: [] }) });
+    assert.deepStrictEqual(u2.cleanupDownloads({ tmpdir: tmp }), ['dokumenti-update-Old999']);
+  });
+
+  await test('installers: every app waits for the running app before installing (identical customCheckAppRunning block)', () => {
+    const blocks = [];
+    for (const app of ['tabele', 'tekst', 'skripta']) {
+      const root = path.join(__dirname, '..', '..', app);
+      const file = path.join(root, 'scripts', 'installer-win.nsh');
+      if (!fs.existsSync(file)) continue; // dokumenti-ui on its own
+      const nsh = fs.readFileSync(file, 'utf8');
+      const i = nsh.indexOf('; The app may still be running when this installer starts');
+      assert.ok(i >= 0, app + ': no wait block');
+      const block = nsh.slice(i);
+      assert.match(block, /!macro customCheckAppRunning\n/);
+      assert.match(block, /\$\{AndIf\} \$R9 < 30\n/);
+      assert.match(block, /Sleep 1000\n/);
+      assert.match(block, /!insertmacro _CHECK_APP_RUNNING\n!macroend\n$/, app + ': electron-builder\'s own check (with its messages) runs after the wait');
+      blocks.push(block);
+      // the electron-builder template this relies on (when installed)
+      const tpl = path.join(root, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'include', 'allowOnlyOneInstallerInstance.nsh');
+      if (fs.existsSync(tpl)) {
+        const t = fs.readFileSync(tpl, 'utf8');
+        for (const m of ['!ifmacrodef customCheckAppRunning', '!macro _CHECK_APP_RUNNING', '!macro FIND_PROCESS', '!macro IS_POWERSHELL_AVAILABLE', '$(appRunning)', '$(appCannotBeClosed)']) assert.ok(t.includes(m), app + ': template lacks ' + m);
+      }
+    }
+    for (const b of blocks) assert.strictEqual(b, blocks[0]);
   });
 
   // ------------------------------------------------------------------ Windows download

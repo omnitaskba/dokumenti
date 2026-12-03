@@ -71,6 +71,7 @@ export function createAdapter(superdoc) {
       underline: /underline/.test(deco) ? 'single' : null,
       strike: /line-through/.test(deco),
       vertAlign: cs.verticalAlign === 'super' || va > 0.5 ? 'superscript' : cs.verticalAlign === 'sub' || va < -0.5 ? 'subscript' : null,
+      fontFamily: cs.fontFamily,
     };
   }
 

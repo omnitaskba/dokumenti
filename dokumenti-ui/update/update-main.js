@@ -22,8 +22,12 @@
 // The update window opens centred over the app window it belongs to, on that window's display (never parentless on the
 // primary display); an open one is brought there instead of opening another.
 //   updater.refresh()         after a language change
+// afterLaunch also (not in test mode): if the last session started the Windows installer and this is still the old
+// version, shows "The update was not installed" with Try Again (reportInstallOutcome; never after a successful update
+// or a postponed one, since `pending` is only written right before the installer starts), and a minute later removes
+// old installer downloads from the temp folder (cleanupDownloads; win-installer.js) unless an update is running.
 // The app's Settings window talks to it through its own invoke bridge (channels update:settings:*, see update-settings.js).
-// Network: main-process fetch with only app, version, platform and arch in the URL, plus the anonymous count flags
+// Network: main-process fetch with only app, version, platform, arch and UI language in the URL, plus the anonymous count flags
 // first=1 / daily=1 (update-core countFlags: once per copy, once per UTC day; no identifier); never in test mode unless
 // DOKUMENTI_SERVER points at a local stub. macOS installs through Electron's autoUpdater (Squirrel.Mac), which only works
 // in a packaged app signed with a Developer ID; anything else gets "Download…" only. Windows downloads the setup .exe
@@ -37,6 +41,7 @@ const winInstaller = require('./win-installer');
 const STRINGS = require('./update-strings.json');
 
 const WIDTH = 480;
+const CLEANUP_AFTER_MS = 60 * 1000; // old installer downloads are removed this long after the start
 const TEAM_ID = process.env.DOKUMENTI_TEAM_ID || '22FX9VSZ3M';
 
 function translate(lang, key, vars) {
@@ -100,7 +105,7 @@ module.exports = function createUpdater(opts) {
     if (!allowNet()) return { ok: false, reason: 'unavailable' };
     const count = core.countFlags(getState(), now);
     let url;
-    try { url = core.checkUrl({ app: appId, version: current(), platform, arch: process.arch, count }, env); } catch (e) { return { ok: false, reason: 'invalid' }; }
+    try { url = core.checkUrl({ app: appId, version: current(), platform, arch: process.arch, count, lang: lang() }, env); } catch (e) { return { ok: false, reason: 'invalid' }; }
     requests.push(url);
     const r = await server.request('GET', url, undefined, { timeoutMs: 15000 });
     const res = core.parseResponse(r, { app: appId, current: current(), platform }, env);
@@ -220,6 +225,8 @@ module.exports = function createUpdater(opts) {
       return;
     }
     await saveAndRestart(() => {
+      // remembered for the next start (reportInstallOutcome): still this version then -> the install did not happen
+      try { setState({ pending: { from: current(), to: st.latest, at: clock() } }); } catch (e) { /* settings not writable */ }
       electronApp.once('will-quit', () => { try { winInstaller.launch(file); } catch (e) { console.error('[update] could not start the installer', e.message); } });
       electronApp.quit();
     });
@@ -297,6 +304,9 @@ module.exports = function createUpdater(opts) {
         if (state.latest) setState({ skipped: state.latest });
         closeWindow();
         return true;
+      case 'retry': // "The update was not installed" -> Try Again: a manual check in the same window
+        checkNow(null);
+        return true;
       case 'later': case 'ok': case 'close': case 'hide':
         closeWindow();
         return true;
@@ -304,7 +314,7 @@ module.exports = function createUpdater(opts) {
     }
   }
 
-  ipcMain.handle('update:info', guard(() => ({ lang: lang(), name, s: strings(['window.', 'checking.', 'uptodate.', 'error.', 'available.', 'downloading.', 'ready.', 'installing.', 'deferred.', 'failed.', 'button.']), ...view() })));
+  ipcMain.handle('update:info', guard(() => ({ lang: lang(), name, s: strings(['window.', 'checking.', 'uptodate.', 'error.', 'available.', 'downloading.', 'ready.', 'installing.', 'deferred.', 'failed.', 'notinstalled.', 'button.']), ...view() })));
   ipcMain.handle('update:fit', guard((e, height) => {
     const w = BrowserWindow.fromWebContents(e.sender);
     if (w && Number.isFinite(height)) {
@@ -329,6 +339,27 @@ module.exports = function createUpdater(opts) {
     return { lang: lang(), s: strings(['settings.']), auto: getState().auto, version: current(), name };
   }
 
+  // ---- after an attempted install (Windows): the installer was started last time; is this the new version?
+  function reportInstallOutcome({ now = clock(), anchor } = {}) {
+    let st;
+    try { st = getState(); } catch (e) { return 'none'; }
+    const outcome = core.installOutcome(st, current(), now);
+    if (outcome === 'none') return outcome;
+    try { setState({ pending: null }); } catch (e) { /* shown again next time at worst */ }
+    if (outcome === 'failed' && !busy) {
+      state = { view: 'idle' };
+      dispatch({ type: 'notInstalled', current: current(), latest: st.pending.to });
+      openWindow(false, anchor === undefined ? autoAnchor() : anchor);
+    }
+    return outcome;
+  }
+
+  // ---- old installer downloads in the temp folder (all platforms; only Windows makes them)
+  function cleanupDownloads(o) {
+    if (busy || ['downloading', 'ready', 'installing'].includes(state.view)) return [];
+    try { return winInstaller.cleanupDownloads(o); } catch (e) { return []; }
+  }
+
   // ---- schedule
   const scheduler = core.createScheduler({ check: () => autoCheck(), enabled: () => getState().auto && allowNet() });
   let launched = false;
@@ -336,6 +367,9 @@ module.exports = function createUpdater(opts) {
     if (typeof getWindow === 'function') getDocWindow = getWindow;
     if (launched || testMode) return; // test and smoke runs never check by themselves
     launched = true;
+    reportInstallOutcome();
+    const timer = setTimeout(() => cleanupDownloads(), CLEANUP_AFTER_MS);
+    if (timer && timer.unref) timer.unref();
     scheduler.start();
   }
 
@@ -348,7 +382,7 @@ module.exports = function createUpdater(opts) {
     t,
     // Electron passes the focused BrowserWindow as the click's second argument
     menuItem: () => ({ id: 'checkForUpdates', label: t('menu.check'), click: (_item, focused) => { checkNow(focused || null); } }),
-    afterLaunch, checkNow, autoCheck, refresh, install,
+    afterLaunch, checkNow, autoCheck, refresh, install, reportInstallOutcome, cleanupDownloads,
     state: () => state, settingsState: getState, setSettings: setState, settingsInfo,
     windows, opened, requests, scheduler, signature,
   };

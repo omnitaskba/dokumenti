@@ -9,6 +9,8 @@ import i18n from '../../i18n/index.js';
 import { hydrateIcons, superdocToolbarIcons } from './icons.js';
 import stats from '../../shared/text-stats.js';
 import shortcuts from '../../shared/shortcuts.js';
+import sdLabels from '../../shared/sd-labels.js';
+import fonts from '../../shared/fonts.js';
 import { createSpellingProvider } from './spelling.js';
 
 const { t } = i18n;
@@ -178,6 +180,7 @@ function applyLabels() {
   closePopover();
   refreshLayouts(); // label widths changed
   if (fileMenu.isOpen) fileMenu.refresh(); // an open file menu switches language live
+  localizeSuperDocLabels($('group-home')); // SuperDoc's controls (rebuilt with the editor, renamed here at once)
 }
 
 // ------------------------------------------------------------------ our own toolbar buttons
@@ -393,6 +396,43 @@ function buildHome() {
     strip.append(g.cluster);
   }
   new MutationObserver(adoptSuperDocControls).observe($('toolbar'), { childList: true, subtree: true });
+  // SuperDoc's aria-labels are English (sd-labels.js): renamed on the adopted controls whenever SuperDoc (re)renders
+  // them, and on its dropdowns and tooltips, which it mounts as children of <body>
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'attributes') localizeSdLabel(r.target);
+      else for (const n of r.addedNodes) localizeSuperDocLabels(n);
+    }
+  }).observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+  new MutationObserver((records) => {
+    for (const r of records) {
+      for (const n of r.addedNodes) if (n.matches && n.matches('.sd-toolbar-dropdown-menu, .sd-tooltip-content')) localizeSuperDocLabels(n);
+    }
+  }).observe(document.body, { childList: true });
+}
+
+// One element's aria-label in the UI language. The English original is kept (el.tkAriaEn), so a language switch can
+// rename it again; a label SuperDoc wrote since (not the one set here) is taken as the new original.
+function localizeSdLabel(el) {
+  const cur = el.getAttribute && el.getAttribute('aria-label');
+  if (cur == null || !el.closest('.tk-sd, .sd-toolbar-dropdown-menu, .sd-tooltip-content')) return; // SuperDoc's only
+  const en = cur === el.tkAriaSet ? el.tkAriaEn : cur;
+  const name = sdLabels.ariaLabel(en, t);
+  if (name == null) return;
+  el.tkAriaEn = en;
+  el.tkAriaSet = name;
+  if (cur !== name) el.setAttribute('aria-label', name);
+}
+
+function localizeSuperDocLabels(root) {
+  if (!root || root.nodeType !== 1) return;
+  localizeSdLabel(root);
+  for (const el of root.querySelectorAll('[aria-label]')) localizeSdLabel(el);
+  if (root.matches('.sd-tooltip-content')) { // "Table options (disabled)"
+    for (const el of root.querySelectorAll('span')) {
+      if (el.textContent === sdLabels.DISABLED) el.textContent = t('superdoc.aria.disabled');
+    }
+  }
 }
 
 // Idempotent: every group holds the current SuperDoc toolbar's containers for its items, in order.
@@ -1292,6 +1332,8 @@ function editorOptions(bytes, isNewFile = false) {
         texts: i18n.withPrefix('superdoc.toolbar.'),
         // the suite's outline icons instead of SuperDoc's filled glyphs (public icon-override option)
         icons: superdocToolbarIcons(),
+        // fonts on both macOS and Windows (shared/fonts.js); the document's own are added by refreshToolbarFonts
+        fonts: fonts.toolbarFonts(),
       },
       // the comments panel beside the page; hidden/shown by Tekst (see setCommentsPanel)
       comments: { displayMode: 'sidebar' },
@@ -1333,10 +1375,30 @@ function subscribeUi() {
   unsubscribers.push(u.selection.observe(() => { updateSelectionCounts(); updatePages(); updateStatus(); refreshPressed(); }));
   unsubscribers.push(u.zoom.observe((z) => { if (z && Number.isFinite(z.value)) { view.zoom = z.value; updateStatus(); } }));
   unsubscribers.push(ed.search.observe(() => updateFindCount()));
+  try { unsubscribers.push(superdoc.fonts.onReport(() => refreshToolbarFonts())); } catch (e) { /* no font report */ }
+  refreshToolbarFonts();
   try {
     const pm = superdoc.activeEditor.pageMetrics;
     if (pm && pm.subscribe) unsubscribers.push(pm.subscribe(() => { updatePages(); updateStatus(); }));
   } catch (e) { /* no page metrics */ }
+}
+
+// The font field lists Tekst's fonts plus the ones the document uses (shared/fonts.js). SuperDoc adds a document's
+// fonts only to its own baseline list, and rebuilds its toolbar items only when that list changes, so with Tekst's list
+// the new options are set on the toolbar's config and the items rebuilt by re-attaching the active editor (its public
+// setActiveEditor; the adopted controls follow through adoptSuperDocControls).
+function refreshToolbarFonts() {
+  const tb = superdoc && superdoc.toolbar;
+  if (!tb || !tb.config) return;
+  let docFonts = [];
+  try { docFonts = superdoc.fonts.getDocumentFontOptions(); } catch (e) { /* no editor yet */ }
+  const next = fonts.toolbarFonts(docFonts);
+  if (fonts.sameFonts(tb.config.fonts, next)) return;
+  tb.config.fonts = next;
+  const editor = tb.activeEditor;
+  if (!editor) return;
+  tb.setActiveEditor(null);
+  tb.setActiveEditor(editor);
 }
 
 // Put the caret in the document so typing works straight away, and only then tell the main

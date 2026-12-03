@@ -27,7 +27,7 @@
   }
 
   const BUTTON = { install: 'button.install', download: 'button.download', later: 'button.later', skip: 'button.skip',
-    ok: 'button.ok', close: 'button.close', hide: 'button.hide' };
+    ok: 'button.ok', close: 'button.close', hide: 'button.hide', retry: 'button.retry' };
 
   function render(v) {
     const s = info.s;
@@ -79,6 +79,10 @@
         h1(s['deferred.title']);
         p('up-text', fill(v.platform === 'win32' ? s['deferred.textWin'] : s['deferred.text'], vars));
         if (st.errors && st.errors.length) p('up-errors', st.errors.join('\n'), 'muted error');
+        break;
+      case 'notinstalled':
+        h1(s['notinstalled.title']);
+        p('up-text', fill(s['notinstalled.text'], { ...vars, current: st.current, latest: st.latest }));
         break;
       case 'failed':
         h1(s['failed.title']);

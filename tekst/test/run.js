@@ -657,6 +657,93 @@ async function test(name, fn) {
   const winZip = path.join(root, 'dist', `Tekst-${require('../package.json').version}-win-x64.zip`);
   const winSetup = path.join(root, 'dist', `Tekst-${require('../package.json').version}-win-x64-setup.exe`);
 
+  await test('Type strip: SuperDoc\'s English aria-labels have a name in both languages (sd-labels.js, renamed in app.js)', () => {
+    const sdLabels = require('../src/shared/sd-labels');
+    const sdDir = path.join(root, 'node_modules', 'superdoc', 'dist', 'chunks');
+    const sdSrc = fs.readdirSync(sdDir).filter(f => /^src-.*\.es\.js$/.test(f)).map(f => fs.readFileSync(path.join(sdDir, f), 'utf8')).join('\n');
+    // every English name is still one SuperDoc writes (catches a SuperDoc upgrade renaming them)
+    for (const en of Object.keys(sdLabels.ARIA)) assert.ok(sdSrc.includes(`ariaLabel: "${en}"`), 'not in SuperDoc: ' + en);
+    assert.ok(sdSrc.includes('"aria-label": `${unref(attributes).ariaLabel} options`') && sdSrc.includes('ariaLabel: `${item.attributes.value.ariaLabel} - ${option.label}`'));
+    assert.ok(sdSrc.includes('" (disabled)"') || /createTextVNode\(toDisplayString\(item\.tooltip\) \+ " ", 1\)[^\n]*"\(disabled\)"/.test(sdSrc), '"(disabled)" tooltip note');
+    // every SuperDoc control in the Type strip (HOME_GROUPS) is covered: its item's ariaLabel is in the table
+    const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'app.js'), 'utf8');
+    const home = /const HOME_GROUPS = \[([\s\S]*?)\n\];/.exec(app)[1];
+    const names = [...home.matchAll(/sd: \[([^\]]*)\]/g)].flatMap(m => [...m[1].matchAll(/'(\w+)'/g)].map(x => x[1]));
+    assert.strictEqual(names.length, 20);
+    for (const name of names) {
+      const m = new RegExp(`name: "${name}",[\\s\\S]{0,600}?ariaLabel: "([^"]+)"`).exec(sdSrc);
+      assert.ok(m && sdLabels.ARIA[m[1]], `${name}: ${m && m[1]}`);
+    }
+    for (const lang of ['en', 'bs']) {
+      const tr = (k, v) => i18n.translate(lang, k, v);
+      for (const key of [...Object.values(sdLabels.ARIA), 'superdoc.aria.options', 'superdoc.aria.disabled']) {
+        assert.ok(Object.prototype.hasOwnProperty.call(i18n.DICTIONARIES[lang], key), `${lang}: ${key}`);
+      }
+      assert.strictEqual(sdLabels.ariaLabel('Unknown thing', tr), null);
+      assert.strictEqual(sdLabels.ariaLabel(null, tr), null);
+    }
+    const bs = (k, v) => i18n.translate('bs', k, v);
+    const en = (k, v) => i18n.translate('en', k, v);
+    assert.strictEqual(sdLabels.ariaLabel('Bold', bs), 'Podebljano');
+    assert.strictEqual(sdLabels.ariaLabel('Font family', bs), 'Font');
+    assert.strictEqual(sdLabels.ariaLabel('Text align', bs), 'Poravnanje');
+    assert.strictEqual(sdLabels.ariaLabel('Align left', bs), 'Poravnaj lijevo');
+    assert.strictEqual(sdLabels.ariaLabel('Font family options', bs), 'Font: opcije');
+    assert.strictEqual(sdLabels.ariaLabel('Table actions - Umetni red iznad', bs), 'Opcije tabele - Umetni red iznad');
+    assert.strictEqual(sdLabels.ariaLabel('Text align', en), 'Alignment'); // = its tooltip
+    assert.strictEqual(sdLabels.ariaLabel('Bold', en), 'Bold');
+    assert.strictEqual(sdLabels.ariaLabel('Font family options', en), 'Font family options');
+    // app.js: renamed on the adopted controls and on SuperDoc's dropdowns / tooltips (children of <body>), and again
+    // when the language changes
+    assert.ok(/import sdLabels from '\.\.\/\.\.\/shared\/sd-labels\.js'/.test(app));
+    assert.ok(/attributeFilter: \['aria-label'\]/.test(app) && app.includes("'.sd-toolbar-dropdown-menu, .sd-tooltip-content'"));
+    assert.ok(/function applyLabels\(\) \{[\s\S]*?localizeSuperDocLabels\(\$\('group-home'\)\)[\s\S]*?\n\}/.test(app));
+  });
+
+  await test('Type strip: font field lists Tekst\'s fonts plus the document\'s own (shared/fonts.js)', () => {
+    const fonts = require('../src/shared/fonts');
+    const want = ['Arial', 'Courier New', 'Georgia', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'];
+    assert.deepStrictEqual(fonts.FAMILIES, want);
+    const base = fonts.toolbarFonts();
+    assert.deepStrictEqual(base.map(o => o.label), want);
+    assert.deepStrictEqual(fonts.toolbarFonts([]), base);
+    assert.deepStrictEqual(fonts.toolbarFonts(null), base);
+    // SuperDoc's FontConfig shape: label = first family of key (its active-state tracking), preview, row marker
+    for (const o of base) {
+      assert.strictEqual(o.key.split(',')[0], o.label);
+      assert.strictEqual(o.props.style.fontFamily, o.key);
+      assert.strictEqual(o.props['data-item'], 'btn-fontFamily-option');
+      assert.strictEqual(o.fontWeight, 400);
+    }
+    assert.strictEqual(base.find(o => o.label === 'Georgia').key, 'Georgia, serif');
+    assert.strictEqual(base.find(o => o.label === 'Courier New').key, 'Courier New, monospace');
+    // document fonts are added (deduped case-insensitively, previewed in their render family), sorted by name
+    const withDoc = fonts.toolbarFonts([{ logicalFamily: 'Calibri', previewFamily: 'Carlito' }, { logicalFamily: 'georgia', previewFamily: 'Gelasio' },
+      { logicalFamily: 'Aptos', previewFamily: '' }, { logicalFamily: 'Calibri', previewFamily: 'Carlito' }, { logicalFamily: '  ' }, null]);
+    assert.deepStrictEqual(withDoc.map(o => o.label), ['Aptos', 'Arial', 'Calibri', 'Courier New', 'Georgia', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana']);
+    const calibri = withDoc.find(o => o.label === 'Calibri');
+    assert.strictEqual(calibri.key, 'Calibri');
+    assert.strictEqual(calibri.props.style.fontFamily, 'Carlito');
+    assert.strictEqual(withDoc.find(o => o.label === 'Aptos').props.style.fontFamily, 'Aptos');
+    assert.strictEqual(withDoc.find(o => o.label === 'Georgia').key, 'Georgia, serif');
+    assert.ok(fonts.sameFonts(base, fonts.toolbarFonts()));
+    assert.ok(!fonts.sameFonts(base, withDoc));
+    assert.ok(!fonts.sameFonts(null, base));
+    // app.js passes the list to SuperDoc and refreshes it from the document's font report
+    const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'app.js'), 'utf8');
+    assert.ok(/import fonts from '\.\.\/\.\.\/shared\/fonts\.js'/.test(app));
+    assert.ok(/toolbar: \{[\s\S]*?fonts: fonts\.toolbarFonts\(\),/.test(app));
+    assert.ok(/superdoc\.fonts\.onReport\(\(\) => refreshToolbarFonts\(\)\)/.test(app));
+    assert.ok(/function refreshToolbarFonts\(\) \{[\s\S]*?getDocumentFontOptions\(\)[\s\S]*?tb\.config\.fonts = next;[\s\S]*?tb\.setActiveEditor\(null\);\s*tb\.setActiveEditor\(editor\);/.test(app));
+    // SuperDoc 1.47.2 behaviour this relies on: a custom list replaces its own (document fonts not merged), the list is
+    // read from toolbar.config.fonts on every rebuild, and setActiveEditor rebuilds the items
+    const sdDir = path.join(root, 'node_modules', 'superdoc', 'dist', 'chunks');
+    const sdSrc = fs.readdirSync(sdDir).filter(f => /^src-.*\.es\.js$/.test(f)).map(f => fs.readFileSync(path.join(sdDir, f), 'utf8')).join('\n');
+    assert.ok(/function composeToolbarFontOptions\(documentOptions, configFonts[^)]*\) \{\s*if \(configFonts\) return configFonts;/.test(sdSrc));
+    assert.ok(/#rebuildToolbarItems\(\) \{\s*this\.#makeToolbarItems\(\{[\s\S]{0,200}?fonts: this\.config\.fonts,/.test(sdSrc));
+    assert.ok(/setActiveEditor\(editor\) \{[\s\S]{0,1400}?this\.#rebuildToolbarItems\(\);/.test(sdSrc));
+  });
+
   await test('shortcut labels: macOS glyphs unchanged on darwin, Ctrl+… on Windows (no Ctrl+Alt)', () => {
     for (const k of ['⌘S', '⇧⌘S', '⇧⌘Z', '⌥⌘F', '⌘0', '⌘↩', 'esc', '⌘−', '⌘+', '⇧⌘G']) assert.strictEqual(shortcuts.label(k, 'darwin'), k);
     const win = k => shortcuts.label(k, 'win32');

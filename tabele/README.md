@@ -97,7 +97,7 @@ Windows x64 test builds are made from the same source (see *Windows* below).
   font size and column resizes grow (or shrink back) rows whose height was not set by hand (`src/core/rowheight.js`; Excel's
   15 pt per 11 pt line). All stored in the worksheet (`views` state frozen + xSplit/ySplit, `zoomScale`, hidden flags, heights).
 - **File menu**: **Open Recent** (own list in settings.json `recentFiles`, last 10, Clear Menu; temp and smoke files skipped;
-  `src/core/recent.js`), **Print… (⌘P)** and **Export as PDF…**: a panel (orientation, 100 % / fit to page width, whole sheet /
+  `src/core/recent.js`), **Print… (⌘P)** and **Export as PDF… (⇧⌘E; Ctrl+Shift+E on Windows)**: a panel (orientation, 100 % / fit to page width, whole sheet /
   selection, gridlines, file name + page n of m) and a print-clean A4 rendering of the used range (`src/core/print.js`: real
   styles, borders, merges, widths/heights, hidden rows/columns omitted; paginated here so rows are never cut and a frozen top row
   repeats on every page), printed or saved via Chromium's `printToPDF`. **Save As** offers CSV UTF-8 (active sheet, BOM, `;` in

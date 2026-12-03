@@ -51,6 +51,8 @@ const check = (name, ok, detail) => { results.push(!!ok); console.log(`${ok ? 'o
   let data = {};
   try { data = JSON.parse((lines.find(l => l.startsWith('SMOKE DATA ')) || 'SMOKE DATA {}').slice(11)); } catch (e) { /* none */ }
   console.log(line || '(no SMOKE line)\n' + (r.stdout || '').slice(-3000) + (r.stderr || '').slice(-3000));
+  const deskLine = lines.find(l => l.startsWith('DESK: '));
+  if (deskLine) console.log(deskLine);
   check('app smoke run', r.status === 0 && line && line.startsWith('SMOKE OK'), 'exit ' + r.status);
   console.log('screenshots: ' + shots);
   check('sample.fountain unchanged', before.equals(fs.readFileSync(sample)));

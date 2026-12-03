@@ -135,11 +135,140 @@ export function extractSha256(body, asset, assets) {
   return null;
 }
 
-/** Release body as plain text for the app: control characters removed, at most 4000 characters. */
+const plainBody = (body) => cleanMultiline(String(body ?? '')).replace(/<!--[\s\S]*?-->/g, '').trim();
+
+/** Release body as plain text: control characters and HTML comments removed, at most 4000 characters. */
 export function cleanNotes(body) {
-  const t = cleanMultiline(String(body ?? '')).replace(/<!--[\s\S]*?-->/g, '').trim();
-  const cps = [...t];
-  return cps.length > NOTES_MAX ? cps.slice(0, NOTES_MAX - 1).join('') + '…' : t;
+  const cps = [...plainBody(body)];
+  return cps.length > NOTES_MAX ? cps.slice(0, NOTES_MAX - 1).join('') + '…' : cps.join('');
+}
+
+// ---------- release notes for the app ----------
+//
+// The app shows only the list of changes, as plain text, in its own language. A release body may hold a
+// "## English" and a "## Bosanski" section (any heading level; see dokumenti-ui/docs/RELEASING.md); text outside
+// both counts as English when there is no English section. Sections headed Install / Download / Checksums /
+// SHA-256 (and their Bosnian names) are left out. When the chosen text has a Markdown list, only the list items
+// are kept (install instructions, sha256 lines and links around it are dropped); otherwise its paragraphs without
+// checksum lines. Markdown markers are removed, list items start with "• ".
+
+export const NOTES_LANGS = ['en', 'bs'];
+const LANG_TITLES = {
+  en: ['english', 'engleski', 'en'],
+  bs: ['bosanski', 'bosnian', 'bs', 'bosanski jezik', 'na bosanskom'],
+};
+const SKIP_TITLE = /(^|[^\p{L}])(install\w*|download\w*|checksums?|sha-?256|hash\w*|instal\w*|preuzim\w*|kontroln\w*)([^\p{L}]|$)/iu;
+const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/;
+const FENCE = /^ {0,3}(```|~~~)/;
+const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
+const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+const SHA_LINE = /^\s*sha(?:-?|2-)256\b/i;
+
+function langOfTitle(title) {
+  const t = String(title).replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  for (const l of NOTES_LANGS) if (LANG_TITLES[l].includes(t)) return l;
+  return null;
+}
+
+/** Splits a body into { default, en, bs } line lists (skipped sections and code blocks already left out). */
+function splitByLanguage(body) {
+  const out = { default: [], en: [], bs: [] };
+  let lang = null, langLevel = 0, skipLevel = 0, fence = null;
+  for (const line of body.split('\n')) {
+    const f = FENCE.exec(line);
+    if (fence) { if (f && f[1] === fence) fence = null; continue; }
+    if (f) { fence = f[1]; continue; }
+    const h = HEADING.exec(line);
+    if (h) {
+      const level = h[1].length, title = h[2] || '';
+      if (skipLevel && level > skipLevel) continue;
+      skipLevel = 0;
+      if (lang && level <= langLevel) lang = null;
+      const l = langOfTitle(title);
+      if (l) { lang = l; langLevel = level; continue; }
+      if (SKIP_TITLE.test(title)) { skipLevel = level; continue; }
+      (out[lang || 'default']).push({ heading: title });
+      continue;
+    }
+    if (skipLevel) continue;
+    out[lang || 'default'].push(line);
+  }
+  return out;
+}
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", nbsp: ' ' };
+
+/** One line of Markdown -> plain text. */
+const ESCAPED = /\\([\\`*_{}[\]()#+\-.!>~|])/g; // \* etc.: kept as the character, never a marker
+export function plainInline(s) {
+  return String(s)
+    .replace(/[\uE000-\uE0FF]/g, '')
+    .replace(ESCAPED, (m, c) => String.fromCharCode(0xE000 + c.charCodeAt(0)))
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/g, '$1')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+    .replace(/<((?:https?|mailto):[^>\s]+)>/gi, '$1')
+    .replace(/<\/?[a-z][a-z0-9-]*(?:\s[^>]*)?\/?>/gi, '')
+    .replace(/(`+)\s?([^`]|[^`][\s\S]*?[^`])\s?\1(?!`)/g, '$2')
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(^|[^\p{L}\p{N}*])\*(?=\S)([^*]*?\S)\*(?![\p{L}\p{N}*])/gu, '$1$2')
+    .replace(/(^|[^\p{L}\p{N}_])_(?=\S)([^_]*?\S)_(?![\p{L}\p{N}_])/gu, '$1$2')
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
+    .replace(/[\uE000-\uE0FF]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xE000))
+    .replace(/&(amp|lt|gt|quot|apos|#39|nbsp);/g, (m, n) => ENTITIES[n])
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+/** Lines of one language -> the text the app shows. */
+function formatNotes(lines) {
+  const text = lines.filter((l) => typeof l === 'string');
+  const hasList = text.some((l) => ITEM.test(l) && !RULE.test(l));
+  const out = [];
+  if (hasList) {
+    let item = null, blank = false;
+    const flush = () => { if (item && item.text) out.push(item.prefix + plainInline(item.text)); item = null; };
+    for (const l of lines) {
+      if (typeof l !== 'string') { flush(); continue; } // a sub-heading ends the item
+      const m = ITEM.exec(l);
+      if (m && !RULE.test(l)) {
+        flush();
+        const depth = Math.min(2, Math.ceil(m[1].replace(/\t/g, '    ').length / 4));
+        const marker = /^\d/.test(m[2]) ? m[2].replace(')', '.') + ' ' : '• ';
+        item = { prefix: '  '.repeat(depth) + marker, text: m[3] };
+        blank = false;
+        continue;
+      }
+      if (!l.trim()) { blank = true; continue; }
+      // a continuation: right after the item, or indented after a blank line inside it
+      if (item && (!blank || /^\s{2,}/.test(l)) && !SHA_LINE.test(l)) { item.text += ' ' + l.trim(); blank = false; continue; }
+      flush();
+      blank = false;
+    }
+    flush();
+  } else {
+    let para = [];
+    const flush = () => { if (para.length) out.push(plainInline(para.join(' ')), ''); para = []; };
+    for (const l of lines) {
+      if (typeof l !== 'string') { flush(); if (plainInline(l.heading)) out.push(plainInline(l.heading)); continue; }
+      if (!l.trim() || RULE.test(l)) { flush(); continue; }
+      if (SHA_LINE.test(l)) continue;
+      para.push(l.trim().replace(/^>\s?/, ''));
+    }
+    flush();
+    while (out.length && out[out.length - 1] === '') out.pop();
+  }
+  const cps = [...out.join('\n').trim()];
+  return cps.length > NOTES_MAX ? cps.slice(0, NOTES_MAX - 1).join('') + '…' : cps.join('');
+}
+
+/** Release body -> { en, bs }: the change list as plain text per language (bs falls back to en). */
+export function releaseNotes(body) {
+  const parts = splitByLanguage(plainBody(body));
+  const has = (ls) => ls.some((l) => typeof l === 'string' ? l.trim() : true);
+  const en = formatNotes(has(parts.en) ? parts.en : parts.default);
+  const bs = has(parts.bs) ? formatNotes(parts.bs) : '';
+  return { en, bs: bs || en };
 }
 
 /**
@@ -172,7 +301,7 @@ export function normalizeReleases(list, repo) {
       tag: r.tag_name,
       published,
       page: allowedPageUrl(r.html_url, repo) ? r.html_url : `https://github.com/${repo}/releases`,
-      notes: cleanNotes(r.body),
+      notes: releaseNotes(r.body), // { en, bs }: the change list as plain text
       assets,
     };
     for (const a of assets) if (a.kind === 'exe') a.sha256 = extractSha256(r.body, a, assets);
@@ -182,11 +311,14 @@ export function normalizeReleases(list, repo) {
   return out;
 }
 
+/** A release's notes in `lang` ('en' | 'bs'; anything else: English). */
+const notesIn = (release, lang) => (release.notes && (release.notes[lang === 'bs' ? 'bs' : 'en'] ?? release.notes.en)) || '';
+
 /**
  * The answer for one client. The offered release is the newest one that has a
  * human installer (dmg / setup.exe) for this platform and architecture.
  */
-export function findUpdate(releases, { version, platform, arch, feedBase, app }) {
+export function findUpdate(releases, { version, platform, arch, feedBase, app, lang = 'en' }) {
   if (!releases || !releases.length) return { ok: true, update: false };
   const kind = platform === 'darwin' ? 'dmg' : 'exe';
   let best = null, installer = null;
@@ -210,7 +342,7 @@ export function findUpdate(releases, { version, platform, arch, feedBase, app })
     ok: true,
     update: true,
     latest,
-    notes: best.notes,
+    notes: notesIn(best, lang),
     published: best.published,
     page: best.page,
     download: installer.url,
@@ -224,7 +356,7 @@ export function findSquirrel(releases, { version, arch }) {
     const zip = pickAsset(r, 'zip', arch);
     if (!zip) continue;
     if (compareVersions(r.version, version) <= 0) return null;
-    const body = { url: zip.url, name: r.version.text, notes: r.notes };
+    const body = { url: zip.url, name: r.version.text, notes: notesIn(r, 'en') };
     if (r.published) body.pub_date = r.published;
     return body;
   }
@@ -332,7 +464,9 @@ function readQuery(app, url, needPlatform) {
   }
   const arch = url.searchParams.get('arch');
   if (!ARCHES.includes(arch)) return { field: 'arch' };
-  return { value: { app, version, platform, arch } };
+  // optional, never an error: the language of the release notes (apps from 1.0.5 on send their UI language)
+  const lang = url.searchParams.get('lang') === 'bs' ? 'bs' : 'en';
+  return { value: { app, version, platform, arch, lang } };
 }
 
 async function releasesFor(ctx, app) {

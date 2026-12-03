@@ -1,7 +1,7 @@
 'use strict';
 // Dokumenti in-app updater, Windows path (auto.kind 'installer', API.md §4): download the setup .exe from the release
 // URL into a fresh temp folder (redirects followed, https only, progress, size check, sha256 check), then start it
-// detached once the app has saved everything and is quitting. Plain Node with injected fetch / fs / spawn, so the logic
+// detached once the app has saved everything and is quitting; old download folders are removed later (cleanupDownloads). Plain Node with injected fetch / fs / spawn, so the logic
 // is unit-tested on any platform (update/test.js); it only RUNS on Windows. Shared, copied into src/main/generated/.
 const crypto = require('crypto');
 const nodeFs = require('fs');
@@ -89,6 +89,8 @@ async function download(url, expected, { fetchImpl = globalThis.fetch, fs = node
 }
 
 // Starts the downloaded installer on its own (it outlives the app, which quits right after). Never through a shell.
+// The app is still quitting when it starts; the installer (each app's scripts/installer-win.nsh, customCheckAppRunning)
+// waits up to 30 s for it to exit before it asks to close it.
 function launch(file, { spawn = require('child_process').spawn, platform = process.platform } = {}) {
   if (platform !== 'win32') throw new InstallerError('platform', 'the installer only runs on Windows');
   if (!path.isAbsolute(file) || !/\.exe$/i.test(file)) throw new InstallerError('url', 'not an installer path');
@@ -97,4 +99,63 @@ function launch(file, { spawn = require('child_process').spawn, platform = proce
   return child;
 }
 
-module.exports = { download, launch, InstallerError, MAX_REDIRECTS };
+// ---------------------------------------------------------------- cleaning up old downloads
+
+// download() puts each installer into its own fs.mkdtemp folder "<tmpdir>/dokumenti-update-XXXXXX" (6 random
+// characters), and the installer runs from there, so it cannot be deleted right away. Old ones are removed later
+// (update-main.js, a while after the app started, when no update of this app is in progress). Only folders whose name
+// is exactly that pattern, directly in the temp folder, that hold nothing but plain files, and in which nothing changed
+// for STALE_MS (another Dokumenti app may be downloading into its own folder right now) are removed; never a link, never
+// anything below a sub-folder.
+const DOWNLOAD_DIR_RE = /^dokumenti-update-[A-Za-z0-9]{6}$/;
+const STALE_MS = 60 * 60 * 1000;
+
+// Pure decision. entries: [{ name, dir: boolean (a real directory, not a link), files: [{ name, file: boolean (a plain
+// file, not a link or folder), mtimeMs }], mtimeMs }]. -> names to delete.
+function staleDownloads(entries, now, { staleMs = STALE_MS, keep = [] } = {}) {
+  const out = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!e || typeof e.name !== 'string' || !DOWNLOAD_DIR_RE.test(e.name) || e.dir !== true || keep.includes(e.name)) continue;
+    const files = Array.isArray(e.files) ? e.files : null;
+    if (!files || files.some(f => !f || f.file !== true || typeof f.name !== 'string' || /[\\/]/.test(f.name) || f.name === '..' || f.name === '.')) continue;
+    const newest = Math.max(e.mtimeMs, ...files.map(f => f.mtimeMs));
+    if (!Number.isFinite(newest) || !Number.isFinite(now) || now - newest < staleMs) continue;
+    out.push(e.name);
+  }
+  return out;
+}
+
+// Reads <tmpdir>, deletes what staleDownloads() picks: its files one by one, then the empty folder. Never throws
+// (a file still in use, e.g. a running installer on Windows, stays until the next time). -> names removed
+function cleanupDownloads({ fs = nodeFs, tmpdir = os.tmpdir(), now = Date.now(), staleMs = STALE_MS, keep = [] } = {}) {
+  const removed = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(tmpdir, { withFileTypes: true })
+      .filter(d => DOWNLOAD_DIR_RE.test(d.name))
+      .map(d => {
+        const dir = path.join(tmpdir, d.name);
+        try {
+          const st = fs.lstatSync(dir);
+          if (!st.isDirectory() || st.isSymbolicLink()) return { name: d.name, dir: false };
+          const files = fs.readdirSync(dir).map(n => {
+            const fst = fs.lstatSync(path.join(dir, n));
+            return { name: n, file: fst.isFile() && !fst.isSymbolicLink(), mtimeMs: fst.mtimeMs };
+          });
+          return { name: d.name, dir: true, files, mtimeMs: st.mtimeMs };
+        } catch (e) { return { name: d.name, dir: false }; }
+      });
+  } catch (e) { return removed; }
+  for (const name of staleDownloads(entries, now, { staleMs, keep })) {
+    const dir = path.join(tmpdir, name);
+    const entry = entries.find(e => e.name === name);
+    try {
+      for (const f of entry.files) fs.unlinkSync(path.join(dir, f.name));
+      fs.rmdirSync(dir);
+      removed.push(name);
+    } catch (e) { /* in use or gone: next time */ }
+  }
+  return removed;
+}
+
+module.exports = { download, launch, InstallerError, MAX_REDIRECTS, DOWNLOAD_DIR_RE, STALE_MS, staleDownloads, cleanupDownloads };

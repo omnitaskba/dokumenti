@@ -2066,6 +2066,23 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.ok(checked >= 40, 'checked ' + checked);
   });
 
+  await test('File button menu: every shortcut shown is the native accelerator (Export as PDF ⇧⌘E / Ctrl+Shift+E, as in Tekst and Skripta)', () => {
+    const app = fs.readFileSync(path.join(appRoot, 'src', 'renderer', 'app.js'), 'utf8');
+    const fileMenu = /const FILE_MENU = \[([\s\S]*?)\n {2}\];/.exec(app)[1];
+    const rows = [...fileMenu.matchAll(/\{ id: '(\w+)'[^\n]*/g)].map(m => [m[1], /labelKey: '([\w.]+)'/.exec(m[0])[1], (/shortcut: '([^']+)'/.exec(m[0]) || [])[1] || '']);
+    assert.equal(rows.length, 7);
+    for (const platform of ['darwin', 'win32']) {
+      const items = walk(menuFor(platform)).filter(i => i.click && i.visible !== false);
+      for (const [id, key, kbd] of rows) {
+        const item = items.find(i => i.label === i18n.t(key));
+        assert.ok(item, id);
+        assert.equal(shortcuts.label(kbd, platform), shortcuts.acceleratorLabel(item.accelerator, platform), `${platform} ${id}`);
+      }
+      const pdf = items.find(i => i.id === 'exportPdf');
+      assert.equal(shortcuts.acceleratorLabel(pdf.accelerator, platform), platform === 'darwin' ? '⇧⌘E' : 'Ctrl+Shift+E');
+    }
+  });
+
   await test('Windows icon: build/icon.ico has 16…256 px entries and is what make-icon.js draws', () => {
     const ico = fs.readFileSync(path.join(appRoot, 'build', 'icon.ico'));
     assert.equal(ico.readUInt16LE(2), 1);

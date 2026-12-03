@@ -225,6 +225,26 @@ async function featureChecks({ doc, wc, js, shot, marker, expectWords, pdfOut, c
     check('superscript button', va === 'superscript' && pressed, { how, va, pressed });
   });
 
+  // 3b. the font field lists Tekst's fonts (shared/fonts.js) plus the document's own (Calibri in the sample), and
+  // choosing one with real clicks in its dropdown sets it on the selected word
+  await step('fonts', async () => {
+    const want = require('../shared/fonts.js').FAMILIES;
+    const how = await d.selectWord('mixes');
+    await d.clickSel('#tab-home');
+    await d.clickSel('#group-home .tk-sd [data-item="btn-fontFamily-toggle"]'); // the field's arrow opens its list
+    const rows = await d.until(() => js(`(() => { const m = document.querySelector('.sd-font-combobox__listbox');
+      return m ? [...m.querySelectorAll('[role=option]')].map(o => o.textContent.trim()) : null; })()`), 3000);
+    const docFonts = await d.sd('return sd.fonts.getDocumentFontOptions().map(o => o.logicalFamily);');
+    const listed = !!rows && want.every(f => rows.includes(f)) && docFonts.every(f => rows.includes(f)) && rows.includes('Calibri');
+    check('font field lists ' + want.join(', ') + ' and the document\'s fonts', listed, { rows, docFonts });
+    const p = await js(`(() => { const o = [...document.querySelectorAll('.sd-font-combobox__listbox [role=option]')].find(o => o.textContent.trim() === 'Georgia');
+      if (!o) return null; o.scrollIntoView({ block: 'nearest' }); const b = o.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+    if (p) await d.click(p.x, p.y, { pause: 400 });
+    const family = await d.until(async () => { const v = await d.readProp('mixes', 'fontFamily'); return typeof v === 'string' && /^"?Georgia/.test(v) ? v : null; }, 3000);
+    const label = await js(`(() => { const b = document.querySelector('#group-home .tk-sd [data-item="btn-fontFamily"]'); const i = b && b.querySelector('input'); return i ? i.value : b && b.textContent.trim(); })()`);
+    check('choosing Georgia in the font field', !!p && !!family && /Georgia/.test(label || ''), { how, clicked: !!p, family: family || await d.readProp('mixes', 'fontFamily'), label });
+  });
+
   // 4. keyboard shortcuts on a scratch paragraph
   await step('shortcuts', async () => {
     const res = {};

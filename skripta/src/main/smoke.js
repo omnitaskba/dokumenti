@@ -543,6 +543,11 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
       fs.writeFileSync(path.join(supShotsDir, name + '.png'), (await webContents.capturePage()).toPNG());
     };
     const switchTo = async (lang) => { applySettings({ language: lang }); await settingsApplied(wc, { language: lang }); };
+    // the page and the scene panel at narrow and normal widths (before the shared support / update checks)
+    const desk = await deskLayoutCheck({ win: doc.win, wc, js, switchTo, shot: supShot });
+    console.log('DESK: ' + desk.report);
+    if (!desk.ok) return fail('page and scene panel: ' + desk.report);
+    notes.desk = desk.report;
     const sup = await require('./generated/support-smoke')(support, {
       viaMenu: () => Menu.getApplicationMenu().getMenuItemById('reportProblem').click(), setLanguage: switchTo, parent: doc.win, shot: supShot,
     });
@@ -592,7 +597,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const ok = errors.length === 0 && doc.blocked.length === 0;
     finish(ok, `opened ${path.basename(input)} in ${notes.readyMs} ms, ${pag.pageCount} pages (sheets ${shapes.heights.join('/')} px); typed a scene (${notes.flow.length} flow checks, autocomplete ${notes.replyPopup.join('>')}); ` +
       `dual side by side; scene move + undo; find ${finds.join('/')}; statistics ${st.pages} pages ${st.scenes} scenes ${st.words} words; rename ${renamed}; saved ${out}; PDF ${doc.lastPrint.pages} sheets; ` +
-      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; help: ${notes.help}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
+      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; desk: ${notes.desk}; help: ${notes.help}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
   } catch (e) {
     finish(false, 'exception: ' + (e && e.stack || e) + '; errors: ' + JSON.stringify(errors));
   }
@@ -1061,6 +1066,65 @@ async function dialogFitCheck({ win, wc, js, switchTo, shot }) {
     await wait(300);
   }
   return { ok: !fails.length, report: `720x396, bs/en, 100/200 %: ${counts.length} dialog checks` + (fails.length ? ' -> FAIL ' + fails.join(' | ') : ' ok') };
+}
+
+// The script page and the scene panel (shared/desk-fit.js) at the minimum width (720 px) with the panel open and closed, on
+// both sides of the width where the panel and the whole page stop fitting side by side, and at the default 1240 px, in
+// Bosnian and English: the page always lies whole inside the editor (no horizontal scroll); beside the panel while both
+// fit (actual size), else the panel floats over the desk and the page keeps the whole width (scaled down when even that
+// is too narrow). Screenshots desk-<width>-<open|closed>-<lang>.png.
+async function deskLayoutCheck({ win, wc, js, switchTo, shot }) {
+  const fails = [];
+  const notes = [];
+  const [w0, h0] = win.getContentSize();
+  const STATE = `(() => {
+    const R = el => { const b = el.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width }; };
+    const ed = document.getElementById('editor'), nav = document.getElementById('navigator'), page = window.__skripta.view.dom;
+    const e = ed.getBoundingClientRect();
+    const cs = getComputedStyle(nav);
+    return { page: R(page), edL: e.left, edR: e.left + ed.clientWidth, hscroll: ed.scrollWidth - ed.clientWidth, docScroll: document.documentElement.scrollWidth - innerWidth,
+      nav: nav.hidden ? null : R(nav), navOuter: nav.hidden ? 0 : nav.offsetWidth + parseFloat(cs.marginLeft) + parseFloat(cs.marginRight),
+      overlay: document.getElementById('workspace').classList.contains('nav-overlay'), floating: cs.position === 'absolute',
+      zoom: Number(document.getElementById('sheet').style.zoom || 1), scrollbar: ed.offsetWidth - ed.clientWidth, vw: innerWidth };
+  })()`;
+  const at = async (width, open) => {
+    win.setContentSize(width, h0);
+    await js(`(() => { if (!document.getElementById('navigator').hidden !== ${open}) window.__skripta.command('navigator'); return true; })()`);
+    await wait(350);
+    return js(STATE);
+  };
+  try {
+    await js("window.__skripta.setMode('script'); window.__skripta.setZoom(100); true");
+    const pageW = (await at(1240, false)).page.w; // actual size (Letter: 816 px)
+    for (const lang of ['bs', 'en']) {
+      await switchTo(lang);
+      const wide = await at(1240, true);
+      const bp = Math.ceil(wide.navOuter + pageW + 32 + wide.scrollbar); // panel + whole page + the desk's margins
+      const cases = [[720, true], [720, false], [1000, true], [bp - 1, true], [bp, true], [1240, true]];
+      for (const [width, open] of cases) {
+        const st = await at(width, open);
+        const tag = `${lang} ${width} ${open ? 'open' : 'closed'}`;
+        const inside = st.page.l >= st.edL - 0.5 && st.page.r <= st.edR + 0.5 && st.hscroll <= 0 && st.docScroll <= 0;
+        const wantOverlay = open && width < bp;
+        // beside the panel; floating over the page, it covers only what does not fit (the page moved right first)
+        const covered = st.nav ? Math.max(0, st.nav.r - st.page.l) : 0;
+        const beside = !open || (wantOverlay ? covered <= Math.max(0, st.navOuter + st.page.w + 32 + st.scrollbar - width) + 1.5 : covered === 0);
+        const room = (open && !wantOverlay ? width - st.navOuter : width) - st.scrollbar - 32;
+        const actual = room >= pageW ? Math.abs(st.page.w - pageW) < 1 : st.page.w < pageW;
+        if (!inside || st.overlay !== wantOverlay || st.floating !== wantOverlay || !beside || !actual) fails.push(tag + ' ' + JSON.stringify(st));
+        else notes.push(`${width}${open ? '' : '/closed'} ${wantOverlay ? 'overlay (covers ' + Math.round(covered) + ' px) ' : ''}${Math.round(st.zoom * 100)}%`);
+        if (width === 720 || width === 1240 || (lang === 'en' && (width === bp - 1 || width === 1000))) await shot(wc, `desk-${width}-${open ? 'open' : 'closed'}-${lang}`);
+      }
+      if (lang === 'en') notes.push('breakpoint ' + bp);
+    }
+  } catch (e) {
+    fails.push('exception ' + (e && e.message));
+  } finally {
+    win.setContentSize(w0, h0);
+    await js("(() => { if (document.getElementById('navigator').hidden) window.__skripta.command('navigator'); return true; })()");
+    await wait(300);
+  }
+  return { ok: !fails.length, report: notes.join(', ') + (fails.length ? ' -> FAIL ' + fails.join(' | ') : ' ok') };
 }
 
 // Undo / redo shortcuts act on the script wherever the focus is (scene list item, panel tab, toolbar button, title

@@ -165,7 +165,10 @@ body.ready #loading { display: none; }
 
 /* ------------------------------------------------------------------ workspace: navigator + desk */
 
-#workspace { flex: 1; min-height: 0; display: flex; gap: 0; }
+#workspace { flex: 1; min-height: 0; display: flex; gap: 0; position: relative; }
+/* a window too narrow for the panel beside the whole page (app.js fitDesk, shared/desk-fit.js): the panel floats over
+   the desk, the page keeps the whole width and moves right as far as it can (--desk-shift on #desk) */
+#workspace.nav-overlay #navigator { position: absolute; top: 0; bottom: 0; left: 0; z-index: 15; box-shadow: var(--shadow-pop); }
 #navigator {
   flex: none;
   width: 270px;
@@ -197,7 +200,8 @@ body.ready #loading { display: none; }
 .nav-list .syn:hover { color: var(--ink); }
 
 #editor { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: transparent; position: relative; }
-#desk { padding: var(--space-3) var(--space-5) var(--space-6); min-width: min-content; box-sizing: border-box; }
+#desk { padding: var(--space-3) var(--space-5) var(--space-6) calc(var(--space-5) + var(--desk-shift, 0px)); /* shift: desk-fit.js */ min-width: min-content; box-sizing: border-box;
+  overflow-x: clip; /* the desk strips between pages (.pg-desk) reach 40 px past the page: never a horizontal scroll */ }
 #sheet { width: var(--page-w, 8.5in); margin: 0 auto; }
 /* the title page above page 1 (Review ▸ Title page): print.js's title sheet, not part of the script text */
 .title-preview { width: max-content; margin: 0 auto 28px; cursor: pointer; outline: none; }

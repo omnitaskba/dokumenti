@@ -22,6 +22,7 @@ const fdx = require('../../shared/fdx.js');
 const paginateLib = require('../../shared/paginate.js');
 const stats = require('../../shared/stats.js');
 const layout = require('../../shared/layout.js');
+const { deskFit } = require('../../shared/desk-fit.js');
 const model = require('../../shared/model.js');
 const treatmentLib = require('../../shared/treatment.js');
 const schemaMod = require('./schema.js');
@@ -164,13 +165,14 @@ function applyGeometry() {
   let style = $('element-css');
   if (!style) { style = document.createElement('style'); style.id = 'element-css'; document.head.append(style); }
   style.textContent = elementCss();
+  fitDesk(); // the paper's width
   document.documentElement.style.setProperty('--pb-label', JSON.stringify(t('pb.label')));
 }
 
 // ------------------------------------------------------------------ editor
 
 function pageOptions() {
-  return { paper: settings.paper, sceneNumbers: SCENE_NUMBERS, zoom: ui.zoom / 100, titlePage };
+  return { paper: settings.paper, sceneNumbers: SCENE_NUMBERS, zoom: pageScale, titlePage };
 }
 
 function sceneHeadingPrefixes() {
@@ -880,6 +882,7 @@ function editNavSummary(syn) {
 function setNavigator(on) {
   ui.navigator = on;
   $('navigator').hidden = !on;
+  fitDesk();
   if (on) renderNavigator(true);
   refreshPressed();
   api.invoke('ui:navigator', on);
@@ -1065,11 +1068,33 @@ $('replace-all').addEventListener('click', () => replaceAll());
 const ZOOM_STEPS = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
 function setZoom(value) {
   ui.zoom = Math.max(50, Math.min(200, Math.round(value)));
-  $('sheet').style.zoom = String(ui.zoom / 100);
-  $('treatment-wrap').style.zoom = String(ui.zoom / 100);
-  $('title-sheet').style.zoom = String(ui.zoom / 100);
+  $('treatment-wrap').style.zoom = String(ui.zoom / 100); // the cards reflow to the window's width
+  fitDesk(true);
   updateStatus();
-  if (view && view.__pages) view.__pages.remeasure();
+}
+
+// The page and the scene panel in the window (shared/desk-fit.js): the panel floats over the desk when it and the whole
+// page don't fit side by side, and the page is scaled down when it is wider than its room. Runs on every change of the
+// workspace's size (window, strip height), the panel, the zoom and the paper.
+let pageScale = 1; // the sheet's CSS zoom: the chosen zoom × the fit
+function fitDesk(remeasure = false) {
+  const ws = $('workspace'), nav = $('navigator'), ed = $('editor');
+  const cs = !nav.hidden && getComputedStyle(nav);
+  const panel = cs ? nav.offsetWidth + parseFloat(cs.marginLeft) + parseFloat(cs.marginRight) : 0;
+  const paper = layout.PAPER[settings.paper] || layout.PAPER.letter;
+  const r = deskFit({ workspace: ws.clientWidth, panel, scrollbar: ed.offsetWidth - ed.clientWidth, pageIn: paper.width, zoom: ui.zoom / 100 });
+  ws.classList.toggle('nav-overlay', r.overlay);
+  $('desk').style.setProperty('--desk-shift', r.shift + 'px');
+  const changed = Math.abs(r.scale - pageScale) > 1e-6;
+  pageScale = r.scale;
+  $('sheet').style.zoom = String(pageScale);
+  $('title-sheet').style.zoom = String(pageScale);
+  if ((changed || remeasure) && view && view.__pages) view.__pages.remeasure();
+}
+if (typeof ResizeObserver === 'function') { // the workspace's size; the editor's also changes when its scrollbar comes or goes
+  const ro = new ResizeObserver(() => fitDesk());
+  ro.observe($('workspace'));
+  ro.observe($('editor'));
 }
 function zoomStep(dir) {
   const cur = ui.zoom;

@@ -1741,7 +1741,7 @@ async function smokeChrome(doc) {
   const m1 = await menu();
   check('menu-opens-on-click', m1.open && m1.role === 'menu' && m1.expanded === 'true' && m1.focus === 'menu' &&
     m1.items === 'new,open,save,saveAs,print,exportPdf,settings' && m1.labels === 'New|Open…|Save|Save As…|Print…|Export as PDF…|Settings…' &&
-    m1.kbd === '⌘N|⌘O|⌘S|⇧⌘S|⌘P||⌘,' && m1.icons === 7 && m1.seps === 2, JSON.stringify(m1));
+    m1.kbd === '⌘N|⌘O|⌘S|⇧⌘S|⌘P|⇧⌘E|⌘,' && m1.icons === 7 && m1.seps === 2, JSON.stringify(m1));
   const seq = [];
   for (const k of ['Down', 'Down', 'End', 'Home', 'Up']) { await pressKey(wc, k); seq.push((await menu()).focus); }
   check('menu-arrows', seq.join() === 'new,open,settings,new,settings', seq.join());

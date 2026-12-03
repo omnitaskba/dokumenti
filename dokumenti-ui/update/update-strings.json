@@ -29,6 +29,8 @@
     "deferred.edited": "A document was changed while it was being saved.",
     "failed.title": "The update could not be installed",
     "failed.text": "Download the new version and install it yourself.",
+    "notinstalled.title": "The update was not installed",
+    "notinstalled.text": "{app} is still version {current}: version {latest} could not be installed, probably because {app} had not finished closing when the installer started. Your documents were saved first and are unchanged.",
     "button.install": "Install and Restart",
     "button.download": "Download…",
     "button.later": "Later",
@@ -36,11 +38,12 @@
     "button.ok": "OK",
     "button.close": "Close",
     "button.hide": "Hide",
+    "button.retry": "Try Again",
     "settings.heading": "Updates",
     "settings.switch": "Check for updates automatically",
     "settings.version": "Installed version: {version}",
     "settings.check": "Check Now",
-    "settings.hint": "Only the app’s name and version, the operating system and the processor type are sent, and whether this is its first check ever and its first check of the day. The server keeps only daily totals, with nothing that identifies you or this computer."
+    "settings.hint": "Only the app’s name, version and language, the operating system and the processor type are sent, and whether this is its first check ever and its first check of the day. The server keeps only daily totals, with nothing that identifies you or this computer."
   },
   "bs": {
     "menu.check": "Provjeri ažuriranja…",
@@ -72,6 +75,8 @@
     "deferred.edited": "Dokument je izmijenjen dok se čuvao.",
     "failed.title": "Ažuriranje nije moguće instalirati",
     "failed.text": "Preuzmite novu verziju i instalirajte je sami.",
+    "notinstalled.title": "Ažuriranje nije instalirano",
+    "notinstalled.text": "{app} je i dalje verzija {current}: verzija {latest} nije mogla biti instalirana, vjerovatno zato što se {app} još nije bio zatvorio kad je instalacija počela. Vaši dokumenti su prije toga sačuvani i nisu promijenjeni.",
     "button.install": "Instaliraj i ponovo pokreni",
     "button.download": "Preuzmi…",
     "button.later": "Kasnije",
@@ -79,10 +84,11 @@
     "button.ok": "U redu",
     "button.close": "Zatvori",
     "button.hide": "Sakrij",
+    "button.retry": "Pokušaj ponovo",
     "settings.heading": "Ažuriranja",
     "settings.switch": "Automatski provjeravaj ažuriranja",
     "settings.version": "Instalirana verzija: {version}",
     "settings.check": "Provjeri sada",
-    "settings.hint": "Šalju se samo naziv i verzija programa, operativni sistem i vrsta procesora, te da li je to prva provjera uopšte i prva provjera tog dana. Server čuva samo dnevne zbirne brojke, bez ičega po čemu bi se mogli prepoznati vi ili ovaj računar."
+    "settings.hint": "Šalju se samo naziv, verzija i jezik programa, operativni sistem i vrsta procesora, te da li je to prva provjera uopšte i prva provjera tog dana. Server čuva samo dnevne zbirne brojke, bez ičega po čemu bi se mogli prepoznati vi ili ovaj računar."
   }
 }

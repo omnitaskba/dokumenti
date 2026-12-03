@@ -76,7 +76,7 @@ function menuTemplate({ platform, t, appName, actions, recent = [], quickBar = t
         { label: t('menu.file.save'), accelerator: 'CmdOrCtrl+S', click: send('save') },
         { label: t('menu.file.saveAs'), accelerator: 'Shift+CmdOrCtrl+S', click: send('saveAs') },
         { type: 'separator' },
-        { id: 'exportPdf', label: t('menu.file.exportPdf'), click: send('exportPdf') },
+        { id: 'exportPdf', label: t('menu.file.exportPdf'), accelerator: 'Shift+CmdOrCtrl+E', click: send('exportPdf') },
         { id: 'print', label: t('menu.file.print'), accelerator: 'CmdOrCtrl+P', click: send('print') },
         ...(mac ? [] : [
           { type: 'separator' },

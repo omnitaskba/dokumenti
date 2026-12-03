@@ -3,7 +3,8 @@
 // by its scripts/sync-ui.js): the server answer (dokumenti/server/API.md §4) parsed and validated, URL rules, semver
 // comparison, the check schedule, the prompt policy (skipped version, once per version per day), the settings state,
 // the macOS signature check, the state machine of the update window, the save-before-restart sequence, and window
-// placement (also used by support-main.js). Unit-tested by update/test.js.
+// placement (also used by support-main.js), and whether an attempted Windows install happened (installOutcome).
+// Unit-tested by update/test.js.
 // support-server.js sits next to this file in the apps' generated/ folders, and in ../support/ in dokumenti-ui
 const server = (() => { try { return require('./support-server'); } catch (e) { return require('../support/support-server'); } })();
 
@@ -12,6 +13,7 @@ const FIRST_CHECK_MS = 20 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const PROMPT_AGAIN_MS = 24 * 60 * 60 * 1000;
 const NOTES_MAX = 4000;
+const PENDING_MAX_MS = 7 * 24 * 60 * 60 * 1000; // an attempted install older than this is forgotten
 const SEMVER_RE = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 // ---------------------------------------------------------------- versions
@@ -42,15 +44,17 @@ function compareSemver(a, b) {
 
 // ---------------------------------------------------------------- URLs
 
-// The check request: only app, version, platform and arch (API.md §4), plus, at most once each, the anonymous count
-// flags `first=1` (this copy has never been counted) and `daily=1` (first check of this UTC day) from countFlags();
-// nothing else is sent: no install id, nothing that tells one copy from another.
-function checkUrl({ app, version, platform, arch, count }, env = process.env) {
+// The check request: only app, version, platform and arch (API.md §4), the UI language `lang` ('en' | 'bs', for the
+// language of the release notes; left out when not given), plus, at most once each, the anonymous count flags
+// `first=1` (this copy has never been counted) and `daily=1` (first check of this UTC day) from countFlags(); nothing
+// else is sent: no install id, nothing that tells one copy from another.
+function checkUrl({ app, version, platform, arch, count, lang }, env = process.env) {
   if (!APPS.includes(app)) throw new Error('unknown app ' + app);
   if (!parseSemver(version)) throw new Error('not a version: ' + version);
   const q = new URLSearchParams({ version: String(version), platform: platform === 'win32' ? 'win32' : 'darwin', arch: arch === 'x64' ? 'x64' : 'arm64' });
   if (count && count.first === true) q.append('first', '1');
   if (count && count.daily === true) q.append('daily', '1');
+  if (lang != null) q.append('lang', lang === 'bs' ? 'bs' : 'en');
   return `${server.serverBase(env)}/api/updates/${app}?${q}`;
 }
 
@@ -113,7 +117,9 @@ function parseResponse(r, { app, current, platform }, env = process.env) {
 
 // settings.json "updates": { auto: boolean (check automatically, default on), skipped: version | null,
 // prompted: { version, at } | null (last automatic prompt), counted: { first: boolean, day: 'YYYY-MM-DD' | null }
-// (anonymous counting: was this copy counted as a new install, the last UTC day it was counted as active) }
+// (anonymous counting: was this copy counted as a new install, the last UTC day it was counted as active),
+// pending: { from, to, at } (only present after the Windows installer for version `to` was started from version
+// `from` at `at`; read and removed on the next start, see installOutcome) }
 const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 function isDay(d) {
   if (typeof d !== 'string' || !DAY_RE.test(d)) return false;
@@ -124,15 +130,42 @@ function sanitizeCounted(c) {
   const o = c && typeof c === 'object' && !Array.isArray(c) ? c : {};
   return { first: o.first === true, day: isDay(o.day) ? o.day : null };
 }
+function sanitizePending(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+  if (typeof p.from !== 'string' || !parseSemver(p.from) || typeof p.to !== 'string' || !parseSemver(p.to)) return null;
+  if (!Number.isFinite(p.at) || p.at <= 0) return null;
+  return { from: p.from, to: p.to, at: p.at };
+}
 function sanitizeState(s) {
   const o = s && typeof s === 'object' && !Array.isArray(s) ? s : {};
   const p = o.prompted && typeof o.prompted === 'object' ? o.prompted : null;
+  const pending = sanitizePending(o.pending);
   return {
     auto: typeof o.auto === 'boolean' ? o.auto : true,
     skipped: typeof o.skipped === 'string' && parseSemver(o.skipped) ? o.skipped : null,
     prompted: p && typeof p.version === 'string' && parseSemver(p.version) && Number.isFinite(p.at) && p.at > 0 ? { version: p.version, at: p.at } : null,
     counted: sanitizeCounted(o.counted),
+    ...(pending ? { pending } : {}), // only while an attempted install is unconfirmed (keeps the usual shape otherwise)
   };
+}
+
+// ---------------------------------------------------------------- after an attempted install (Windows)
+
+// On the start after the installer was started (state.pending), running `current`:
+//   'none'      nothing was attempted
+//   'installed' current is the version installed (or newer): it worked
+//   'failed'    still exactly the version the install started from, within PENDING_MAX_MS: tell the user, offer to retry
+//   'clear'     anything else (another version, an old or odd record): forget it silently
+// Every result but 'none' means: clear `pending` now, so the message is shown at most once.
+function installOutcome(state, current, now) {
+  const p = sanitizeState(state).pending;
+  if (!p) return 'none';
+  const c = compareSemver(current, p.to);
+  if (c === null) return 'clear';
+  if (c >= 0) return 'installed';
+  if (current !== p.from) return 'clear';
+  if (!Number.isFinite(now) || now < p.at || now - p.at > PENDING_MAX_MS) return 'clear';
+  return 'failed';
 }
 
 // ---------------------------------------------------------------- anonymous counting
@@ -207,9 +240,11 @@ function signatureKind(output, teamId) {
 
 // ---------------------------------------------------------------- the update window
 
-// state: { view, ... }. Views: checking | uptodate | error | available | downloading | ready | installing | deferred | failed.
+// state: { view, ... }. Views: checking | uptodate | error | available | downloading | ready | installing | deferred | failed
+//   | notinstalled (the start after an attempted install found the old version still running).
 // Events: { type: 'check' } | { type: 'result', res, current, canAuto } | { type: 'install' } | { type: 'progress', percent }
 //   | { type: 'downloaded' } | { type: 'saving' } | { type: 'saveFailed', errors } | { type: 'failed', message }
+//   | { type: 'notInstalled', current, latest }
 // Unknown events or events that make no sense in a view leave the state as it is.
 function transition(state, ev) {
   const st = state || { view: 'idle' };
@@ -236,6 +271,9 @@ function transition(state, ev) {
       return ['ready', 'installing'].includes(st.view) ? { ...st, view: 'deferred', errors: (ev.errors || []).slice(0, 5) } : st;
     case 'failed':
       return ['available', 'downloading', 'ready', 'installing'].includes(st.view) ? { ...st, view: 'failed', message: String(ev.message || '').slice(0, 300) } : st;
+    case 'notInstalled':
+      if (['downloading', 'ready', 'installing'].includes(st.view) || !parseSemver(ev.current) || !parseSemver(ev.latest)) return st;
+      return { view: 'notinstalled', current: ev.current, latest: ev.latest };
     default:
       return st;
   }
@@ -248,6 +286,7 @@ function buttons(st) {
     case 'downloading': return ['hide'];
     case 'failed': return [...(st.download ? ['download'] : []), 'close'];
     case 'checking': return ['close'];
+    case 'notinstalled': return ['later', 'retry'];
     case 'ready': case 'installing': return [];
     default: return ['ok'];
   }
@@ -331,8 +370,8 @@ function resizeKeepingCentre(win, before, screen) {
 }
 
 module.exports = {
-  APPS, FIRST_CHECK_MS, CHECK_EVERY_MS, PROMPT_AGAIN_MS, NOTES_MAX,
-  parseSemver, compareSemver, checkUrl, isAllowedFeed, cleanNotes, parseResponse, sanitizeState, shouldPrompt,
+  APPS, FIRST_CHECK_MS, CHECK_EVERY_MS, PROMPT_AGAIN_MS, NOTES_MAX, PENDING_MAX_MS,
+  parseSemver, compareSemver, checkUrl, isAllowedFeed, cleanNotes, parseResponse, sanitizeState, shouldPrompt, installOutcome,
   utcDay, countFlags, countedAfter,
   createScheduler, signatureKind, transition, buttons, saveForRestart,
   placeWindow, anchorBounds, positionWindow, bringToAnchor, resizeKeepingCentre,

@@ -310,7 +310,7 @@
     { id: 'save', icon: 'save', labelKey: 'menu.file.save', shortcut: '⌘S' },
     { id: 'saveAs', icon: 'save-as', labelKey: 'menu.file.saveAs', shortcut: '⇧⌘S' }, // also "save as CSV" (file type)
     { id: 'print', icon: 'print', labelKey: 'menu.file.print', shortcut: '⌘P', separatorBefore: true },
-    { id: 'exportPdf', icon: 'export-pdf', labelKey: 'menu.file.exportPdf' },
+    { id: 'exportPdf', icon: 'export-pdf', labelKey: 'menu.file.exportPdf', shortcut: '⇧⌘E' }, // as in Tekst and Skripta
     { id: 'settings', icon: 'settings', labelKey: 'menu.app.settings', shortcut: '⌘,', separatorBefore: true },
   ];
   const fileMenu = DokumentiFileMenu.attach($('filebtn'), {

@@ -65,3 +65,30 @@
   DeleteRegKey /ifempty SHCTX "Software\OMNITASK"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend
+
+; The app may still be running when this installer starts: the in-app updater (dokumenti-ui/update/win-installer.js)
+; starts it while the app is quitting, and an older app version or a slow or hung quit can take a while.
+; electron-builder's own check (_CHECK_APP_RUNNING) asks to close a running app straight away; here the installer first
+; waits up to 30 s (one check a second) for the app to exit by itself. If it is still running after that,
+; electron-builder's check takes over as usual: it asks to close the app (OK / Cancel), ends it, and if that fails asks
+; to close it by hand (Retry / Cancel). Cancel leaves the old version installed; the app says so on its next start
+; (update-core.js installOutcome). Shared by Tabele, Tekst and Skripta: keep this block identical in their
+; scripts/installer-win.nsh.
+!include "getProcessInfo.nsh"
+Var pid ; electron-builder declares it only without customCheckAppRunning; _CHECK_APP_RUNNING needs it
+!macro customCheckAppRunning
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  Push $R9
+  StrCpy $R9 0
+  dokumentiWaitForApp:
+    !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+    ${If} $R0 == 0
+    ${AndIf} $R9 < 30
+      IntOp $R9 $R9 + 1
+      DetailPrint `Waiting for "${PRODUCT_NAME}" to close.`
+      Sleep 1000
+      Goto dokumentiWaitForApp
+    ${EndIf}
+  Pop $R9
+  !insertmacro _CHECK_APP_RUNNING
+!macroend

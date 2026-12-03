@@ -228,7 +228,7 @@ Asked by the app (main process) on launch and, say, every few hours while runnin
 turned update checks off in Settings. No body; everything is in the URL. `HEAD` works too.
 
 ```
-GET /api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64
+GET /api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64&lang=bs
 ```
 
 | Parameter | Rule |
@@ -239,6 +239,7 @@ GET /api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64
 | `arch` | `arm64` \| `x64` (Electron: `process.arch`; a Mac app built as universal sends the arch it is running on) |
 | `first` | optional, anonymous counting: `1` while this copy of the app has never had a check answered (a new install). |
 | `daily` | optional, anonymous counting: `1` on the copy's first answered check of the current UTC day (an active install). |
+| `lang` | optional: the app's UI language, `bs` or `en`; picks the language of `notes`. Anything else (or none: apps up to 1.0.4) means English. Never an error, never stored or counted. |
 
 Validation is in the order app, version, platform, arch:
 `400 {"ok":false,"error":"invalid","field":"version"}`.
@@ -280,7 +281,7 @@ Update available:
   "ok": true,
   "update": true,
   "latest": "1.0.2",
-  "notes": "Faster opening of large files.\nFixes printing.",
+  "notes": "• Faster opening of large files\n• Fixes printing",
   "published": "2026-11-25T09:30:00.000Z",
   "page": "https://github.com/omnitaskba/dokumenti/releases/tag/tabele-v1.0.2",
   "download": "https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.2/Tabele-1.0.2-universal.dmg",
@@ -291,13 +292,32 @@ Update available:
 | Field | Meaning |
 | --- | --- |
 | `latest` | version offered (no `v`) |
-| `notes` | the GitHub release text as plain text (Markdown source, not rendered; control characters and HTML comments removed; at most 4000 characters, ending in `…` when cut). Show it as text, never as HTML. |
+| `notes` | the list of changes from the GitHub release text, as plain text in the language asked for (`lang`), see "Release notes" below. Show it as text, never as HTML. |
 | `published` | ISO 8601 UTC time the release was published, or `null` |
 | `page` | the release's page on GitHub (fallback: the releases list) |
 | `download` | the human installer for this platform/arch: the `.dmg` on `darwin`, the `.exe` on `win32`. Open it in the browser (`shell.openExternal`). |
 | `auto` | how the app can update itself, or `null` when it can only send the user to `download`: |
 | | `{"kind":"squirrel-mac","feed":"<url>"}` (darwin, the release has a `.zip` for this arch): pass `feed` to Electron's `autoUpdater.setFeedURL({ url: feed })` and call `checkForUpdates()`; the feed is endpoint 5. |
 | | `{"kind":"installer","url":"<.exe url>","sha256":"<64 lowercase hex>" \| null,"size":<bytes> \| null}` (win32): download `url`, check `size` and, when not `null`, `sha256`, then run it. |
+
+### Release notes
+
+`notes` (and the Squirrel feed's `notes`, always English) is made from the release body
+(`dokumenti-ui/docs/RELEASING.md`, "Release notes"):
+
+- A heading `English` or `Bosanski` (any level, e.g. `## Bosanski`) starts that language's section, which runs to the
+  next heading of the same or a higher level. `lang=bs` gets the Bosanski section, everything else the English one;
+  without an English section, the text outside the language sections is English. No (or an empty) Bosanski section:
+  English.
+- Sections headed Install / Download / Checksums / SHA-256 (also Instalacija, Preuzimanje, …), code blocks and
+  `sha256(…)=` lines are left out.
+- If the chosen text has a Markdown list, only the list items are kept, one per line, starting with `• ` (nested
+  items indented by two spaces, numbered items keep `1. `); all other paragraphs (install instructions, links,
+  checksums) are dropped. Without a list, its paragraphs are kept, separated by an empty line.
+- Markdown markers are removed (`**bold**`, `_italic_`, `` `code` ``, `[text](url)` → `text`, HTML tags, `&amp;` …).
+- Control characters and HTML comments are removed; at most 4000 characters, ending in `…` when cut.
+
+The `sha256(<file>)=` lines are still read from the full body for `auto.sha256`.
 
 All URLs in `download`, `auto.url` and the Squirrel `url` start with
 `https://github.com/omnitaskba/dokumenti/releases/download/` (anything else in a release is ignored);

@@ -41,6 +41,47 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
   const samplePath = path.join(root, 'sample.fountain');
   const B = (type, text, attrs) => model.createBlock(type, text, attrs);
 
+  await test('page and scene panel (desk-fit.js): the page is never cut off; the panel floats over it when both do not fit', () => {
+    const { deskFit } = require('../src/shared/desk-fit');
+    const PANEL = 282; // #navigator: 270 px + its 12 px left margin
+    const letter = 8.5, a4 = 8.27;
+    // default window (1240): side by side, actual size
+    assert.deepStrictEqual(deskFit({ workspace: 1240, panel: PANEL, pageIn: letter }), { overlay: false, fit: 1, scale: 1, shift: 0 });
+    // just below the breakpoint the page moves right into the free room: the floating panel covers nothing yet
+    assert.strictEqual(deskFit({ workspace: 1129, panel: PANEL, pageIn: letter }).shift, 1129 - 32 - 816);
+    assert.strictEqual(deskFit({ workspace: 1000, panel: PANEL, pageIn: letter }).shift, 1000 - 32 - 816);
+    assert.strictEqual(deskFit({ workspace: 720, panel: PANEL, pageIn: letter }).shift <= 1, true, 'no room left at 720 px');
+    assert.strictEqual(deskFit({ workspace: 720, pageIn: letter }).shift, 0);
+    // breakpoint: panel + 816 + 2 × 16 = 1130 (Letter), 1108 (A4); a Windows scrollbar moves it
+    assert.strictEqual(deskFit({ workspace: 1130, panel: PANEL, pageIn: letter }).overlay, false);
+    assert.strictEqual(deskFit({ workspace: 1129, panel: PANEL, pageIn: letter }).overlay, true);
+    assert.strictEqual(deskFit({ workspace: 1129, panel: PANEL, pageIn: letter }).fit, 1, 'the page keeps its size under the floating panel');
+    assert.strictEqual(deskFit({ workspace: 1108, panel: PANEL, pageIn: a4 }).overlay, false);
+    assert.strictEqual(deskFit({ workspace: 1130, panel: PANEL, scrollbar: 17, pageIn: letter }).overlay, true);
+    // minimum window (720): the page fits the whole width, panel open (floating) or closed
+    for (const panel of [PANEL, 0]) {
+      for (const scrollbar of [0, 17]) {
+        const r = deskFit({ workspace: 720, panel, scrollbar, pageIn: letter });
+        assert.strictEqual(r.overlay, panel > 0);
+        assert.ok(r.fit < 1 && 816 * r.fit + 32 <= 720 - scrollbar && 816 * r.fit + 32 > 720 - scrollbar - 2, JSON.stringify(r));
+      }
+    }
+    // no panel: actual size from 848 px on
+    assert.strictEqual(deskFit({ workspace: 848, pageIn: letter }).fit, 1);
+    assert.ok(deskFit({ workspace: 847, pageIn: letter }).fit < 1);
+    // the chosen zoom multiplies the fit: 100 % is as large as fits, 200 % twice that (scrolls, as asked for)
+    const z = deskFit({ workspace: 720, panel: PANEL, pageIn: letter, zoom: 2 });
+    assert.strictEqual(z.scale, 2 * z.fit);
+    assert.ok(deskFit({ workspace: 100, pageIn: letter }).fit >= 0.25);
+    // wired in the renderer: the sheet and title sheet use the fitted zoom, pagination measures with it, the workspace's
+    // size and the panel re-fit it; the floating panel and the clipped desk strips are in style.css
+    const app = read('src/renderer/src/app.js');
+    const css = read('src/renderer/style.css');
+    assert.ok(/zoom: pageScale/.test(app) && /\$\('sheet'\)\.style\.zoom = String\(pageScale\)/.test(app) && /\$\('title-sheet'\)\.style\.zoom = String\(pageScale\)/.test(app));
+    assert.ok(/ro\.observe\(\$\('workspace'\)\)/.test(app) && /function setNavigator\(on\) \{[^}]*fitDesk\(\)/.test(app) && /style\.textContent = elementCss\(\);\n\s+fitDesk\(\)/.test(app));
+    assert.ok(/#workspace\.nav-overlay #navigator \{ position: absolute;/.test(css) && /#desk \{[^}]*overflow-x: clip;/.test(css) && /var\(--desk-shift, 0px\)/.test(css) && /--desk-shift', r\.shift/.test(app));
+  });
+
   await test('format library: its own tests (test/shared/run.js)', () => {
     const r = spawnSync(process.execPath, [path.join(root, 'test', 'shared', 'run.js')], { encoding: 'utf8', cwd: root });
     const tail = (r.stdout + r.stderr).trim().split('\n').slice(-3).join(' | ');
@@ -632,7 +673,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(pkg.license, 'GPL-3.0-only');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
     assert.strictEqual(pkg.productName, 'Skripta');
-    assert.strictEqual(pkg.version, '1.0.1');
+    assert.strictEqual(pkg.version, '1.0.2');
     assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
     for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);

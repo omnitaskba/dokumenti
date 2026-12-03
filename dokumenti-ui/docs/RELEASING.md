@@ -1,4 +1,8 @@
-# Releasing a Dokumenti app (Tabele, Tekst, …)
+# Releasing a Dokumenti app (Tabele, Tekst, Skripta)
+
+The apps are developed directly in the `omnitaskba/dokumenti` repository (`tabele/`, `tekst/`, `skripta/` next to
+`dokumenti-ui/` and `server/`); there is no separate working copy to copy from. Publishing a version is: build and
+check it (below), commit, push, then create the GitHub release with the files from `dist/` ("Publishing" below).
 
 `npm run release` in an app folder runs its `scripts/build.js --release`, which uses the shared
 `../dokumenti-ui/scripts/release.js` (signing, notarisation, DMG) and `../dokumenti-ui/scripts/notices.js`
@@ -51,13 +55,16 @@ both ways to create the profile.
 ```sh
 cd ../tabele && npm run release          # dist/Tabele-<version>-arm64.dmg + dist/Tabele-<version>-arm64.zip
 cd ../tekst  && npm run release          # dist/Tekst-<version>-arm64.dmg + dist/Tekst-<version>-arm64.zip
+cd ../skripta && npm run release         # dist/Skripta-<version>-arm64.dmg + dist/Skripta-<version>-arm64.zip
 npm run release -- --universal           # dist/<App>-<version>-universal.dmg + .zip (arm64 + x86_64, about 1.8x the size)
 npm run release -- --skip-notarize       # sign + DMG only, no upload (for testing the signed app)
 npm run release -- --dry-run             # print every command against the bundle already in dist/
 ```
 
-A full release uploads the app (zipped) and then the DMG to Apple's notary service. Tekst's full release currently
-REFUSES to build (see "Licences" below).
+A full release uploads the app (zipped) and then the DMG to Apple's notary service.
+
+Windows (all three apps): `npm run installer:win` builds `dist/<App>-<version>-win-x64-setup.exe` (unsigned, per
+user; electron-builder's NSIS target with the app's `scripts/installer-win.nsh`).
 
 ## What each step does and verifies
 
@@ -103,7 +110,7 @@ decide the names:
       `Tabele-1.0.2-universal.zip`; the `-universal` / `-arm64` token decides which Macs get it). Without the `.zip`
       the app only offers "Download…" (no "Install and Restart"); without the `.dmg` macOS clients are not offered
       the release at all.
-- [ ] **Windows** (when available): upload `Tabele-<version>-win-x64-setup.exe` (`npm run installer:win`) and put this
+- [ ] **Windows**: upload `Tabele-<version>-win-x64-setup.exe` (`npm run installer:win`) and put this
       line in the release notes, exactly once for that file (what `openssl dgst -sha256 <file>` prints):
 
       ```
@@ -111,10 +118,55 @@ decide the names:
       ```
 
       Without it the Windows app offers only "Download…" (it never runs an installer it cannot verify).
-- [ ] **Release notes** are shown in the app as plain text (Markdown source, max 4000 characters); write them for
-      users. Keep the `sha256(...)` line at the end.
-- [ ] After publishing: the update server caches the list for up to ~15 minutes. Then, from an older signed version,
-      App menu → Check for Updates… shows the new version.
+- [ ] **Release notes**: follow "Release notes" below (a Markdown list of changes, in English and in Bosnian). Keep
+      the `sha256(...)` lines at the end.
+- [ ] After publishing: the update server reloads the releases list from GitHub every 10 minutes
+      (`UPDATES_CACHE_SECONDS`, default 600), and its answers may be cached for another 5 minutes
+      (`Cache-Control: public, max-age=300`, e.g. by Cloudflare). So within about 10 minutes, at most 15, an older
+      version shows the new one under Check for Updates… (macOS app menu, Windows Help menu / Help tab).
+
+## Release notes
+
+The update window shows only the **list of changes**, as plain text, in the app's language. The update server makes it
+from the release body (`server/src/updates.js` `releaseNotes`, `server/API.md` §4 "Release notes"); the app sends its
+UI language (`lang=en|bs`) with the check. The rest of the body (system requirements, install steps, Windows warnings,
+checksums) stays on the GitHub page for people who download by hand. Convention:
+
+```markdown
+**Tabele 1.0.5** for macOS 13 or later and Windows 10 or 11 (64-bit).
+
+## English
+
+- Faster opening of large files
+- Printing works on A4 paper again
+
+## Bosanski
+
+- Brže otvaranje velikih datoteka
+- Štampanje na A4 papiru ponovo radi
+
+## Install
+
+If you have an earlier version, the app offers this update by itself. Otherwise download `Tabele-1.0.5-universal.dmg` …
+
+**Windows:** download `Tabele-1.0.5-win-x64-setup.exe` …
+
+sha256(Tabele-1.0.5-universal.dmg)= <hex>
+sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
+```
+
+- The changes are a Markdown **list** (`- `). Only list items reach the app, one per line as `• …`; a paragraph next to
+  the list does not. `**bold**`, `` `code` ``, links and other Markdown are shown as plain text (the link text only),
+  so write items that read well without them.
+- A heading `## English` / `## Bosanski` (any level; `Bosnian` works too) starts that language's list; it runs to the
+  next heading of the same level. Bosnian apps get the Bosanski list, all others the English one. Without a Bosanski
+  section, Bosnian apps get the English list; without an English heading, the list outside the language sections is
+  the English one (so older bodies, a list right under the title line, still work).
+- Everything under a heading `Install`, `Download`, `Checksums`, `SHA-256` (or `Instalacija`, `Preuzimanje`) is left
+  out, as are code blocks and `sha256(…)=` lines. The `sha256(<file>)=` lines are still read from the whole body for
+  the Windows installer's checksum, so keep them (anywhere, e.g. at the end or under `## Checksums`).
+- At most 4000 characters reach the app. Published releases are not edited for this; the rules above apply to all
+  of them (their English list is shown).
 
 ## Testing the DMG on another Mac
 
@@ -130,7 +182,7 @@ decide the names:
 
 ## Pre-flight checklist (before the first public release, and every release)
 
-- [ ] **Bundle identifier final** (`bundleId` in package.json: `app.omnitask.Tabele`, `app.omnitask.Tekst`). It must never
+- [ ] **Bundle identifier final** (`bundleId` in package.json: `app.omnitask.Tabele`, `app.omnitask.Tekst`, `app.omnitask.Skripta`). It must never
       change after the first public release (settings, permissions and updates are tied to it).
 - [ ] **Source URL filled in**: package.json `repository.url` points to the public source of exactly this version
       (tag it). While it is empty, About and SOURCE.txt show a written offer ("available on request from OMNITASK
@@ -140,6 +192,9 @@ decide the names:
       and re-review `scripts/licence-review.json` after any dependency update (keys are `name@version`).
 - [ ] `npm test` passes; `npm run release -- --skip-notarize`, then smoke the signed app
       (`dist/<App>-darwin-arm64/<App>.app/Contents/MacOS/<App> --smoke-test …`).
-- [ ] Licences: nothing in `scripts/licence-review.json` with `blocksPublicRelease: true` (Tekst: the proprietary
-      `@superdoc/docx-engine` — needs a written agreement with SuperDoc or a different engine).
+- [ ] Licences: nothing in `scripts/licence-review.json` with `blocksPublicRelease: true` (currently none in any app;
+      Tekst pins SuperDoc to a version without the proprietary `@superdoc/docx-engine`, so it has no exceptions).
       `DOKUMENTI_ALLOW_BLOCKED_LICENCES=1` lets a notarised build through for testing only; never distribute it.
+- [ ] Windows: from the previous version installed with its setup.exe, Help → Check for Updates… → Install and Restart
+      ends in the new version; `%TEMP%\dokumenti-update-*` folders older than an hour disappear about a minute after
+      a later start.

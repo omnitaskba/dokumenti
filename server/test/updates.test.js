@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { start } from './helpers.js';
 import {
   parseVersion, compareVersions, parseTag, classifyAsset, allowedAssetUrl, extractSha256,
-  normalizeReleases, findUpdate, findSquirrel, cleanNotes, UpdateFeed,
+  normalizeReleases, findUpdate, findSquirrel, cleanNotes, UpdateFeed, releaseNotes, plainInline,
 } from '../src/updates.js';
 import { loadConfig } from '../src/config.js';
 
@@ -139,6 +139,87 @@ test('notes become plain text of at most 4000 characters', () => {
   assert.equal(cleanNotes(null), '');
 });
 
+// The body of tabele-v1.0.4 as published on GitHub (shortened checksums): the app must see only the change list.
+const BODY_104 = `**Tabele 1.0.4** for macOS 13 or later (Apple Silicon and Intel) and Windows 10 or 11 (64-bit).
+
+- A new toolbar: a File button for the file menu, with the tools grouped in tabs
+- A Help tab with Report a problem, Request a feature, Check for updates and About
+- The floating format bar has a close button
+
+If you have an earlier version, the app offers this update by itself (or use Check for updates in the Help tab). Otherwise download \`Tabele-1.0.4-universal.dmg\`, open it and drag Tabele onto Applications. The \`.zip\` file is used by the in-app updater. Signed by OMNITASK d.o.o. Sarajevo and notarised by Apple.
+
+**Windows:** download \`Tabele-1.0.4-win-x64-setup.exe\` (or the portable \`Tabele-1.0.4-win-x64.zip\`). Step-by-step instructions are in the README: https://github.com/omnitaskba/dokumenti#windows
+
+sha256(Tabele-1.0.4-universal.dmg)= ${'0'.repeat(64)}
+sha256(Tabele-1.0.4-win-x64-setup.exe)= ${HEX_EXE}
+`;
+
+test('release notes: only the change list, as plain text with "• " bullets', () => {
+  const n = releaseNotes(BODY_104);
+  assert.equal(n.en, [
+    '• A new toolbar: a File button for the file menu, with the tools grouped in tabs',
+    '• A Help tab with Report a problem, Request a feature, Check for updates and About',
+    '• The floating format bar has a close button',
+  ].join('\n'));
+  assert.equal(n.bs, n.en, 'no Bosnian section: English');
+  for (const bad of [/\*\*/, /^- /m, /sha256/i, /\.dmg/, /Windows/, /`/]) assert.doesNotMatch(n.en, bad);
+  // continuation lines, nested and numbered items, inline Markdown
+  assert.equal(releaseNotes('Intro text.\n\n* **Faster** [opening](https://x.example/a) of `big` files\n  and _quicker_ saving\n    - nested ~~old~~ item\n1. First\n2) Second\n\nOutro.').en,
+    '• Faster opening of big files and quicker saving\n  • nested old item\n1. First\n2. Second');
+  // no list: the paragraphs, without checksum lines
+  assert.equal(releaseNotes(`Better charts.\r\n\nFixes **printing**.\nsha256(a.exe)= ${HEX_EXE}`).en, 'Better charts.\n\nFixes printing.');
+  assert.equal(releaseNotes('').en, '');
+  assert.equal(releaseNotes(null).bs, '');
+  // code blocks and horizontal rules are not list items
+  assert.equal(releaseNotes('- one\n\n```\n- not an item\nsha256: x\n```\n\n***\n- two').en, '• one\n• two');
+});
+
+test('release notes: "## English" / "## Bosanski" sections, Install and Checksums sections left out', () => {
+  const body = [
+    '**Tabele 1.0.5** for macOS and Windows.',
+    '',
+    '## English',
+    '- Faster opening of large files',
+    '- Fixes printing',
+    '',
+    '## Bosanski',
+    '- Brže otvaranje velikih datoteka',
+    '- Ispravljeno štampanje',
+    '',
+    '## Install',
+    '- Download `Tabele-1.0.5-universal.dmg` and drag it to Applications',
+    '### Windows',
+    '- Run the setup',
+    '',
+    '## Checksums',
+    `sha256(Tabele-1.0.5-win-x64-setup.exe)= ${HEX_EXE}`,
+  ].join('\n');
+  assert.deepEqual(releaseNotes(body), {
+    en: '• Faster opening of large files\n• Fixes printing',
+    bs: '• Brže otvaranje velikih datoteka\n• Ispravljeno štampanje',
+  });
+  // only a Bosnian section: the rest of the body is the English text
+  assert.deepEqual(releaseNotes('- Faster\n\nDownload it.\n\n### Bosanski:\n- Brže\n\n## SHA-256\n- x.exe: abc'), { en: '• Faster', bs: '• Brže' });
+  // an empty Bosnian section falls back to English
+  assert.deepEqual(releaseNotes('## English\n- Faster\n## Bosanski\n\n## Preuzimanje\n- x'), { en: '• Faster', bs: '• Faster' });
+  // the sha256 lines are still found in the full body (the Windows installer needs them)
+  const list = [release('tabele-v1.0.5', ['Tabele-1.0.5-win-x64-setup.exe'], { body })];
+  const r = normalizeReleases(list, REPO);
+  assert.equal(r.tabele[0].assets[0].sha256, HEX_EXE);
+  const base = { version: v('1.0.4'), platform: 'win32', arch: 'x64', feedBase: 'x', app: 'tabele' };
+  assert.equal(findUpdate(r.tabele, { ...base, lang: 'bs' }).notes, '• Brže otvaranje velikih datoteka\n• Ispravljeno štampanje');
+  assert.equal(findUpdate(r.tabele, { ...base, lang: 'en' }).notes, '• Faster opening of large files\n• Fixes printing');
+  assert.equal(findUpdate(r.tabele, base).notes, '• Faster opening of large files\n• Fixes printing', 'no lang: English');
+  assert.equal(findUpdate(r.tabele, { ...base, lang: 'de' }).notes, '• Faster opening of large files\n• Fixes printing');
+});
+
+test('release notes: inline Markdown to plain text', () => {
+  assert.equal(plainInline('**bold** __b__ *it* _it_ `code` ~~gone~~'), 'bold b it it code gone');
+  assert.equal(plainInline('see [the page](https://x.example/a_(b)) and ![logo](i.png) <https://x.example>'), 'see the page and logo https://x.example');
+  assert.equal(plainInline('<b>x</b> &amp; y &lt;3 \\*literal\\*'), 'x & y <3 *literal*');
+  assert.equal(plainInline('snake_case_name and 2*3*4 stay'), 'snake_case_name and 2*3*4 stay');
+});
+
 test('normalizing drops drafts, prereleases, bad tags and foreign asset URLs', () => {
   const list = fixture();
   list.push(release('tekst-v9.0.0', ['Tekst-9.0.0-universal.dmg'], {
@@ -152,7 +233,7 @@ test('normalizing drops drafts, prereleases, bad tags and foreign asset URLs', (
   assert.equal(r.tekst[0].page, `https://github.com/${REPO}/releases`);
   assert.deepEqual(r.prezentacije, []);
   assert.equal(r.tabele[0].assets.find((a) => a.kind === 'exe').sha256, HEX_EXE);
-  assert.equal(r.tabele[0].notes.includes('\r'), false);
+  assert.equal(r.tabele[0].notes.en.includes('\r'), false);
   assert.deepEqual(normalizeReleases({ message: 'Not Found' }, REPO).tabele, []);
 });
 
@@ -208,7 +289,7 @@ test('squirrel selection', () => {
   assert.deepEqual(findSquirrel(r.tabele, { version: v('1.0.1'), arch: 'arm64' }), {
     url: `${DL}/tabele-v1.0.2/Tabele-1.0.2-universal.zip`,
     name: '1.0.2',
-    notes: r.tabele[0].notes,
+    notes: r.tabele[0].notes.en,
     pub_date: '2026-11-25T09:30:00.000Z',
   });
   assert.equal(findSquirrel(r.tabele, { version: v('1.0.2'), arch: 'arm64' }), null);
@@ -325,6 +406,13 @@ test('GET /api/updates/<app>: update, no update, headers', async () => {
 
     const w = await (await s.req('/api/updates/tabele?version=1.0.1&platform=win32&arch=x64')).json();
     assert.deepEqual(w.auto, { kind: 'installer', url: `${DL}/tabele-v1.0.2/Tabele-1.0.2-win-x64-setup.exe`, sha256: HEX_EXE, size: 1000 });
+
+    // lang: optional, picks the notes' language; an unknown value is no error (English)
+    for (const lang of ['bs', 'en', 'xx', '']) {
+      const l = await s.req(`/api/updates/tabele?version=1.0.1&platform=darwin&arch=arm64&lang=${lang}`);
+      assert.equal(l.status, 200, lang);
+      assert.equal((await l.json()).notes, 'Better charts.', lang);
+    }
 
     const same = await s.req('/api/updates/tabele?version=1.0.2&platform=darwin&arch=x64');
     assert.deepEqual(await same.json(), { ok: true, update: false, latest: '1.0.2' });

@@ -18,16 +18,18 @@ const cap = s => s[0].toUpperCase() + s.slice(1);
 
 // -> null when valid, else the first bad field (API.md §4: app, version, platform, arch). Stricter than the server
 // (which ignores anything else) so that tests notice a client sending more: the check may carry the anonymous count
-// flags first=1 / daily=1 (each at most once, value exactly "1"); the Squirrel feed carries none.
+// flags first=1 / daily=1 (each at most once, value exactly "1") and the UI language lang=en|bs (at most once); the
+// Squirrel feed carries none of them.
 function checkQuery(app, q, { squirrel = false } = {}) {
   if (!APPS.includes(app)) return 'app';
   if (!SEMVER.test(q.get('version') || '')) return 'version';
   if (!squirrel && !['darwin', 'win32'].includes(q.get('platform'))) return 'platform';
   if (!['arm64', 'x64'].includes(q.get('arch'))) return 'arch';
-  // only these parameters, nothing else (privacy: the client sends app, version, platform, arch and the count flags only)
-  const allowed = squirrel ? ['version', 'platform', 'arch'] : ['version', 'platform', 'arch', 'first', 'daily'];
+  // only these parameters, nothing else (privacy: the client sends app, version, platform, arch, language and the count flags only)
+  const allowed = squirrel ? ['version', 'platform', 'arch'] : ['version', 'platform', 'arch', 'first', 'daily', 'lang'];
   for (const k of q.keys()) if (!allowed.includes(k)) return k;
   for (const k of ['first', 'daily']) if (q.has(k) && (q.getAll(k).length !== 1 || q.get(k) !== '1')) return k;
+  if (q.has('lang') && (q.getAll('lang').length !== 1 || !['en', 'bs'].includes(q.get('lang')))) return 'lang';
   return null;
 }
 

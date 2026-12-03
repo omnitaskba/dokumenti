@@ -185,7 +185,7 @@ src/shared/    the screenplay format library (separate README)
 src/i18n/      en.json, bs.json, index.js
 scripts/       build.js, bundle.js, notices.js + licence-review.json, sync-ui.js, make-sample.js, make-icon.js, png.js,
                installer-win.js + installer-win.nsh
-docs/          WINDOWS-TESTING.md, RELEASE-NOTES-1.0.0.md, RELEASE-NOTES-1.0.1.md
+docs/          WINDOWS-TESTING.md, RELEASE-NOTES-1.0.0.md, RELEASE-NOTES-1.0.1.md, RELEASE-NOTES-1.0.2.md
 test/          run.js (npm test), smoke.js (npm run smoke), shared/run.js (library)
 ```
 
