@@ -266,6 +266,8 @@ body.ready #loading { display: none; }
 
 /* Treatment view: scene cards on the desk */
 #treatment { padding: var(--space-3) var(--space-5) var(--space-6); }
+/* beside the floating scene panel (nav-overlay): the cards reflow in the room right of it (app.js fitDesk, desk-fit.js inset) */
+#treatment-wrap { padding-left: var(--tr-inset, 0px); }
 #treatment[hidden], #desk[hidden], #treatment-wrap[hidden] { display: none; }
 .tr-bar { width: 7in; max-width: 100%; margin: var(--space-3) auto 0; display: flex; justify-content: flex-end; padding: 0 var(--space-5); box-sizing: border-box; }
 .export-treatment { background: var(--surface-chrome); box-shadow: var(--shadow-panel); }

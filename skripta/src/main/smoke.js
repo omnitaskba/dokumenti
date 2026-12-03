@@ -1072,7 +1072,9 @@ async function dialogFitCheck({ win, wc, js, switchTo, shot }) {
 // both sides of the width where the panel and the whole page stop fitting side by side, and at the default 1240 px, in
 // Bosnian and English: the page always lies whole inside the editor (no horizontal scroll); beside the panel while both
 // fit (actual size), else the panel floats over the desk and the page keeps the whole width (scaled down when even that
-// is too narrow). Screenshots desk-<width>-<open|closed>-<lang>.png.
+// is too narrow). The Treatment view in the same cases: its cards lie whole in the editor and never under the panel
+// (floating: laid out in the room right of it, reflowed to that width; beside it or closed: centred, as before).
+// Screenshots desk-<width>-<open|closed>-<lang>.png, treatment-<width>-<open|closed>-<lang>.png.
 async function deskLayoutCheck({ win, wc, js, switchTo, shot }) {
   const fails = [];
   const notes = [];
@@ -1087,6 +1089,42 @@ async function deskLayoutCheck({ win, wc, js, switchTo, shot }) {
       overlay: document.getElementById('workspace').classList.contains('nav-overlay'), floating: cs.position === 'absolute',
       zoom: Number(document.getElementById('sheet').style.zoom || 1), scrollbar: ed.offsetWidth - ed.clientWidth, vw: innerWidth };
   })()`;
+  const TR_STATE = `(() => {
+    const ed = document.getElementById('editor'), nav = document.getElementById('navigator');
+    const e = ed.getBoundingClientRect();
+    const R = el => { const b = el.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width }; };
+    const cards = [...document.querySelectorAll('#treatment .tr-card')].slice(0, 6).map(c => ({ ...R(c), num: c.querySelector('.tr-num').getBoundingClientRect().left,
+      heading: R(c.querySelector('.tr-heading')) }));
+    return { mode: window.__skripta.mode ? window.__skripta.mode() : null, cards, bar: R(document.getElementById('tr-export')), edL: e.left, edR: e.left + ed.clientWidth,
+      hscroll: ed.scrollWidth - ed.clientWidth, docScroll: document.documentElement.scrollWidth - innerWidth, navR: nav.hidden ? null : nav.getBoundingClientRect().right,
+      inset: parseFloat(getComputedStyle(document.getElementById('treatment-wrap')).paddingLeft) * Number(document.getElementById('treatment-wrap').style.zoom || 1),
+      zoom: Number(document.getElementById('treatment-wrap').style.zoom || 1),
+      shown: !document.getElementById('treatment-wrap').hidden };
+  })()`;
+  // the Treatment view at the current width / panel state: whole, beside the panel, reflowed to the room
+  const treatmentAt = async (tag, open, wantOverlay, navOuter) => {
+    await js("window.__skripta.setMode('treatment'); true");
+    await wait(350);
+    const st = await js(TR_STATE);
+    await js("window.__skripta.setMode('script'); true");
+    await wait(200);
+    const bad = [];
+    if (!st.shown || !st.cards.length) bad.push('no cards');
+    const room = st.edR - st.edL - (wantOverlay ? navOuter : 0); // the cards' room, in window px
+    const roomL = st.edL + (wantOverlay ? navOuter : 0);
+    const wantW = Math.min(672 * st.zoom, room - 32 * st.zoom); // .tr-column: 7in, max 100 % of #treatment (16 px padding each side)
+    for (const c of st.cards) {
+      if (c.l < st.edL - 0.5 || c.r > st.edR + 0.5) bad.push('outside the editor');
+      if (open && st.navR != null && (c.l < st.navR - 0.5 || c.num < st.navR - 0.5 || c.heading.l < st.navR - 0.5)) bad.push(`under the panel (card ${Math.round(c.l)}, number ${Math.round(c.num)}, panel to ${Math.round(st.navR)})`);
+      if (Math.abs(c.w - wantW) > 1.5) bad.push(`width ${Math.round(c.w)} for ${Math.round(wantW)}`);
+      if (Math.abs((c.l + c.r) / 2 - (roomL + st.edR) / 2) > 1.5) bad.push(`not centred in its room (${Math.round(c.l)}..${Math.round(c.r)} in ${Math.round(roomL)}..${Math.round(st.edR)})`);
+    }
+    if (open && st.navR != null && st.bar.l < st.navR - 0.5) bad.push('export button under the panel');
+    if (st.hscroll > 0 || st.docScroll > 0) bad.push('horizontal scroll');
+    if (!wantOverlay && st.inset !== 0) bad.push('inset ' + st.inset + ' without a floating panel');
+    if (bad.length) fails.push(`treatment ${tag}: ${[...new Set(bad)].join(', ')} ${JSON.stringify(st)}`);
+    return st;
+  };
   const at = async (width, open) => {
     win.setContentSize(width, h0);
     await js(`(() => { if (!document.getElementById('navigator').hidden !== ${open}) window.__skripta.command('navigator'); return true; })()`);
@@ -1113,7 +1151,22 @@ async function deskLayoutCheck({ win, wc, js, switchTo, shot }) {
         const actual = room >= pageW ? Math.abs(st.page.w - pageW) < 1 : st.page.w < pageW;
         if (!inside || st.overlay !== wantOverlay || st.floating !== wantOverlay || !beside || !actual) fails.push(tag + ' ' + JSON.stringify(st));
         else notes.push(`${width}${open ? '' : '/closed'} ${wantOverlay ? 'overlay (covers ' + Math.round(covered) + ' px) ' : ''}${Math.round(st.zoom * 100)}%`);
-        if (width === 720 || width === 1240 || (lang === 'en' && (width === bp - 1 || width === 1000))) await shot(wc, `desk-${width}-${open ? 'open' : 'closed'}-${lang}`);
+        const shoot = width === 720 || width === 1240 || (lang === 'en' && (width === bp - 1 || width === 1000));
+        if (shoot) await shot(wc, `desk-${width}-${open ? 'open' : 'closed'}-${lang}`);
+        const tr = await treatmentAt(tag, open, wantOverlay, st.navOuter);
+        if (tr.cards.length) notes.push(`treatment ${width}${open ? '' : '/closed'} cards ${Math.round(tr.cards[0].l)}..${Math.round(tr.cards[0].r)}${st.nav ? ' (panel to ' + Math.round(st.nav.r) + ')' : ''}`);
+        if (shoot) {
+          await js("window.__skripta.setMode('treatment'); true");
+          await wait(250);
+          await shot(wc, `treatment-${width}-${open ? 'open' : 'closed'}-${lang}`);
+          await js("window.__skripta.setMode('script'); true");
+        }
+      }
+      if (lang === 'en') { // 200 %: the cards still keep clear of the floating panel
+        await js('window.__skripta.setZoom(200); true');
+        const st = await at(720, true);
+        await treatmentAt('en 720 open 200%', true, true, st.navOuter);
+        await js('window.__skripta.setZoom(100); true');
       }
       if (lang === 'en') notes.push('breakpoint ' + bp);
     }
@@ -1121,6 +1174,7 @@ async function deskLayoutCheck({ win, wc, js, switchTo, shot }) {
     fails.push('exception ' + (e && e.message));
   } finally {
     win.setContentSize(w0, h0);
+    await js("window.__skripta.setMode('script'); window.__skripta.setZoom(100); true");
     await js("(() => { if (document.getElementById('navigator').hidden) window.__skripta.command('navigator'); return true; })()");
     await wait(300);
   }

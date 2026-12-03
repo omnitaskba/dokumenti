@@ -384,6 +384,9 @@ const HOME_GROUPS = [
   { sd: ['copyFormat', 'clearFormatting'], drop: 4 },
 ];
 
+// SuperDoc's own popups (children of <body>, or inside one) whose aria-labels are renamed (sd-labels.js)
+const SD_POPUP = '.sd-toolbar-dropdown-menu, .sd-font-combobox__listbox, .sd-tooltip-content';
+
 function buildHome() {
   const strip = $('group-home');
   for (const g of HOME_GROUPS) {
@@ -398,15 +401,24 @@ function buildHome() {
   new MutationObserver(adoptSuperDocControls).observe($('toolbar'), { childList: true, subtree: true });
   // SuperDoc's aria-labels are English (sd-labels.js): renamed on the adopted controls whenever SuperDoc (re)renders
   // them, and on its dropdowns and tooltips, which it mounts as children of <body>
-  new MutationObserver((records) => {
+  const relabel = new MutationObserver((records) => {
     for (const r of records) {
       if (r.type === 'attributes') localizeSdLabel(r.target);
       else for (const n of r.addedNodes) localizeSuperDocLabels(n);
     }
-  }).observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+  });
+  const watched = { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label'] };
+  relabel.observe(strip, watched);
+  // Popups are added to <body>: the font list (.sd-font-combobox__listbox) directly, the dropdown menus inside a
+  // container (naive-ui's .v-binder-follower-container) that stays there and gets the menu again on every opening,
+  // the tooltips either way. Each such element is renamed when it arrives and watched from then on.
   new MutationObserver((records) => {
     for (const r of records) {
-      for (const n of r.addedNodes) if (n.matches && n.matches('.sd-toolbar-dropdown-menu, .sd-tooltip-content')) localizeSuperDocLabels(n);
+      for (const n of r.addedNodes) {
+        if (n.nodeType !== 1 || !(n.matches(SD_POPUP) || n.matches('.v-binder-follower-container') || n.querySelector(SD_POPUP))) continue;
+        localizeSuperDocLabels(n);
+        relabel.observe(n, watched);
+      }
     }
   }).observe(document.body, { childList: true });
 }
@@ -415,7 +427,7 @@ function buildHome() {
 // rename it again; a label SuperDoc wrote since (not the one set here) is taken as the new original.
 function localizeSdLabel(el) {
   const cur = el.getAttribute && el.getAttribute('aria-label');
-  if (cur == null || !el.closest('.tk-sd, .sd-toolbar-dropdown-menu, .sd-tooltip-content')) return; // SuperDoc's only
+  if (cur == null || !(el.closest('.tk-sd') || el.closest(SD_POPUP))) return; // SuperDoc's only
   const en = cur === el.tkAriaSet ? el.tkAriaEn : cur;
   const name = sdLabels.ariaLabel(en, t);
   if (name == null) return;
@@ -428,8 +440,9 @@ function localizeSuperDocLabels(root) {
   if (!root || root.nodeType !== 1) return;
   localizeSdLabel(root);
   for (const el of root.querySelectorAll('[aria-label]')) localizeSdLabel(el);
-  if (root.matches('.sd-tooltip-content')) { // "Table options (disabled)"
-    for (const el of root.querySelectorAll('span')) {
+  for (const tip of [root, ...root.querySelectorAll('.sd-tooltip-content')]) { // "Table options (disabled)"
+    if (!tip.matches('.sd-tooltip-content')) continue;
+    for (const el of tip.querySelectorAll('span')) {
       if (el.textContent === sdLabels.DISABLED) el.textContent = t('superdoc.aria.disabled');
     }
   }

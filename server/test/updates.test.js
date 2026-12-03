@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { start } from './helpers.js';
 import {
   parseVersion, compareVersions, parseTag, classifyAsset, allowedAssetUrl, extractSha256,
-  normalizeReleases, findUpdate, findSquirrel, cleanNotes, UpdateFeed, releaseNotes, plainInline,
+  normalizeReleases, findUpdate, findSquirrel, cleanNotes, UpdateFeed, releaseNotes, plainInline, itemPlatform,
 } from '../src/updates.js';
 import { loadConfig } from '../src/config.js';
 
@@ -211,6 +211,74 @@ test('release notes: "## English" / "## Bosanski" sections, Install and Checksum
   assert.equal(findUpdate(r.tabele, { ...base, lang: 'en' }).notes, '• Faster opening of large files\n• Fixes printing');
   assert.equal(findUpdate(r.tabele, base).notes, '• Faster opening of large files\n• Fixes printing', 'no lang: English');
   assert.equal(findUpdate(r.tabele, { ...base, lang: 'de' }).notes, '• Faster opening of large files\n• Fixes printing');
+});
+
+test('release notes per platform: [mac] / [win] tags and "macOS:" / "Mac:" / "Windows:" items', () => {
+  // the shape of tabele-v1.0.5's body, with its shortcut item split by platform
+  const body = [
+    '**Tabele 1.0.5** for macOS 13 or later (Apple Silicon and Intel) and Windows 10 or 11 (64-bit).',
+    '',
+    '## English',
+    '',
+    '- [mac] Export as PDF… has a shortcut: ⇧⌘E',
+    '- [win] Export as PDF… has a shortcut: Ctrl+Shift+E',
+    '- Old update downloads are removed',
+    '- Windows: the installer waits until the app has closed',
+    '- **macOS:** a Mac-only fix',
+    '- Mac: another one',
+    '',
+    '## Bosanski',
+    '',
+    '- [mac] Izvezi kao PDF… ima prečicu: ⇧⌘E',
+    '- [WIN] Izvezi kao PDF… ima prečicu: Ctrl+Shift+E',
+    '- Stara preuzeta ažuriranja se brišu',
+    '- Windows: instalacija čeka da se program zatvori',
+    '',
+    '## Install',
+    '',
+    '**Windows:** download `Tabele-1.0.5-win-x64-setup.exe`.',
+    '',
+    '## Checksums',
+    '',
+    `sha256(Tabele-1.0.5-win-x64-setup.exe)= ${HEX_EXE}`,
+  ].join('\n');
+  assert.deepEqual(releaseNotes(body, 'darwin'), {
+    en: '• Export as PDF… has a shortcut: ⇧⌘E\n• Old update downloads are removed\n• macOS: a Mac-only fix\n• Mac: another one',
+    bs: '• Izvezi kao PDF… ima prečicu: ⇧⌘E\n• Stara preuzeta ažuriranja se brišu',
+  });
+  assert.deepEqual(releaseNotes(body, 'win32'), {
+    en: '• Export as PDF… has a shortcut: Ctrl+Shift+E\n• Old update downloads are removed\n• Windows: the installer waits until the app has closed',
+    bs: '• Izvezi kao PDF… ima prečicu: Ctrl+Shift+E\n• Stara preuzeta ažuriranja se brišu\n• Windows: instalacija čeka da se program zatvori',
+  });
+  // no platform: every item, tags removed
+  const all = releaseNotes(body);
+  assert.match(all.en, /^• Export as PDF… has a shortcut: ⇧⌘E\n• Export as PDF… has a shortcut: Ctrl\+Shift\+E\n/);
+  assert.doesNotMatch(all.en + all.bs, /\[(mac|win)\]/i);
+  assert.equal(releaseNotes(body, 'linux').en, all.en, 'an unknown platform: everything');
+  // what the update endpoint answers per platform and language; the Squirrel feed (macOS) has the Mac items
+  const list = [release('tabele-v1.0.5', ['Tabele-1.0.5-universal.dmg', 'Tabele-1.0.5-universal.zip', 'Tabele-1.0.5-win-x64-setup.exe'], { body })];
+  const r = normalizeReleases(list, REPO);
+  const base = { version: v('1.0.4'), feedBase: 'x', app: 'tabele' };
+  assert.equal(findUpdate(r.tabele, { ...base, platform: 'win32', arch: 'x64', lang: 'en' }).notes, releaseNotes(body, 'win32').en);
+  assert.equal(findUpdate(r.tabele, { ...base, platform: 'win32', arch: 'x64', lang: 'bs' }).notes, releaseNotes(body, 'win32').bs);
+  assert.doesNotMatch(findUpdate(r.tabele, { ...base, platform: 'win32', arch: 'x64', lang: 'bs' }).notes, /⌘/);
+  assert.equal(findUpdate(r.tabele, { ...base, platform: 'darwin', arch: 'arm64', lang: 'bs' }).notes, releaseNotes(body, 'darwin').bs);
+  assert.doesNotMatch(findUpdate(r.tabele, { ...base, platform: 'darwin', arch: 'arm64' }).notes, /Ctrl|Windows/);
+  assert.equal(findSquirrel(r.tabele, { version: v('1.0.4'), arch: 'arm64' }).notes, releaseNotes(body, 'darwin').en);
+  assert.equal(r.tabele[0].assets.find((a) => a.kind === 'exe').sha256, HEX_EXE);
+  // a tagged item's sub-items and continuation lines go with it; numbered items and untagged sub-items stay
+  const nested = '- [win] Windows only\n  continued\n    - its sub-item\n- For everyone\n    - [mac] a Mac sub-item\n    - a sub-item\n1. [mac] first\n2. second';
+  assert.equal(releaseNotes(nested, 'darwin').en, '• For everyone\n  • a Mac sub-item\n  • a sub-item\n1. first\n2. second');
+  assert.equal(releaseNotes(nested, 'win32').en, '• Windows only continued\n  • its sub-item\n• For everyone\n  • a sub-item\n2. second');
+  // the words only count at the very start, followed by a colon
+  assert.deepEqual(itemPlatform('Windows: x'), { platform: 'win32', text: 'Windows: x' });
+  assert.deepEqual(itemPlatform('**Windows**: x'), { platform: 'win32', text: '**Windows**: x' });
+  assert.deepEqual(itemPlatform('macOS : x'), { platform: 'darwin', text: 'macOS : x' });
+  assert.deepEqual(itemPlatform('[mac]x'), { platform: 'darwin', text: 'x' });
+  assert.deepEqual(itemPlatform('[Win]  x'), { platform: 'win32', text: 'x' });
+  for (const t of ['Windows warns when …', 'On Windows: x', 'Machine: x', 'Mackintosh: x', '[linux] x', 'x [mac]']) assert.equal(itemPlatform(t).platform, null, t);
+  // paragraphs (no list) are not filtered
+  assert.equal(releaseNotes('Windows: better.', 'darwin').en, 'Windows: better.');
 });
 
 test('release notes: inline Markdown to plain text', () => {

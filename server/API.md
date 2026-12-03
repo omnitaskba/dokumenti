@@ -302,7 +302,7 @@ Update available:
 
 ### Release notes
 
-`notes` (and the Squirrel feed's `notes`, always English) is made from the release body
+`notes` (and the Squirrel feed's `notes`, always English, macOS items) is made from the release body
 (`dokumenti-ui/docs/RELEASING.md`, "Release notes"):
 
 - A heading `English` or `Bosanski` (any level, e.g. `## Bosanski`) starts that language's section, which runs to the
@@ -314,6 +314,11 @@ Update available:
 - If the chosen text has a Markdown list, only the list items are kept, one per line, starting with `• ` (nested
   items indented by two spaces, numbered items keep `1. `); all other paragraphs (install instructions, links,
   checksums) are dropped. Without a list, its paragraphs are kept, separated by an empty line.
+- Per platform (`platform`): a list item that starts with `[mac]` or `[win]` (any case) is only in the notes for
+  `darwin` or `win32`, without the tag. An item that starts with `macOS:`, `Mac:` or `Windows:` (also in bold) is
+  treated the same way but keeps its text. A tagged item's sub-items and continuation lines go with it; untagged
+  items are for every platform. Paragraphs (a body without a list) are not filtered. The Squirrel feed gets the
+  `darwin` notes.
 - Markdown markers are removed (`**bold**`, `_italic_`, `` `code` ``, `[text](url)` → `text`, HTML tags, `&amp;` …).
 - Control characters and HTML comments are removed; at most 4000 characters, ending in `…` when cut.
 

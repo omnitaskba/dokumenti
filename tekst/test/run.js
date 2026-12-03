@@ -693,10 +693,42 @@ async function test(name, fn) {
     assert.strictEqual(sdLabels.ariaLabel('Text align', en), 'Alignment'); // = its tooltip
     assert.strictEqual(sdLabels.ariaLabel('Bold', en), 'Bold');
     assert.strictEqual(sdLabels.ariaLabel('Font family options', en), 'Font family options');
+    // a dropdown whose entry is a rendered panel without a label: SuperDoc writes "<name> - undefined"; that is just <name>
+    for (const [sdName, bsName, enName] of [['Text align', 'Poravnanje', 'Alignment'], ['Bullet list', 'Lista s oznakama', 'Bullet list'],
+      ['Numbered list', 'Numerisana lista', 'Numbered list'], ['Table actions', 'Opcije tabele', 'Table options'], ['Font family', 'Font', 'Font family']]) {
+      for (const tail of ['undefined', 'null', '', ' ']) {
+        assert.strictEqual(sdLabels.ariaLabel(`${sdName} - ${tail}`, bs), bsName, `${sdName} - ${tail}`);
+        assert.strictEqual(sdLabels.ariaLabel(`${sdName} - ${tail}`, en), enName, `${sdName} - ${tail}`);
+      }
+    }
+    assert.ok(sdSrc.includes('ariaLabel: `${item.attributes.value.ariaLabel} - ${option.label}`') && /type: "render"/.test(sdSrc), 'SuperDoc: render options without a label');
+    // the font list (Teleport to <body>, .sd-font-combobox__listbox): "Font family" and "Font family - <any font>",
+    // Tekst's fonts and a document's own (fonts.js), whatever the name
+    assert.ok(sdSrc.includes('"aria-label": `${ariaLabel.value} - ${option.label}`') && sdSrc.includes('sd-font-combobox__listbox') &&
+      sdSrc.includes('props.item.attributes?.value?.ariaLabel ?? "Font family"'), 'SuperDoc font combobox labels');
+    const fontNames = require('../src/shared/fonts').toolbarFonts([{ logicalFamily: 'Calibri' }, { logicalFamily: 'Aptos Display' },
+      { logicalFamily: 'Noto Sans - Condensed' }, { logicalFamily: 'Šrift čćž' }, { logicalFamily: 'undefinedFont' }]).map(o => o.label);
+    for (const f of fontNames) {
+      assert.strictEqual(sdLabels.ariaLabel(`Font family - ${f}`, bs), `Font - ${f}`);
+      assert.strictEqual(sdLabels.ariaLabel(`Font family - ${f}`, en), `Font family - ${f}`);
+    }
+    assert.strictEqual(sdLabels.ariaLabel('Font family - Noto Sans - Condensed', bs), 'Font - Noto Sans - Condensed');
+    // no name ever contains "undefined" (the font named "undefinedFont" above is a font name, kept as it is)
+    for (const lang of ['en', 'bs']) {
+      const tr = (k, v) => i18n.translate(lang, k, v);
+      for (const en0 of Object.keys(sdLabels.ARIA)) {
+        for (const form of [en0, `${en0} options`, `${en0} - undefined`, `${en0} - `, `${en0} - Arial`]) {
+          const name = sdLabels.ariaLabel(form, tr);
+          assert.ok(typeof name === 'string' && name.length && !/\bundefined\b/.test(name), `${lang}: ${form} -> ${name}`);
+        }
+      }
+    }
     // app.js: renamed on the adopted controls and on SuperDoc's dropdowns / tooltips (children of <body>), and again
     // when the language changes
     assert.ok(/import sdLabels from '\.\.\/\.\.\/shared\/sd-labels\.js'/.test(app));
-    assert.ok(/attributeFilter: \['aria-label'\]/.test(app) && app.includes("'.sd-toolbar-dropdown-menu, .sd-tooltip-content'"));
+    assert.ok(/attributeFilter: \['aria-label'\]/.test(app) && app.includes("const SD_POPUP = '.sd-toolbar-dropdown-menu, .sd-font-combobox__listbox, .sd-tooltip-content';"));
+    // popups are watched from when they arrive in <body> (the dropdown menus come back inside naive-ui's container)
+    assert.ok(app.includes("n.matches(SD_POPUP) || n.matches('.v-binder-follower-container') || n.querySelector(SD_POPUP)") && app.includes('relabel.observe(n, watched);'));
     assert.ok(/function applyLabels\(\) \{[\s\S]*?localizeSuperDocLabels\(\$\('group-home'\)\)[\s\S]*?\n\}/.test(app));
   });
 

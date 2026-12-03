@@ -46,7 +46,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const PANEL = 282; // #navigator: 270 px + its 12 px left margin
     const letter = 8.5, a4 = 8.27;
     // default window (1240): side by side, actual size
-    assert.deepStrictEqual(deskFit({ workspace: 1240, panel: PANEL, pageIn: letter }), { overlay: false, fit: 1, scale: 1, shift: 0 });
+    assert.deepStrictEqual(deskFit({ workspace: 1240, panel: PANEL, pageIn: letter }), { overlay: false, fit: 1, scale: 1, shift: 0, inset: 0 });
     // just below the breakpoint the page moves right into the free room: the floating panel covers nothing yet
     assert.strictEqual(deskFit({ workspace: 1129, panel: PANEL, pageIn: letter }).shift, 1129 - 32 - 816);
     assert.strictEqual(deskFit({ workspace: 1000, panel: PANEL, pageIn: letter }).shift, 1000 - 32 - 816);
@@ -73,6 +73,15 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const z = deskFit({ workspace: 720, panel: PANEL, pageIn: letter, zoom: 2 });
     assert.strictEqual(z.scale, 2 * z.fit);
     assert.ok(deskFit({ workspace: 100, pageIn: letter }).fit >= 0.25);
+    // the Treatment view: with the panel floating, its cards keep clear of the whole panel (they reflow to the room
+    // left); beside the panel (>= the breakpoint) or with the panel hidden nothing changes
+    for (const w of [720, 1000, 1129]) {
+      for (const scrollbar of [0, 17]) assert.strictEqual(deskFit({ workspace: w, panel: PANEL, scrollbar, pageIn: letter }).inset, PANEL, `${w}/${scrollbar}`);
+      assert.strictEqual(deskFit({ workspace: w, pageIn: letter }).inset, 0);
+      assert.strictEqual(deskFit({ workspace: w, panel: PANEL, pageIn: letter, zoom: 2 }).inset, PANEL, 'in window px, whatever the zoom');
+    }
+    for (const w of [1130, 1240, 1600]) assert.strictEqual(deskFit({ workspace: w, panel: PANEL, pageIn: letter }).inset, 0);
+    assert.strictEqual(deskFit({ workspace: 1000, panel: 282.4, pageIn: letter }).inset, 283, 'rounded up: never a fraction under the panel');
     // wired in the renderer: the sheet and title sheet use the fitted zoom, pagination measures with it, the workspace's
     // size and the panel re-fit it; the floating panel and the clipped desk strips are in style.css
     const app = read('src/renderer/src/app.js');
@@ -80,6 +89,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.ok(/zoom: pageScale/.test(app) && /\$\('sheet'\)\.style\.zoom = String\(pageScale\)/.test(app) && /\$\('title-sheet'\)\.style\.zoom = String\(pageScale\)/.test(app));
     assert.ok(/ro\.observe\(\$\('workspace'\)\)/.test(app) && /function setNavigator\(on\) \{[^}]*fitDesk\(\)/.test(app) && /style\.textContent = elementCss\(\);\n\s+fitDesk\(\)/.test(app));
     assert.ok(/#workspace\.nav-overlay #navigator \{ position: absolute;/.test(css) && /#desk \{[^}]*overflow-x: clip;/.test(css) && /var\(--desk-shift, 0px\)/.test(css) && /--desk-shift', r\.shift/.test(app));
+    assert.ok(/#treatment-wrap \{ padding-left: var\(--tr-inset, 0px\); \}/.test(css) && /\$\('treatment-wrap'\)\.style\.setProperty\('--tr-inset', \(r\.inset \/ \(ui\.zoom \/ 100\)\) \+ 'px'\)/.test(app));
   });
 
   await test('format library: its own tests (test/shared/run.js)', () => {
@@ -673,7 +683,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(pkg.license, 'GPL-3.0-only');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
     assert.strictEqual(pkg.productName, 'Skripta');
-    assert.strictEqual(pkg.version, '1.0.2');
+    assert.strictEqual(pkg.version, '1.0.3');
     assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
     for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);

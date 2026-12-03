@@ -53,18 +53,24 @@ const ARIA = {
 // The "(disabled)" note SuperDoc appends to a disabled control's tooltip
 const DISABLED = '(disabled)';
 
+// What SuperDoc's template literal makes of an option without a label
+const NO_OPTION = /^\s*(undefined|null)?\s*$/;
+
 /**
  * The UI-language name for one of SuperDoc's English aria-labels, or null if it is not one of the toolbar's.
  * Besides the plain names SuperDoc derives two forms: "<name> options" (a split button's or the font field's arrow)
- * and "<name> - <option>" (a dropdown entry; the option is already shown in the UI language or is a font / number).
+ * and "<name> - <option>" (a dropdown entry, SuperDoc's `${ariaLabel} - ${option.label}`: the option is already shown
+ * in the UI language, or is a font name (any font, the document's own included) or a number). A dropdown whose only
+ * entry is a rendered panel without a label (alignment, list styles, table actions) gets "<name> - undefined" from
+ * SuperDoc: that is just "<name>". No result ever contains "undefined".
  */
 function ariaLabel(en, t) {
   if (typeof en !== 'string') return null;
   if (Object.prototype.hasOwnProperty.call(ARIA, en)) return t(ARIA[en]);
   let m = /^(.+) options$/.exec(en);
   if (m && Object.prototype.hasOwnProperty.call(ARIA, m[1])) return t('superdoc.aria.options', { label: t(ARIA[m[1]]) });
-  m = /^(.+?) - (.+)$/.exec(en);
-  if (m && Object.prototype.hasOwnProperty.call(ARIA, m[1])) return `${t(ARIA[m[1]])} - ${m[2]}`;
+  m = /^(.+?) - ([\s\S]*)$/.exec(en);
+  if (m && Object.prototype.hasOwnProperty.call(ARIA, m[1])) return NO_OPTION.test(m[2]) ? t(ARIA[m[1]]) : `${t(ARIA[m[1]])} - ${m[2]}`;
   return null;
 }
 

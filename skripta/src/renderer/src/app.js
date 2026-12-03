@@ -1085,6 +1085,8 @@ function fitDesk(remeasure = false) {
   const r = deskFit({ workspace: ws.clientWidth, panel, scrollbar: ed.offsetWidth - ed.clientWidth, pageIn: paper.width, zoom: ui.zoom / 100 });
   ws.classList.toggle('nav-overlay', r.overlay);
   $('desk').style.setProperty('--desk-shift', r.shift + 'px');
+  // the Treatment view beside the floating panel (its own zoom scales the padding: divided out here)
+  $('treatment-wrap').style.setProperty('--tr-inset', (r.inset / (ui.zoom / 100)) + 'px');
   const changed = Math.abs(r.scale - pageScale) > 1e-6;
   pageScale = r.scale;
   $('sheet').style.zoom = String(pageScale);

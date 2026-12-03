@@ -48,6 +48,72 @@ const UI_LABELS = `(() => {
     lang: window.__tekst.language(), ready: window.__tekst.isReady() };
 })()`;
 
+// SuperDoc's dropdowns in the Type strip, opened one at a time the way its own button handler does (item.expand), with
+// the selection in a table cell (Table options is disabled elsewhere): every aria-label in each open popup (the menu or
+// the font list, both added to <body>), as Tekst renamed it (shared/sd-labels.js). The selection and the selected tab
+// are put back afterwards.
+const SD_DROPDOWNS = `(async () => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const tb = window.__tekst.superdoc.toolbar;
+  const ed = window.__tekst.superdoc.activeEditor;
+  const group = (document.querySelector('#groups [aria-selected=true]') || {}).dataset;
+  const before = group && group.group;
+  window.__tekst.selectGroup('home');
+  const sel = { from: ed.state.selection.from, to: ed.state.selection.to };
+  let cell = null;
+  ed.state.doc.descendants((n, p) => { if (cell == null && /^tableCell$|^tableHeader$/.test(n.type.name)) { cell = p + 2; return false; } return cell == null; });
+  if (cell != null) ed.commands.setTextSelection(cell);
+  for (let i = 0; i < 30 && tb.getToolbarItemByName('tableActions').disabled.value; i++) await sleep(100);
+  const POP = '.sd-toolbar-dropdown-menu, .sd-font-combobox__listbox';
+  const shown = () => [...document.querySelectorAll(POP)].filter(e => e.getClientRects().length);
+  const out = { cell: cell != null };
+  for (const n of ['textAlign', 'list', 'numberedlist', 'tableActions', 'fontFamily']) {
+    const it = tb.getToolbarItemByName(n);
+    if (!it || !it.expand || !('value' in it.expand)) { out[n] = { open: 0, labels: [] }; continue; }
+    it.expand.value = true;
+    let pop = [];
+    for (let i = 0; i < 40 && !pop.length; i++) { await sleep(100); pop = shown(); }
+    await sleep(300); // SuperDoc's labels land first, Tekst's renaming right after
+    pop = shown();
+    out[n] = { open: pop.length, labels: pop.flatMap(p => [p, ...p.querySelectorAll('[aria-label]')]).map(e => e.getAttribute('aria-label')).filter(l => l != null) };
+    it.expand.value = false;
+    for (let i = 0; i < 40 && shown().length; i++) await sleep(100);
+  }
+  if (document.activeElement && document.activeElement.closest('.sd-font-combobox')) document.activeElement.blur();
+  ed.commands.setTextSelection(sel);
+  if (before) window.__tekst.selectGroup(before);
+  await sleep(200);
+  return out;
+})()`;
+
+// Checks SD_DROPDOWNS' result for one language: each dropdown opened and has its own name (never "... - undefined",
+// never the English original in Bosnian); the font list names every row "<Font> - <family>".
+function dropdownLabelCheck(d, lang) {
+  const want = lang === 'bs'
+    ? { textAlign: 'Poravnanje', list: 'Lista s oznakama', numberedlist: 'Numerisana lista', tableActions: 'Opcije tabele', fontFamily: 'Font' }
+    : { textAlign: 'Alignment', list: 'Bullet list', numberedlist: 'Numbered list', tableActions: 'Table options', fontFamily: 'Font family' };
+  const english = ['Text align', 'Bullet list', 'Numbered list', 'Table actions', 'Font family', 'Align left', 'Add row before', 'Opaque circle'];
+  const bad = [];
+  if (!d || !d.cell) bad.push('no table cell in the document');
+  for (const [n, name] of Object.entries(want)) {
+    const r = d && d[n];
+    if (!r || !r.open) { bad.push(n + ': did not open'); continue; }
+    if (!r.labels.includes(name)) bad.push(`${n}: no "${name}" in ${JSON.stringify(r.labels)}`);
+    const und = r.labels.filter(l => /undefined/.test(l));
+    if (und.length) bad.push(`${n}: ${JSON.stringify(und)}`);
+    if (lang === 'bs') {
+      const en = r.labels.filter(l => english.some(e => l === e || l.startsWith(e + ' ')));
+      if (en.length) bad.push(`${n} still English: ${JSON.stringify(en)}`);
+    }
+  }
+  const font = d && d.fontFamily ? d.fontFamily.labels.filter(l => l !== want.fontFamily) : [];
+  if (!font.includes(want.fontFamily + ' - Arial') || !font.includes(want.fontFamily + ' - Times New Roman') || !font.every(l => l.startsWith(want.fontFamily + ' - ') && l.length > want.fontFamily.length + 3)) {
+    bad.push('font list: ' + JSON.stringify(font));
+  }
+  const counts = d ? Object.keys(want).map(n => `${n} ${(d[n] && d[n].labels.length) || 0}`).join(', ') : '';
+  return { ok: !bad.length, report: bad.length ? bad.join('; ') : `${lang}: ${counts} labels, e.g. "${(d.textAlign.labels[0])}", "${font[0]}"` };
+}
+
 function menuLabels() {
   const m = Menu.getApplicationMenu();
   const get = id => (m.getMenuItemById(id) || {}).label;
@@ -475,6 +541,8 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     await js("window.__tekst.selectGroup('review')");
     await settleAt(doc.win, js, 1300);
     if (stripsBs && !stripsBs.ok) return fail('primary menu check (bs) failed: ' + stripsBs.report);
+    const dropsBs = dropdownLabelCheck(await js(SD_DROPDOWNS), 'bs');
+    if (!dropsBs.ok) return fail('SuperDoc dropdown labels (bs): ' + dropsBs.report);
     const en = await switchTo('en');
     const enOk = en.ui.file === 'File' && en.ui.superdoc.includes('Bold') && !en.ui.superdoc.includes('Podebljano') &&
       en.ui.aria.join('|') === 'Bold|Font family|Alignment|Undo' &&
@@ -482,6 +550,8 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       en.menu.openRecent === 'Open Recent' && en.menu.clearRecent === 'Clear Menu' && en.menu.print === 'Print…' && en.menu.exportPdf === 'Export as PDF…' && en.menu.findReplace === 'Find and Replace…' &&
       en.text.includes(MARKER) && doc.dirty;
     if (!enOk) return fail('English UI check failed: ' + JSON.stringify({ ui: { ...en.ui, superdoc: en.ui.superdoc.slice(0, 12) }, menu: en.menu, title: en.title, marker: en.text.includes(MARKER) }));
+    const dropsEn = dropdownLabelCheck(await js(SD_DROPDOWNS), 'en');
+    if (!dropsEn.ok) return fail('SuperDoc dropdown labels (en): ' + dropsEn.report);
     const settingsFile = require('./settings').file();
     const persisted = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     if (persisted.language !== 'en' || !settingsFile.includes('tekst-smoke-profile-')) return fail('settings not persisted in the temporary profile: ' + settingsFile);
@@ -550,7 +620,7 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       `features: ${Object.keys(features.notes).length} checks ok (state kept across rebuild: group ${viewAfter.group}, zoom ${viewAfter.zoom}%, comments ${viewAfter.commentsPanel ? 'sidebar' : 'inline'}); PDF ${features.notes.pdfPages} pages -> ${pdfOut}; `;
     const summary = look + `opened ${path.basename(input)}, editor ready in ${tReady}ms; ${EXPECT.length} text probes visible (incl. header/footer); ` +
       `pages ${facts.pages}, images drawn ${facts.imgs}; typed "${MARKER}" via input events; title while dirty "${titleDirty}"; ` +
-      `bs UI: menu ${bs.menu.file}/${bs.menu.edit}/${bs.menu.saveAs}, File "${bs.ui.file}", file menu "${bsMenu.labels}" + SuperDoc tooltips ${bs.ui.superdoc.join('/')}, aria-labels ${bs.ui.aria.join('/')} (${bs.ui.ariaCount}); back to en: ${en.menu.file}/${en.menu.edit}, "${en.ui.file}"; ` +
+      `bs UI: menu ${bs.menu.file}/${bs.menu.edit}/${bs.menu.saveAs}, File "${bs.ui.file}", file menu "${bsMenu.labels}" + SuperDoc tooltips ${bs.ui.superdoc.join('/')}, aria-labels ${bs.ui.aria.join('/')} (${bs.ui.ariaCount}); dropdown labels ${dropsBs.report} / ${dropsEn.report}; back to en: ${en.menu.file}/${en.menu.edit}, "${en.ui.file}"; ` +
       `support: ${sup.report}; settings: ${diagSettings.report}; update: ${upd.report}; updates settings: ${updSettings.report}; help tab: ${helpTab.report}; ` +
       `settings in temp profile; close prompt "${closePrompt.message}" (Cancel keeps window, Don't Save closes); saved ${size} bytes to ${out}; about: ${aboutRes.report}; blocked network requests ${doc.blocked.length}; renderer errors ${errors.length}`;
     const ok = errors.length === 0 && doc.blocked.length === 0 && !interactive.includes('FAIL') && features.ok;

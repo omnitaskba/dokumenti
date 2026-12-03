@@ -220,22 +220,40 @@ export function plainInline(s) {
     .trim();
 }
 
-/** Lines of one language -> the text the app shows. */
-function formatNotes(lines) {
+// A list item for one platform only: "[mac] …" / "[win] …" (the tag is removed), or "macOS: …" / "Mac: …" /
+// "Windows: …" (kept as written). Its sub-items go with it. Untagged items are for everyone.
+export const PLATFORMS_OF_NOTES = ['darwin', 'win32'];
+const PLATFORM_TAG = /^\[(mac|macos|win|windows)\][ \t]*/i;
+const PLATFORM_WORD = /^(macos|mac|windows)\s*:/i;
+const platformOfTag = (w) => (/^mac/i.test(w) ? 'darwin' : 'win32');
+
+/** One list item's text -> { platform: 'darwin' | 'win32' | null, text } (a [mac] / [win] tag removed). */
+export function itemPlatform(text) {
+  const t = PLATFORM_TAG.exec(text);
+  if (t) return { platform: platformOfTag(t[1]), text: text.slice(t[0].length) };
+  const w = PLATFORM_WORD.exec(plainInline(text));
+  return { platform: w ? platformOfTag(w[1]) : null, text };
+}
+
+/** Lines of one language -> the text the app shows (on `platform`, if given: other platforms' items left out). */
+function formatNotes(lines, platform) {
   const text = lines.filter((l) => typeof l === 'string');
   const hasList = text.some((l) => ITEM.test(l) && !RULE.test(l));
   const out = [];
   if (hasList) {
-    let item = null, blank = false;
-    const flush = () => { if (item && item.text) out.push(item.prefix + plainInline(item.text)); item = null; };
+    let item = null, blank = false, skipDepth = -1;
+    const flush = () => { if (item && item.text && !item.skip) out.push(item.prefix + plainInline(item.text)); item = null; };
     for (const l of lines) {
-      if (typeof l !== 'string') { flush(); continue; } // a sub-heading ends the item
+      if (typeof l !== 'string') { flush(); skipDepth = -1; continue; } // a sub-heading ends the item
       const m = ITEM.exec(l);
       if (m && !RULE.test(l)) {
         flush();
         const depth = Math.min(2, Math.ceil(m[1].replace(/\t/g, '    ').length / 4));
         const marker = /^\d/.test(m[2]) ? m[2].replace(')', '.') + ' ' : '• ';
-        item = { prefix: '  '.repeat(depth) + marker, text: m[3] };
+        const own = itemPlatform(m[3]);
+        if (skipDepth >= 0 && depth <= skipDepth) skipDepth = -1;
+        if (skipDepth < 0 && platform && own.platform && own.platform !== platform) skipDepth = depth; // and its sub-items
+        item = { prefix: '  '.repeat(depth) + marker, text: own.text, skip: skipDepth >= 0 };
         blank = false;
         continue;
       }
@@ -243,6 +261,7 @@ function formatNotes(lines) {
       // a continuation: right after the item, or indented after a blank line inside it
       if (item && (!blank || /^\s{2,}/.test(l)) && !SHA_LINE.test(l)) { item.text += ' ' + l.trim(); blank = false; continue; }
       flush();
+      skipDepth = -1;
       blank = false;
     }
     flush();
@@ -262,12 +281,16 @@ function formatNotes(lines) {
   return cps.length > NOTES_MAX ? cps.slice(0, NOTES_MAX - 1).join('') + '…' : cps.join('');
 }
 
-/** Release body -> { en, bs }: the change list as plain text per language (bs falls back to en). */
-export function releaseNotes(body) {
+/**
+ * Release body -> { en, bs }: the change list as plain text per language (bs falls back to en). With `platform`
+ * ('darwin' | 'win32') only the items for that platform and the untagged ones; without it every item (tags removed).
+ */
+export function releaseNotes(body, platform) {
   const parts = splitByLanguage(plainBody(body));
   const has = (ls) => ls.some((l) => typeof l === 'string' ? l.trim() : true);
-  const en = formatNotes(has(parts.en) ? parts.en : parts.default);
-  const bs = has(parts.bs) ? formatNotes(parts.bs) : '';
+  const p = PLATFORMS_OF_NOTES.includes(platform) ? platform : null;
+  const en = formatNotes(has(parts.en) ? parts.en : parts.default, p);
+  const bs = has(parts.bs) ? formatNotes(parts.bs, p) : '';
   return { en, bs: bs || en };
 }
 
@@ -301,7 +324,8 @@ export function normalizeReleases(list, repo) {
       tag: r.tag_name,
       published,
       page: allowedPageUrl(r.html_url, repo) ? r.html_url : `https://github.com/${repo}/releases`,
-      notes: releaseNotes(r.body), // { en, bs }: the change list as plain text
+      notes: releaseNotes(r.body), // { en, bs }: the change list as plain text (every platform's items)
+      notesFor: Object.fromEntries(PLATFORMS_OF_NOTES.map((p) => [p, releaseNotes(r.body, p)])), // { darwin: { en, bs }, win32: … }
       assets,
     };
     for (const a of assets) if (a.kind === 'exe') a.sha256 = extractSha256(r.body, a, assets);
@@ -311,8 +335,11 @@ export function normalizeReleases(list, repo) {
   return out;
 }
 
-/** A release's notes in `lang` ('en' | 'bs'; anything else: English). */
-const notesIn = (release, lang) => (release.notes && (release.notes[lang === 'bs' ? 'bs' : 'en'] ?? release.notes.en)) || '';
+/** A release's notes in `lang` ('en' | 'bs'; anything else: English) for `platform` (the items tagged for it and the untagged ones). */
+const notesIn = (release, lang, platform) => {
+  const n = (release.notesFor && release.notesFor[platform]) || release.notes;
+  return (n && (n[lang === 'bs' ? 'bs' : 'en'] ?? n.en)) || '';
+};
 
 /**
  * The answer for one client. The offered release is the newest one that has a
@@ -342,7 +369,7 @@ export function findUpdate(releases, { version, platform, arch, feedBase, app, l
     ok: true,
     update: true,
     latest,
-    notes: notesIn(best, lang),
+    notes: notesIn(best, lang, platform),
     published: best.published,
     page: best.page,
     download: installer.url,
@@ -356,7 +383,7 @@ export function findSquirrel(releases, { version, arch }) {
     const zip = pickAsset(r, 'zip', arch);
     if (!zip) continue;
     if (compareVersions(r.version, version) <= 0) return null;
-    const body = { url: zip.url, name: r.version.text, notes: notesIn(r, 'en') };
+    const body = { url: zip.url, name: r.version.text, notes: notesIn(r, 'en', 'darwin') };
     if (r.published) body.pub_date = r.published;
     return body;
   }

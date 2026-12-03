@@ -842,8 +842,16 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       assert.ok(i >= 0, app + ': no wait block');
       const block = nsh.slice(i);
       assert.match(block, /!macro customCheckAppRunning\n/);
-      assert.match(block, /\$\{AndIf\} \$R9 < 30\n/);
+      // bounded by the clock, not by a count of (slow) process checks
+      assert.match(block, /System::Call 'kernel32::GetTickCount\(\) i \.R9'\n/);
+      assert.match(block, /IntOp \$R7 \$R7 - \$R9\n    \$\{If\} \$R0 == 0\n    \$\{AndIf\} \$R7 < 30000\n/);
+      assert.ok(!/\$R9 < 30\n/.test(block), app + ': no count-based limit');
       assert.match(block, /Sleep 1000\n/);
+      // the one-click installer's banner (the visible text; DetailPrint is hidden) says what it is waiting for, and
+      // gets electron-builder's "$(installing)" back afterwards
+      assert.match(block, /GetDlgItem \$R8 \$R8 1000\n\s*SendMessage \$R8 \$\{WM_SETTEXT\} 0 `STR:Waiting for \$\{PRODUCT_NAME\} to close\.\.\.`\n/);
+      assert.match(block, /SendMessage \$R8 \$\{WM_SETTEXT\} 0 "STR:\$\(installing\)"\n/);
+      assert.ok(block.indexOf('!ifndef BUILD_UNINSTALLER') > 0, app + ': the banner is touched only by the installer');
       assert.match(block, /!insertmacro _CHECK_APP_RUNNING\n!macroend\n$/, app + ': electron-builder\'s own check (with its messages) runs after the wait');
       blocks.push(block);
       // the electron-builder template this relies on (when installed)
@@ -851,6 +859,10 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       if (fs.existsSync(tpl)) {
         const t = fs.readFileSync(tpl, 'utf8');
         for (const m of ['!ifmacrodef customCheckAppRunning', '!macro _CHECK_APP_RUNNING', '!macro FIND_PROCESS', '!macro IS_POWERSHELL_AVAILABLE', '$(appRunning)', '$(appCannotBeClosed)']) assert.ok(t.includes(m), app + ': template lacks ' + m);
+        // the banner text control the wait writes to: the one electron-builder writes "$(installing)" to
+        const sec = fs.readFileSync(path.join(path.dirname(tpl), '..', 'installSection.nsh'), 'utf8');
+        assert.ok(sec.includes('FindWindow $0 "#32770" "" $hwndparent $0\n    GetDlgItem $0 $0 1000\n    SendMessage $0 ${WM_SETTEXT} 0 "STR:$(installing)"'), app + ': installSection.nsh banner text changed');
+        assert.ok(sec.indexOf('SetDetailsPrint none') < sec.indexOf('!insertmacro CHECK_APP_RUNNING'));
       }
     }
     for (const b of blocks) assert.strictEqual(b, blocks[0]);

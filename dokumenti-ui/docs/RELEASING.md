@@ -162,11 +162,17 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
   next heading of the same level. Bosnian apps get the Bosanski list, all others the English one. Without a Bosanski
   section, Bosnian apps get the English list; without an English heading, the list outside the language sections is
   the English one (so older bodies, a list right under the title line, still work).
+- An item for **one platform** starts with a tag: `[mac]` (only Macs see it) or `[win]` (only Windows); the tag itself
+  is not shown. Write a shortcut once per platform instead of "⇧⌘E (Ctrl+Shift+E on Windows)":
+  `- [mac] Export as PDF… has a shortcut: ⇧⌘E` and `- [win] Export as PDF… has a shortcut: Ctrl+Shift+E`.
+  An item that starts with `Windows:`, `macOS:` or `Mac:` counts as tagged too and is shown as written
+  (`- Windows: the installer waits until the app has closed` reaches only Windows). Sub-items go with their item;
+  untagged items reach everyone. Tag the Bosanski list the same way.
 - Everything under a heading `Install`, `Download`, `Checksums`, `SHA-256` (or `Instalacija`, `Preuzimanje`) is left
   out, as are code blocks and `sha256(…)=` lines. The `sha256(<file>)=` lines are still read from the whole body for
   the Windows installer's checksum, so keep them (anywhere, e.g. at the end or under `## Checksums`).
 - At most 4000 characters reach the app. Published releases are not edited for this; the rules above apply to all
-  of them (their English list is shown).
+  of them (their English list is shown; their `Windows:` items now reach only Windows).
 
 ## Testing the DMG on another Mac
 
