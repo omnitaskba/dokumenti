@@ -243,7 +243,7 @@ async function test(name, fn) {
       assert.ok(fs.readFileSync(path.join(MAIN_TARGET, copyName(f))).equals(fs.readFileSync(path.join(SOURCE, f))), f + ' differs (run node scripts/sync-ui.js)');
     }
     // and inside the packaged app, when one has been built
-    const asarPath = path.join(root, 'dist', 'Tekst-darwin-arm64', 'Tekst.app', 'Contents', 'Resources', 'app.asar');
+    const asarPath = path.join(root, 'dist', 'Slova-darwin-arm64', 'Slova.app', 'Contents', 'Resources', 'app.asar');
     if (fs.existsSync(asarPath)) {
       const asar = require('@electron/asar');
       for (const f of FILES) {
@@ -377,7 +377,7 @@ async function test(name, fn) {
 
 
   // ---------------------------------------------------------------- licences, About, release
-  const builtApp = path.join(root, 'dist', 'Tekst-darwin-arm64', 'Tekst.app');
+  const builtApp = path.join(root, 'dist', 'Slova-darwin-arm64', 'Slova.app');
   const runNode = (script, args) => execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
   await test('licence: LICENSE is the official AGPL-3.0 text; package.json licence, author, copyright, bundle id', () => {
@@ -390,6 +390,100 @@ async function test(name, fn) {
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Tekst');
     assert.strictEqual(typeof pkg.repository.url, 'string');
     assert.ok(!/app\.tekst\.Tekst/.test(fs.readFileSync(path.join(root, 'scripts', 'build.js'), 'utf8')), 'bundle id only in package.json');
+  });
+
+  // ---------------------------------------------------------------- the rename Tekst -> Slova (src/main/legacy.js)
+  const readSrc = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
+  await test('rename: user-visible name Slova, machine identifiers kept (bundle id, package name, update key), version 1.1.0', () => {
+    const pkg = require('../package.json');
+    assert.strictEqual(pkg.productName, 'Slova');
+    assert.strictEqual(pkg.name, 'tekst', 'Store identity key, electron-builder APP_FILENAME');
+    assert.strictEqual(pkg.bundleId, 'app.omnitask.Tekst', 'Squirrel.Mac designated requirement, Windows uninstall GUID');
+    assert.strictEqual(pkg.version, '1.1.0');
+    const main = readSrc('src', 'main', 'main.js');
+    assert.ok(!/setName\('Tekst'\)|title: 'Tekst'|appName: 'Tekst'|'Tekst';/.test(main), 'no hard-coded app name in main.js');
+    assert.match(main, /const APP_NAME = require\('\.\.\/\.\.\/package\.json'\)\.productName;/);
+    assert.match(main, /app\.setName\(APP_NAME\);/);
+    for (const k of ["app: 'tekst'", "dataApp: 'tekst'"]) assert.ok(main.split(k).length - 1 >= 2, k + ' (update / feedback key)');
+    assert.match(readSrc('src', 'renderer', 'index.html'), /<title>Slova<\/title>/);
+    const appJs = readSrc('src', 'renderer', 'src', 'app.js');
+    assert.strictEqual((appJs.match(/info\.userName \|\| 'Slova'/g) || []).length, 2, 'comment author fallback');
+    assert.ok(!/\|\| 'Tekst'/.test(appJs));
+    const build = readSrc('scripts', 'build.js');
+    assert.match(build, /const NAME = pkg\.productName;/);
+    assert.ok(!/name: 'Tekst'|executableName: 'Tekst'|'Tekst\.exe'|appName: 'Tekst'|zipDir\(dir, winZip\(\), 'Tekst'\)/.test(build), 'build names follow productName');
+    assert.match(build, /const LEGACY_DEST = '\/Applications\/Tekst\.app';/);
+  });
+
+  await test('rename: no "Tekst" app name in en/bs (bs group.home "Tekst" is the Type tab, ins.linkText "Tekst za prikaz" is "text")', () => {
+    const allowed = { 'bs:group.home': 'Tekst', 'bs:ins.linkText': 'Tekst za prikaz' };
+    for (const lang of ['en', 'bs']) {
+      for (const [k, v] of Object.entries(i18n.DICTIONARIES[lang])) {
+        if (allowed[lang + ':' + k] !== undefined) { assert.strictEqual(v, allowed[lang + ':' + k]); continue; }
+        assert.ok(!/\bTekst\b/.test(v), `${lang} ${k}: ${v}`); // ("Tekstualni okvir" is a text box)
+      }
+    }
+    const en = i18n.DICTIONARIES.en, bs = i18n.DICTIONARIES.bs;
+    assert.deepStrictEqual(['app.name', 'menu.app.about', 'menu.app.hide', 'menu.app.quit'].map(k => en[k]), ['Slova', 'About Slova', 'Hide Slova', 'Quit Slova']);
+    assert.deepStrictEqual(['app.name', 'menu.app.about', 'menu.app.hide', 'menu.app.quit'].map(k => bs[k]), ['Slova', 'O aplikaciji Slova', 'Sakrij Slova', 'Zatvori Slova']);
+    // "Slova" is neuter plural: the Bosnian sentences say "Aplikacija Slova …" (feminine singular)
+    assert.strictEqual(bs['dialog.converted.detail'], 'Aplikacija Slova je pri otvaranju pretvorila „{name}“ u .docx. Izvorna datoteka ostaje netaknuta.');
+    assert.strictEqual(bs['dialog.unsupported'], 'Aplikacija Slova ne može otvoriti .{ext} datoteke.');
+    assert.strictEqual(bs['dialog.docxOnly.message'], 'Aplikacija Slova za Windows otvara samo .docx datoteke');
+    assert.match(bs['dialog.docxOnly.detail'], /pa tu datoteku otvorite u aplikaciji Slova\.$/);
+    for (const v of Object.values(bs)) assert.ok(!/^Slova (je|ne|za|preuzima|će|šalje)\b/.test(v), 'ungrammatical: ' + v);
+    assert.strictEqual(en['dialog.converted.detail'], 'Slova converted “{name}” to .docx when opening it. The original file is left untouched.');
+    assert.strictEqual(en['dialog.unsupported'], "Slova can't open .{ext} files.");
+  });
+
+  await test('rename: settings folder pinned to <appData>/Tekst before anything reads userData', () => {
+    const legacy = require('../src/main/legacy');
+    assert.strictEqual(legacy.USER_DATA_NAME, 'Tekst');
+    assert.strictEqual(legacy.userDataDir('/Users/ana/Library/Application Support', { platform: 'darwin' }), '/Users/ana/Library/Application Support/Tekst');
+    assert.strictEqual(legacy.userDataDir('C:\\Users\\Ana\\AppData\\Roaming', { platform: 'win32' }), 'C:\\Users\\Ana\\AppData\\Roaming\\Tekst');
+    const main = readSrc('src', 'main', 'main.js');
+    const pin = main.indexOf("app.setPath('userData', legacy.userDataDir(app.getPath('appData')));");
+    assert.ok(pin > 0, 'pin present');
+    // only the test-only appData override comes before it; Electron's own default (from productName) is never used
+    assert.ok(pin < main.indexOf("require('./generated/support-main')"), 'before the support module (diagnostics queue in userData)');
+    assert.ok(pin < main.indexOf("require('./generated/update-main')"), 'before the updater');
+    assert.ok(pin < main.indexOf('requestSingleInstanceLock'), 'before the single-instance lock (Chromium keys it on userData)');
+    assert.ok(pin < main.indexOf('settings.load('), 'before settings are read');
+    assert.ok(pin < main.indexOf("app.setPath('userData', fs.mkdtempSync"), 'test profiles still override it');
+    assert.ok(main.indexOf("app.setPath('appData', path.resolve(process.env.TEKST_APP_DATA))") < pin);
+    // settings.js reads userData only when called, never at require time
+    assert.match(readSrc('src', 'main', 'settings.js'), /function file\(\) \{\n\s*return path\.join\(app\.getPath\('userData'\), 'settings\.json'\);/);
+  });
+
+  await test('rename: macOS self-rename plan (renamePlan) for every case', () => {
+    const { renamePlan } = require('../src/main/legacy');
+    const none = () => false;
+    const base = { platform: 'darwin', packaged: true, execPath: '/Applications/Tekst.app/Contents/MacOS/Slova', exists: none, pendingFiles: [] };
+    const plan = o => renamePlan({ ...base, ...o });
+    assert.deepStrictEqual(plan({}), { action: 'rename', from: '/Applications/Tekst.app', to: '/Applications/Slova.app', relaunch: '/Applications/Slova.app/Contents/MacOS/Slova' });
+    const skip = (o, re) => { const p = plan(o); assert.strictEqual(p.action, 'skip', JSON.stringify(o)); assert.match(p.reason, re); };
+    skip({ platform: 'win32', execPath: 'C:\\Users\\Ana\\AppData\\Local\\Programs\\Slova\\Slova.exe' }, /not macOS/);
+    skip({ platform: 'linux' }, /not macOS/);
+    skip({ packaged: false }, /not packaged/);
+    skip({ execPath: '/Users/ana/dokumenti/tekst/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', packaged: false }, /not packaged/);
+    skip({ execPath: '/Applications/Slova.app/Contents/MacOS/Slova' }, /not named Tekst\.app/); // already renamed
+    skip({ execPath: '/Applications/Tekst.app/Contents/MacOS/Tekst' }, /not a Slova bundle/); // the 1.0.x binary
+    skip({ execPath: '/Applications/Tekst copy.app/Contents/MacOS/Slova' }, /not named Tekst\.app/);
+    skip({ exists: f => f === '/Applications/Slova.app' }, /already exists/);
+    skip({ execPath: '/Volumes/Slova 1.1.0/Tekst.app/Contents/MacOS/Slova' }, /mounted volume/);
+    skip({ execPath: '/private/var/folders/xy/abc/T/AppTranslocation/1234-5678/d/Tekst.app/Contents/MacOS/Slova' }, /translocated/);
+    skip({ pendingFiles: ['/Users/ana/Documents/Izvještaj.docx'] }, /files to open/);
+    // ~/Applications (and any other writable folder): renamed in place
+    assert.deepStrictEqual(plan({ execPath: '/Users/ana/Applications/Tekst.app/Contents/MacOS/Slova' }),
+      { action: 'rename', from: '/Users/ana/Applications/Tekst.app', to: '/Users/ana/Applications/Slova.app', relaunch: '/Users/ana/Applications/Slova.app/Contents/MacOS/Slova' });
+    // main.js: only outside test runs, before any window, files from open-file / argv postpone it; the relaunch is
+    // scheduled before the rename (Electron starts its relauncher from the current bundle path)
+    const main = readSrc('src', 'main', 'main.js');
+    assert.match(main, /if \(!TEST_MODE && selfRename\(\{ pendingFiles: \[\.\.\.pendingOpen, \.\.\.argvFiles\(process\.argv\)\] \}\)\.renamed\) return;/);
+    const ready = main.indexOf('app.whenReady().then(');
+    assert.ok(main.indexOf('selfRename({ pendingFiles', ready) < main.indexOf('createWindow()', ready));
+    assert.ok(main.indexOf('app.relaunch({ execPath: plan.relaunch, args })') < main.indexOf('fs.renameSync(plan.from, plan.to)'));
+    assert.match(main, /if \(SMOKE_RENAME && !process\.env\.TEKST_APP_DATA\)/);
   });
 
   let bundleInfo = null;
@@ -541,6 +635,21 @@ async function test(name, fn) {
     assert.match(out, /update ZIP \(ditto --sequesterRsrc --keepParent\) of the stapled app before the DMG/);
   });
 
+  // ------------------------------------------------------------------ Microsoft Store package (shared store-win.js)
+  await test('store: npm run store:win builds the Store package via the shared store-win.js (self-test: identity, version, file types, assets)', () => {
+    const script = path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-win.js');
+    if (!fs.existsSync(script)) return;
+    assert.match(runNode(script, ['--self-test']), /store self-test: \d+ passed/);
+    const pj = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.strictEqual(pj.scripts['store:win'], 'node scripts/build.js --win --store');
+    const build = fs.readFileSync(path.join(root, 'scripts', 'build.js'), 'utf8');
+    assert.ok(build.includes("const store = process.argv.includes('--store') ? storeWin().preflight({ root, pkg }) : null;"), 'identity checked before packaging');
+    assert.ok(build.includes("if (store) { await storeWin().build({ root, pkg, appDir: dir, pre: store }); return; }"));
+    // the same "Open with" types as the setup.exe
+    const types = require(script).fileTypesFromNsh(path.join(root, 'scripts', 'installer-win.nsh'), 'Slova').map(t => t.ext);
+    assert.deepStrictEqual(types, ['docx']);
+  });
+
   // ------------------------------------------------------------------ in-app updater (shared update module)
   await test('update: shared self-test (versions, parsing, allow-lists, schedule, prompt policy, state machine, Windows download, stub)', () => {
     const script = path.join(root, '..', 'dokumenti-ui', 'update', 'test.js');
@@ -552,13 +661,13 @@ async function test(name, fn) {
     const gen = p => require(path.join(root, 'src', 'main', 'generated', p));
     const core = gen('update-core.js'), server = gen('support-server.js'), stubs = gen('update-stub-server.js');
     const version = require('../package.json').version;
-    const stub = await stubs.start({ latest: '99.0.0' });
+    const stub = await stubs.start({ latest: '99.0.0', assetBase: 'Slova', tag: 'slova-v' });
     try {
       const env = { DOKUMENTI_SERVER: stub.base };
       const r = core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tekst', version, platform: 'darwin', arch: 'arm64' }, env), undefined, { timeoutMs: 5000 }), { app: 'tekst', current: version, platform: 'darwin' }, env);
       assert.strictEqual(r.update, true);
       assert.strictEqual(r.auto.kind, 'squirrel-mac');
-      assert.match(r.download, /Tekst-99\.0\.0-universal\.dmg$/);
+      assert.match(r.download, /\/Slova-99\.0\.0-universal\.dmg$/);
       stub.latest = null;
       assert.deepStrictEqual(core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tekst', version, platform: 'darwin', arch: 'arm64' }, env)), { app: 'tekst', current: version, platform: 'darwin' }, env),
         { ok: true, update: false, latest: version });
@@ -614,6 +723,9 @@ async function test(name, fn) {
       ['btn-check-updates', 'update', 'help.checkUpdates', 'app.check-updates', "'update:check-now'"],
       ['btn-about', 'info', 'menu.app.about', 'app.about', "'app:about'"],
     ]);
+    // not in a Microsoft Store copy (preload updatesInApp false, the shared update-core isStoreCopy)
+    assert.match(help, /\.\.\.\(api\.updatesInApp === false \? \[\] : \[labelButton\(\{ id: 'btn-check-updates'/);
+    assert.match(read('src', 'main', 'preload.js'), /updatesInApp: ipcRenderer\.sendSync\('update:in-app'\),/);
     assert.match(app, /track\(usage\);/);
     assert.strictEqual((help.match(/cluster\(/g) || []).length, 2, 'a separator between the report pair and updates/About');
     assert.match(app, /b\.className = 'dk-labelbtn';/);
@@ -625,7 +737,7 @@ async function test(name, fn) {
     assert.strictEqual(i18n.DICTIONARIES.bs['help.checkUpdates'], require('../src/main/generated/update-strings.json').bs['menu.check']);
     // the Help tab's label is sentence case (as in Tabele); the native menu item keeps "Check for Updates…"
     assert.strictEqual(i18n.DICTIONARIES.en['help.checkUpdates'], 'Check for updates…');
-    for (const [k, v] of [['help.reportProblem', ['Report a problem', 'Prijavi problem']], ['help.requestFeature', ['Request a feature', 'Zatraži funkciju']], ['menu.app.about', ['About Tekst', 'O aplikaciji Tekst']]]) {
+    for (const [k, v] of [['help.reportProblem', ['Report a problem', 'Prijavi problem']], ['help.requestFeature', ['Request a feature', 'Zatraži funkciju']], ['menu.app.about', ['About Slova', 'O aplikaciji Slova']]]) {
       assert.strictEqual(i18n.DICTIONARIES.en[k], v[0], k);
       assert.strictEqual(i18n.DICTIONARIES.bs[k], v[1], k);
     }
@@ -653,9 +765,9 @@ async function test(name, fn) {
   const shortcuts = require('../src/shared/shortcuts');
   const platformLib = require('../src/main/platform');
   const { menuTemplate } = require('../src/main/menu');
-  const winDir = path.join(root, 'dist', 'Tekst-win32-x64');
-  const winZip = path.join(root, 'dist', `Tekst-${require('../package.json').version}-win-x64.zip`);
-  const winSetup = path.join(root, 'dist', `Tekst-${require('../package.json').version}-win-x64-setup.exe`);
+  const winDir = path.join(root, 'dist', 'Slova-win32-x64');
+  const winZip = path.join(root, 'dist', `Slova-${require('../package.json').version}-win-x64.zip`);
+  const winSetup = path.join(root, 'dist', `Slova-${require('../package.json').version}-win-x64-setup.exe`);
 
   await test('Type strip: SuperDoc\'s English aria-labels have a name in both languages (sd-labels.js, renamed in app.js)', () => {
     const sdLabels = require('../src/shared/sd-labels');
@@ -829,7 +941,7 @@ async function test(name, fn) {
     assert.strictEqual(win(k('0', ctrl, 'Digit0')), 'zoomReset');
     // AltGr = Ctrl+Alt on Windows: AltGr+F types "[", AltGr+Q "\\", AltGr+B "{", AltGr+V "@": never a command
     for (const [key, code] of [['[', 'KeyF'], ['\\', 'KeyQ'], ['{', 'KeyB'], ['@', 'KeyV'], ['f', 'KeyF']]) assert.strictEqual(win(k(key, { ...ctrl, altKey: true }, code)), null, 'AltGr ' + code);
-    assert.strictEqual(win(k('b', cmd)), null, 'the Windows key is not a modifier for Tekst');
+    assert.strictEqual(win(k('b', cmd)), null, 'the Windows key is not a modifier for Slova');
     assert.strictEqual(win(k('b', { ...ctrl, metaKey: true })), null);
     assert.strictEqual(win(k('b')), null);
   });
@@ -838,16 +950,16 @@ async function test(name, fn) {
     const exists = list => f => list.includes(f);
     const winFiles = ['C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx', 'D:\\data\\a.docx', 'C:\\Users\\Ana\\out.json', 'C:\\Users\\Ana\\Old.doc', 'C:\\Users\\Ana\\L.RTF', 'C:\\Users\\Ana\\x.odt', 'C:\\Users\\Ana\\t.txt'];
     const opt = cwd => ({ cwd, isFile: exists(winFiles), platform: 'win32' });
-    assert.deepStrictEqual(platformLib.argvFiles(['C:\\Users\\Ana\\AppData\\Local\\Programs\\Tekst\\Tekst.exe', 'C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx'], opt('C:\\Windows\\System32')),
+    assert.deepStrictEqual(platformLib.argvFiles(['C:\\Users\\Ana\\AppData\\Local\\Programs\\Slova\\Slova.exe', 'C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx'], opt('C:\\Windows\\System32')),
       ['C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx']);
     // relative to the second instance's cwd, forward slashes, switches and the --result / --smoke-out values skipped
-    assert.deepStrictEqual(platformLib.argvFiles(['Tekst.exe', '--allow-file-access-from-files', '../data/a.docx', '--save-all-and-quit', '--result', 'out.json', '.', 'missing.docx'], opt('D:\\work')), ['D:\\data\\a.docx']);
-    assert.deepStrictEqual(platformLib.argvFiles(['Tekst.exe', 'Izvještaj 2026.docx', '--result=C:\\Users\\Ana\\out.json'], opt('C:\\Users\\Ana\\Documents')), ['C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx']);
+    assert.deepStrictEqual(platformLib.argvFiles(['Slova.exe', '--allow-file-access-from-files', '../data/a.docx', '--save-all-and-quit', '--result', 'out.json', '.', 'missing.docx'], opt('D:\\work')), ['D:\\data\\a.docx']);
+    assert.deepStrictEqual(platformLib.argvFiles(['Slova.exe', 'Izvještaj 2026.docx', '--result=C:\\Users\\Ana\\out.json'], opt('C:\\Users\\Ana\\Documents')), ['C:\\Users\\Ana\\Documents\\Izvještaj 2026.docx']);
     // .doc/.rtf/.odt reach the app on Windows (so it can say why it does not open them); other types do not
-    assert.deepStrictEqual(platformLib.argvFiles(['Tekst.exe', 'Old.doc', 'L.RTF', 'x.odt', 't.txt'], opt('C:\\Users\\Ana')), ['C:\\Users\\Ana\\Old.doc', 'C:\\Users\\Ana\\L.RTF', 'C:\\Users\\Ana\\x.odt']);
+    assert.deepStrictEqual(platformLib.argvFiles(['Slova.exe', 'Old.doc', 'L.RTF', 'x.odt', 't.txt'], opt('C:\\Users\\Ana')), ['C:\\Users\\Ana\\Old.doc', 'C:\\Users\\Ana\\L.RTF', 'C:\\Users\\Ana\\x.odt']);
     // macOS: dev run `electron . file.docx`; --smoke-out value skipped
     assert.deepStrictEqual(platformLib.argvFiles(['/x/Electron', '.', 'b.docx', '--smoke-test', 'c.rtf', '--smoke-out', 'o.docx'], { cwd: '/Users/ana', isFile: exists(['/Users/ana/b.docx', '/Users/ana/c.rtf', '/Users/ana/o.docx']), platform: 'darwin' }), ['/Users/ana/b.docx', '/Users/ana/c.rtf']);
-    assert.deepStrictEqual(platformLib.argvFiles(['/x/Tekst', '--result', '/tmp/r.docx'], { cwd: '/', isFile: () => true, platform: 'darwin' }), []);
+    assert.deepStrictEqual(platformLib.argvFiles(['/x/Slova', '--result', '/tmp/r.docx'], { cwd: '/', isFile: () => true, platform: 'darwin' }), []);
     assert.strictEqual(platformLib.argValue(['a', '--result', 'x.json'], '--result'), 'x.json');
     assert.strictEqual(platformLib.argValue(['a', '--result=y.json'], '--result'), 'y.json');
     assert.strictEqual(platformLib.argValue(['a'], '--result'), null);
@@ -872,10 +984,10 @@ async function test(name, fn) {
     assert.strictEqual(platformLib.extOf('C:\\A\\B.DocX', 'win32'), 'docx');
     // the refusal message, localised
     i18n.setLanguage('bs');
-    assert.strictEqual(i18n.t('dialog.docxOnly.message'), 'Tekst za Windows otvara samo .docx datoteke');
+    assert.strictEqual(i18n.t('dialog.docxOnly.message'), 'Aplikacija Slova za Windows otvara samo .docx datoteke');
     assert.match(i18n.t('dialog.docxOnly.detail', { ext: 'doc' }), /Ovo je \.doc datoteka/);
     i18n.setLanguage('en');
-    assert.strictEqual(i18n.t('dialog.docxOnly.message'), 'Tekst for Windows opens .docx files only');
+    assert.strictEqual(i18n.t('dialog.docxOnly.message'), 'Slova for Windows opens .docx files only');
     // main.js: refused formats are reported with that message before any conversion (textutil is macOS only)
     const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
     assert.match(main, /if \(FORMATS\.refused\.includes\(format\)\) throw/);
@@ -883,13 +995,13 @@ async function test(name, fn) {
     assert.ok(main.indexOf('FORMATS.refused.includes(format)') < main.indexOf("throw Object.assign(new Error(t('dialog.unsupported'"));
   });
 
-  await test('window title: macOS "Name — Edited"; Windows "Name - Tekst" / "*Name - Tekst" (file name from any open path)', () => {
-    const title = (name, dirty, platform) => platformLib.windowTitle({ name, dirty, editedLabel: i18n.t('doc.edited'), appName: 'Tekst', platform });
+  await test('window title: macOS "Name — Edited"; Windows "Name - Slova" / "*Name - Slova" (file name from any open path)', () => {
+    const title = (name, dirty, platform) => platformLib.windowTitle({ name, dirty, editedLabel: i18n.t('doc.edited'), appName: require('../package.json').productName, platform });
     assert.strictEqual(title('Izvještaj.docx', false, 'darwin'), 'Izvještaj.docx');
     assert.strictEqual(title('Izvještaj.docx', true, 'darwin'), 'Izvještaj.docx — Edited');
-    assert.strictEqual(title('Izvještaj.docx', false, 'win32'), 'Izvještaj.docx - Tekst');
-    assert.strictEqual(title('Izvještaj.docx', true, 'win32'), '*Izvještaj.docx - Tekst');
-    assert.strictEqual(title('Untitled 2', true, 'win32'), '*Untitled 2 - Tekst');
+    assert.strictEqual(title('Izvještaj.docx', false, 'win32'), 'Izvještaj.docx - Slova');
+    assert.strictEqual(title('Izvještaj.docx', true, 'win32'), '*Izvještaj.docx - Slova');
+    assert.strictEqual(title('Untitled 2', true, 'win32'), '*Untitled 2 - Slova');
     const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
     // one title function for every path; Mac-only window APIs guarded
     assert.match(main, /doc\.win\.setTitle\(platformLib\.windowTitle\(\{ name: displayName\(doc\), dirty: doc\.dirty/);
@@ -902,7 +1014,8 @@ async function test(name, fn) {
 
   await test('main process: Windows lifecycle (AppUserModelID, quit on last window, single instance forwards files, no Mac-only binaries)', () => {
     const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
-    assert.match(main, /if \(process\.platform === 'win32'\) app\.setAppUserModelId\(require\('\.\.\/\.\.\/package\.json'\)\.bundleId\);/);
+    // not in a Microsoft Store copy (the package gives the identity there; shared update-core isStoreCopy)
+    assert.match(main, /if \(process\.platform === 'win32' && !require\('\.\/generated\/update-core'\)\.isStoreCopy\(\)\) app\.setAppUserModelId\(require\('\.\.\/\.\.\/package\.json'\)\.bundleId\);/);
     assert.match(main, /app\.on\('window-all-closed', \(\) => \{ if \(!SMOKE && !SMOKE_HOST && !secondary && platformLib\.quitWhenAllWindowsClosed\(process\.platform\)\) app\.quit\(\); \}\);/);
     assert.match(main, /requestSingleInstanceLock\(SAVE_ALL \? \{ saveAllAndQuit: true, result: resultPath \} : \{ argv: process\.argv, cwd: process\.cwd\(\) \}\)/);
     assert.match(main, /const argv = data && Array\.isArray\(data\.argv\) \? data\.argv : chromiumArgv;/);
@@ -948,7 +1061,7 @@ async function test(name, fn) {
 
   await test('menu template per platform: macOS as before; Windows: Settings/Exit in File, About + Updates + Report in Help, no Mac-only roles', () => {
     const mac = menuFor('darwin');
-    assert.deepStrictEqual(mac.map(m => m.id || m.role || m.label), ['Tekst', 'file', 'edit', 'insert', 'format', 'view', 'windowMenu', 'help']);
+    assert.deepStrictEqual(mac.map(m => m.id || m.role || m.label), ['Slova', 'file', 'edit', 'insert', 'format', 'view', 'windowMenu', 'help']);
     assert.deepStrictEqual(mac[0].submenu.map(i => i.id || i.role || i.type), ['about', 'checkForUpdates', 'separator', 'settings', 'separator', 'services', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']);
     assert.strictEqual(mac[7].role, 'help');
     assert.deepStrictEqual(mac[7].submenu.map(i => i.id), ['reportProblem']);
@@ -962,7 +1075,7 @@ async function test(name, fn) {
     assert.strictEqual(file[file.length - 1].label, 'Exit');
     assert.strictEqual(file.find(i => i.id === 'settings').accelerator, 'Ctrl+,');
     assert.deepStrictEqual(win[5].submenu.map(i => i.id || i.type), ['about', 'checkForUpdates', 'separator', 'reportProblem']);
-    assert.strictEqual(win[5].submenu[0].label, 'About Tekst');
+    assert.strictEqual(win[5].submenu[0].label, 'About Slova');
     assert.strictEqual(typeof win[5].submenu[3].click, 'function');
     assert.deepStrictEqual(menuFor('win32', 'en', { report: null, updates: null })[5].submenu.map(i => i.id), ['about']);
     const all = walk(win);
@@ -973,7 +1086,7 @@ async function test(name, fn) {
     const bs = menuFor('win32', 'bs');
     assert.strictEqual(bs[0].submenu[bs[0].submenu.length - 1].label, 'Izlaz');
     assert.strictEqual(bs[5].label, 'Pomoć');
-    assert.strictEqual(bs[5].submenu[0].label, 'O aplikaciji Tekst');
+    assert.strictEqual(bs[5].submenu[0].label, 'O aplikaciji Slova');
     // same commands on both platforms
     const cmds = tpl => new Set(walk(tpl).filter(i => i.click && i.click.cmd).map(i => i.click.cmd));
     assert.deepStrictEqual([...cmds(win)].sort(), [...cmds(mac)].sort());
@@ -1069,13 +1182,17 @@ async function test(name, fn) {
     assert.ok(Buffer.compare(require('../scripts/make-icon').ico(), ico) === 0, 'npm run icon:win regenerates it byte for byte');
   });
 
-  await test('Windows installer config: per user, folder "Tekst", InstallLocation, "Open with" for .docx only (never the default handler)', () => {
+  await test('Windows installer config: per user, Slova names, appId kept, InstallLocation, "Open with" for .docx only (never the default handler)', () => {
     const { config, WIN_FILE_TYPES } = require('../scripts/installer-win');
     const pkg = require('../package.json');
     assert.strictEqual(pkg.devDependencies['electron-builder'], '26.18.1', 'pinned');
     const c = config({ root, pkg, outDir: path.join(tmp, 'inst') });
+    // appId unchanged: the uninstall GUID (UUID v5 of it), Software\<GUID> and the AppUserModelID stay Tekst 1.0.x's
+    assert.strictEqual(c.appId, 'app.omnitask.Tekst');
     assert.strictEqual(c.appId, pkg.bundleId);
-    assert.strictEqual(c.productName, 'Tekst');
+    assert.strictEqual(c.productName, 'Slova');
+    assert.strictEqual(c.nsis.shortcutName || c.productName, 'Slova');
+    assert.strictEqual(c.nsis.uninstallDisplayName || c.productName, 'Slova');
     assert.strictEqual(c.nsis.oneClick, true);
     assert.strictEqual(c.nsis.perMachine, false);
     assert.strictEqual(c.nsis.allowElevation, false);
@@ -1083,53 +1200,70 @@ async function test(name, fn) {
     assert.strictEqual(c.nsis.deleteAppDataOnUninstall, false);
     assert.strictEqual(c.nsis.packElevateHelper, false);
     assert.strictEqual(c.win.signAndEditExecutable, false);
-    assert.strictEqual(c.nsis.artifactName, 'Tekst-${version}-win-x64-setup.${ext}'.replace('${version}', pkg.version));
-    assert.ok(!c.fileAssociations, 'electron-builder fileAssociations would make Tekst the default handler');
+    assert.strictEqual(c.nsis.artifactName, 'Slova-${version}-win-x64-setup.${ext}'.replace('${version}', pkg.version));
+    assert.ok(!c.fileAssociations, 'electron-builder fileAssociations would make Slova the default handler');
     assert.deepStrictEqual(WIN_FILE_TYPES.map(f => f.ext), ['docx']);
     const nsh = fs.readFileSync(c.nsis.include, 'utf8');
     const code = nsh.split('\n').filter(l => !l.trim().startsWith(';')).join('\n');
-    assert.match(code, /!insertmacro TekstType "docx" /);
-    assert.match(code, /!insertmacro TekstUntype "docx"/);
+    assert.match(code, /!macro SlovaType EXT/);
+    assert.match(code, /!insertmacro SlovaType "docx" /);
+    assert.match(code, /!insertmacro SlovaUntype "docx"/);
+    assert.ok(!/TekstType|TekstUntype/.test(code), 'macros renamed (store-win.js reads !insertmacro <productName>Type)');
     for (const ext of ['doc', 'rtf', 'odt']) assert.ok(!new RegExp(`"${ext}"|\\.${ext}\\b`).test(code), ext + ' registered');
+    // the ProgID keeps its 1.0.x name (a .docx default the user chose points at it), now opening Slova.exe
     assert.match(code, /\.\$\{EXT\}\\OpenWithProgids" "Tekst\.\$\{EXT\}" ""/);
+    assert.match(code, /Software\\Classes\\Tekst\.\$\{EXT\}\\shell\\open\\command" "" '"\$INSTDIR\\Slova\.exe" "%1"'/);
+    assert.ok(!/\$INSTDIR\\Tekst\.exe/.test(code), 'nothing points at the old exe in the new folder');
+    // "Open with" entry for the new exe, under the new name; the old Applications\Tekst.exe is removed on uninstall
+    assert.match(code, /WriteRegStr SHCTX "Software\\Classes\\Applications\\Slova\.exe" "FriendlyAppName" "Slova"/);
+    assert.match(code, /WriteRegStr SHCTX "Software\\OMNITASK\\Tekst\\Capabilities" "ApplicationName" "Slova"/);
+    assert.match(code, /WriteRegStr SHCTX "Software\\RegisteredApplications" "Tekst" "Software\\OMNITASK\\Tekst\\Capabilities"/);
+    const uninstall = (/!macro customUnInstall([\s\S]*?)!macroend/.exec(code) || [])[1] || '';
+    assert.match(uninstall, /DeleteRegKey SHCTX "Software\\Classes\\Applications\\Slova\.exe"/);
+    assert.match(uninstall, /DeleteRegKey SHCTX "Software\\Classes\\Applications\\Tekst\.exe"/);
+    assert.ok(!/WriteRegStr[^\n]*Applications\\Tekst\.exe/.test(code), 'never writes the old Applications\\Tekst.exe');
+    // a running Tekst.exe (1.0.x, old folder) is waited for: electron-builder's own check looks for Slova.exe only
+    assert.match(code, /!define DOKUMENTI_LEGACY_EXE "Tekst\.exe"/);
+    assert.match(code, /!ifdef DOKUMENTI_LEGACY_EXE/);
     assert.ok(!/WriteRegStr SHCTX "Software\\Classes\\\.\$\{EXT\}" ""/.test(code), 'never writes the .ext default value');
     assert.ok(!/DeleteRegKey[^\n]*Classes\\\.\$\{EXT\}/.test(code), 'never deletes a .ext key');
     assert.match(code, /WriteRegStr SHCTX "\$\{UNINSTALL_REGISTRY_KEY\}" "InstallLocation" "\$INSTDIR"/);
-    assert.match(code, /!macro customInit[\s\S]*\$\{If\} \$R2 == "\$\{APP_FILENAME\}"[\s\S]*StrCpy \$INSTDIR "\$R1\\\$\{PRODUCT_FILENAME\}"/);
+    // an upgrade from ...\Programs\Tekst (or electron-builder's ...\tekst) moves to ...\Programs\Slova
+    assert.match(code, /!macro customInit[\s\S]*\$\{If\} \$R2 == "\$\{APP_FILENAME\}"[\s\S]*\$\{OrIf\} \$R2 == "Tekst"[\s\S]*StrCpy \$INSTDIR "\$R1\\\$\{PRODUCT_FILENAME\}"/);
   });
 
-  await test('update module on Windows: Help > Check for Updates…, installer path wired with Tekst\'s save-all', () => {
+  await test('update module on Windows: Help > Check for Updates…, installer path wired with Slova\'s save-all', () => {
     const upd = fs.readFileSync(path.join(root, 'src', 'main', 'generated', 'update-main.js'), 'utf8');
     assert.match(upd, /res\.auto\.kind === 'installer'\) return platform === 'win32'/);
     assert.match(upd, /winInstaller\.launch\(file\)/);
     assert.match(upd, /core\.saveForRestart\(\{ saveAll: \(\) => opts\.saveAll\(\), isDirty: /, 'the installer path saves (and re-checks) like macOS');
     const wi = require('../src/main/generated/win-installer.js');
-    assert.throws(() => wi.launch('C:\\x\\Tekst-9.9.9-win-x64-setup.exe', { platform: 'darwin', spawn: () => { throw new Error('must not run'); } }), /only runs on Windows/);
+    assert.throws(() => wi.launch('C:\\x\\Slova-9.9.9-win-x64-setup.exe', { platform: 'darwin', spawn: () => { throw new Error('must not run'); } }), /only runs on Windows/);
     let spawned = null;
-    wi.launch('/abs/Tekst-9.9.9-win-x64-setup.exe', { platform: 'win32', spawn: (f, a, o) => { spawned = { f, a, o }; return { unref() {} }; } });
-    assert.deepStrictEqual([spawned.f, spawned.a, spawned.o.detached, spawned.o.shell], ['/abs/Tekst-9.9.9-win-x64-setup.exe', [], true, false]);
+    wi.launch('/abs/Slova-9.9.9-win-x64-setup.exe', { platform: 'win32', spawn: (f, a, o) => { spawned = { f, a, o }; return { unref() {} }; } });
+    assert.deepStrictEqual([spawned.f, spawned.a, spawned.o.detached, spawned.o.shell], ['/abs/Slova-9.9.9-win-x64-setup.exe', [], true, false]);
     // the setup.exe name the update server serves for win32 matches what installer-win.js builds
     const { config } = require('../scripts/installer-win');
-    assert.match(config({ root, pkg: { ...require('../package.json'), version: '9.9.9' }, outDir: tmp }).nsis.artifactName, /^Tekst-9\.9\.9-win-x64-setup\.\$\{ext\}$/);
+    assert.match(config({ root, pkg: { ...require('../package.json'), version: '9.9.9' }, outDir: tmp }).nsis.artifactName, /^Slova-9\.9\.9-win-x64-setup\.\$\{ext\}$/);
   });
 
-  await test('update: Windows check against the local stub (no real server): installer kind, Tekst-<v>-win-x64-setup.exe', async () => {
+  await test('update: Windows check against the local stub (no real server): installer kind, Slova-<v>-win-x64-setup.exe', async () => {
     const gen = p => require(path.join(root, 'src', 'main', 'generated', p));
     const core = gen('update-core.js'), server = gen('support-server.js'), stubs = gen('update-stub-server.js');
     const version = require('../package.json').version;
-    const stub = await stubs.start({ latest: '99.0.0' });
+    const stub = await stubs.start({ latest: '99.0.0', assetBase: 'Slova', tag: 'slova-v' });
     try {
       const env = { DOKUMENTI_SERVER: stub.base };
       const r = core.parseResponse(await server.request('GET', core.checkUrl({ app: 'tekst', version, platform: 'win32', arch: 'x64' }, env), undefined, { timeoutMs: 5000 }), { app: 'tekst', current: version, platform: 'win32' }, env);
       assert.strictEqual(r.update, true);
       assert.strictEqual(r.auto.kind, 'installer');
-      assert.match(r.download, /Tekst-99\.0\.0-win-x64-setup\.exe$/);
+      assert.match(r.download, /\/Slova-99\.0\.0-win-x64-setup\.exe$/);
     } finally { await stub.close(); }
   });
 
   await test('built Windows app (when present): PE x64 exe with icon + version info, app.asar with bundle + generated files, legal files, zip, setup', async () => {
-    if (!fs.existsSync(path.join(winDir, 'Tekst.exe'))) { console.log('     (no dist/Tekst-win32-x64: run npm run build:win)'); return; }
-    const exePath = path.join(winDir, 'Tekst.exe');
+    if (!fs.existsSync(path.join(winDir, 'Slova.exe'))) { console.log('     (no dist/Slova-win32-x64: run npm run build:win)'); return; }
+    const exePath = path.join(winDir, 'Slova.exe');
     const head = Buffer.alloc(4096);
     const fd = fs.openSync(exePath, 'r'); fs.readSync(fd, head, 0, 4096, 0); fs.closeSync(fd);
     const pe = head.readUInt32LE(0x3c);
@@ -1143,7 +1277,7 @@ async function test(name, fn) {
     assert.ok(!fs.existsSync(path.join(winDir, 'LICENSE')), 'Electron\'s LICENSE moved into resources');
     assert.ok(!fs.existsSync(path.join(res, 'elevate.exe')), 'the installer build did not add elevate.exe');
     const noticesText = fs.readFileSync(path.join(res, 'THIRD-PARTY-NOTICES.txt'), 'utf8');
-    assert.match(noticesText, /"resources" folder next to Tekst\.exe/);
+    assert.match(noticesText, /"resources" folder next to Slova\.exe/);
     assert.match(noticesText, /^superdoc 1\.47\.2\nLicence: AGPL-3\.0/m);
     assert.ok(!/docx-engine/i.test(noticesText));
     assert.match(fs.readFileSync(path.join(res, 'build-number.txt'), 'utf8'), /^\d{12}\n$/);
@@ -1169,12 +1303,12 @@ async function test(name, fn) {
     const vi = R.Resource.VersionInfo.fromEntries(rsrc.entries)[0];
     const strings = vi.getStringValues(vi.getAllLanguagesForStringValues()[0]);
     const pkg = require('../package.json');
-    assert.strictEqual(strings.ProductName, 'Tekst');
+    assert.strictEqual(strings.ProductName, 'Slova');
     assert.strictEqual(strings.CompanyName, 'OMNITASK d.o.o. Sarajevo');
     assert.strictEqual(strings.ProductVersion, pkg.version);
     assert.strictEqual(strings.FileVersion, pkg.version + '.0');
     assert.strictEqual(strings.LegalCopyright, pkg.copyright);
-    assert.strictEqual(strings.OriginalFilename, 'Tekst.exe');
+    assert.strictEqual(strings.OriginalFilename, 'Slova.exe');
     const groups = R.Resource.IconGroupEntry.fromEntries(rsrc.entries);
     assert.strictEqual(groups.length, 1);
     assert.deepStrictEqual(groups[0].icons.map(i => i.width || 256), [16, 24, 32, 48, 64, 128, 256]);
@@ -1184,10 +1318,10 @@ async function test(name, fn) {
       const names = Object.values(zip.files).filter(f => !f.dir).map(f => f.name);
       const count = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? count(path.join(d, e.name)) : 1), 0);
       assert.strictEqual(names.length, count(winDir));
-      for (const f of ['Tekst/Tekst.exe', 'Tekst/resources/app.asar', 'Tekst/resources/THIRD-PARTY-NOTICES.txt', 'Tekst/resources/build-number.txt']) assert.ok(names.includes(f), f);
-      const zExe = await zip.file('Tekst/Tekst.exe').async('nodebuffer');
-      assert.ok(zExe.equals(fs.readFileSync(exePath)), 'Tekst.exe in the zip is byte-identical (CRC checked)');
-      const zAsar = await zip.file('Tekst/resources/app.asar').async('nodebuffer');
+      for (const f of ['Slova/Slova.exe', 'Slova/resources/app.asar', 'Slova/resources/THIRD-PARTY-NOTICES.txt', 'Slova/resources/build-number.txt']) assert.ok(names.includes(f), f);
+      const zExe = await zip.file('Slova/Slova.exe').async('nodebuffer');
+      assert.ok(zExe.equals(fs.readFileSync(exePath)), 'Slova.exe in the zip is byte-identical (CRC checked)');
+      const zAsar = await zip.file('Slova/resources/app.asar').async('nodebuffer');
       assert.ok(zAsar.equals(fs.readFileSync(path.join(res, 'app.asar'))));
     }
     if (fs.existsSync(winSetup)) {
@@ -1276,6 +1410,324 @@ async function test(name, fn) {
     assert.ok(saveErrorDetail(err('ENOSPC'), 'a.docx', i18n.t).startsWith('Disk je pun'));
     i18n.setLanguage('en');
     assert.ok(saveErrorDetail(err('EROFS'), 'a.docx', i18n.t).includes('read-only'));
+  });
+
+  // src/shared/editing-keys.js: the keys SuperDoc 1.47.2 gets wrong (the editor side is covered by the smoke test's
+  // editing group, TEKST_SMOKE_ONLY=editing npm run smoke)
+  const editingKeys = require('../src/shared/editing-keys');
+  const ev = (key, mods = '') => ({ key, shiftKey: mods.includes('s'), altKey: mods.includes('a'), metaKey: mods.includes('m'), ctrlKey: mods.includes('c') });
+
+  await test('editing keys (macOS): ⌘←/⌘→ use the painted lines, ⌘↑/⌘↓ the document, ⌥↑/⌥↓ the paragraph, ⌃A no select-all', () => {
+    const a = (key, mods) => editingKeys.keyAction(ev(key, mods), 'darwin');
+    assert.deepStrictEqual(a('ArrowLeft', 'm'), { type: 'line', key: 'Home', shift: false });
+    assert.deepStrictEqual(a('ArrowRight', 'ms'), { type: 'line', key: 'End', shift: true });
+    assert.deepStrictEqual(a('ArrowDown', 'm'), { type: 'modify', steps: [['move', 'forward', 'documentboundary']] });
+    assert.deepStrictEqual(a('ArrowUp', 'ms'), { type: 'modify', steps: [['extend', 'backward', 'documentboundary']] });
+    assert.deepStrictEqual(a('ArrowUp', 'a'), { type: 'modify', steps: [['move', 'backward', 'character'], ['move', 'backward', 'paragraphboundary']] });
+    assert.deepStrictEqual(a('ArrowDown', 'as'), { type: 'modify', steps: [['extend', 'forward', 'character'], ['extend', 'forward', 'paragraphboundary']] });
+    assert.deepStrictEqual(a('a', 'c'), { type: 'modify', steps: [['move', 'backward', 'paragraphboundary']] });
+    // left to SuperDoc / the browser: plain and ⇧ arrows, ⌥←/⌥→, ⌘A, ⌃E, Home/End
+    for (const [k, m] of [['ArrowLeft', ''], ['ArrowUp', ''], ['ArrowDown', 's'], ['ArrowLeft', 'a'], ['ArrowRight', 'as'], ['a', 'm'], ['e', 'c'], ['Home', ''], ['End', 's'], ['Enter', ''], ['Tab', '']]) {
+      assert.strictEqual(a(k, m), null, k + ' ' + m);
+    }
+  });
+
+  await test('editing keys: deleting a word / to the line start / a whole character, ⇧← at a list item start', () => {
+    const mac = (key, mods) => editingKeys.keyAction(ev(key, mods), 'darwin');
+    const win = (key, mods) => editingKeys.keyAction(ev(key, mods), 'win32');
+    assert.deepStrictEqual(mac('Backspace', 'a'), { type: 'deleteWord', dir: 'backward' });
+    assert.deepStrictEqual(mac('Delete', 'a'), { type: 'deleteWord', dir: 'forward' });
+    assert.deepStrictEqual(mac('Backspace', 'm'), { type: 'deleteLine' });
+    assert.deepStrictEqual(win('Backspace', 'c'), { type: 'deleteWord', dir: 'backward' });
+    assert.deepStrictEqual(win('Delete', 'c'), { type: 'deleteWord', dir: 'forward' });
+    assert.deepStrictEqual(win('ArrowDown', 'c'), { type: 'modify', steps: [['move', 'forward', 'paragraphboundary'], ['move', 'forward', 'character']] });
+    assert.deepStrictEqual(win('ArrowLeft', 'm'), null, 'no ⌘ bindings on Windows');
+    for (const p of [mac, win]) {
+      assert.deepStrictEqual(p('Backspace'), { type: 'deleteGrapheme', dir: 'backward' });
+      assert.deepStrictEqual(p('Delete'), { type: 'deleteGrapheme', dir: 'forward' });
+      assert.deepStrictEqual(p('ArrowLeft', 's'), { type: 'extendBack' });
+      assert.deepStrictEqual(p('Backspace', 's'), null);
+    }
+    assert.deepStrictEqual(mac('ArrowLeft', 'as'), { type: 'extendBack' });
+  });
+
+  await test('editing keys: grapheme lengths (emoji, flags, combining marks, Bosnian letters)', () => {
+    const g = editingKeys.graphemeLength;
+    assert.strictEqual(g('abc😀', 'backward'), 2);
+    assert.strictEqual(g('x🇧🇦', 'backward'), 4);
+    assert.strictEqual(g('👍🏽', 'backward'), 4);
+    assert.strictEqual(g('👨‍👩‍👧', 'backward'), 8);
+    assert.strictEqual(g('č', 'backward'), 2, 'c + combining caron');
+    assert.strictEqual(g('čćđšž', 'backward'), 1);
+    assert.strictEqual(g('😀abc', 'forward'), 2);
+    assert.strictEqual(g('đ😀', 'forward'), 1);
+    assert.strictEqual(g('', 'backward'), 0);
+  });
+
+  await test('editing fixes are installed: the editing module is registered before Slova\'s own key handler and on every editor', () => {
+    const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'app.js'), 'utf8');
+    const install = app.indexOf('\ninstallEditing(');
+    const own = app.indexOf("\nwindow.addEventListener('keydown'");
+    assert.ok(install > 0 && own > install, 'installEditing before the shortcut handler (capture order)');
+    assert.ok(/ed = createAdapter\(superdoc\);\n\s*attachEditing\(superdoc\.activeEditor\);[^\n]*\n\s*watchSelectionLayer\(/.test(app), 'attachEditing + watchSelectionLayer on editor ready');
+    // SuperDoc couplings the editing module relies on (README "ProseMirror-level couplings"): still in 1.47.2's code
+    const chunks = path.join(root, 'node_modules', 'superdoc', 'dist', 'chunks');
+    const src = fs.readdirSync(chunks).filter(f => f.endsWith('.es.js')).map(f => fs.readFileSync(path.join(chunks, f), 'utf8')).join('\n');
+    for (const needle of ['new PluginKey("ImageRegistration")', 'presentation-editor__selection-layer--local', 'presentation-editor__selection-rect', 'presentation-editor__selection-caret', 'LINE: "superdoc-line"']) {
+      assert.ok(src.includes(needle), 'SuperDoc still has ' + needle);
+    }
+  });
+
+  await test('pasted images: pixel size from a data: PNG / GIF / JPEG header, null for anything else', () => {
+    const size = editingKeys.dataImageSize;
+    const b64 = bytes => Buffer.from(bytes).toString('base64');
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x01, 0x2c, 0, 0, 0, 0x96, 8, 6, 0, 0, 0];
+    assert.deepStrictEqual(size('data:image/png;base64,' + b64(png)), { width: 300, height: 150 });
+    assert.deepStrictEqual(size('data:image/gif;base64,' + b64([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0xc8, 0x00, 0, 0, 0])), { width: 320, height: 200 });
+    // JPEG: SOI, an APP0 segment, then SOF0 (height 480, width 640)
+    const jpg = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, 0x01, 0xe0, 0x02, 0x80, 3, 0, 0, 0, 0, 0];
+    assert.deepStrictEqual(size('data:image/jpeg;base64,' + b64(jpg)), { width: 640, height: 480 });
+    for (const bad of ['https://example.com/a.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,AAAA', 'data:image/png;base64,!!', '']) assert.strictEqual(size(bad), null, bad);
+  });
+
+  await test('paste as plain text: clipboard text normalised, menu item under Paste with the platform\'s name and shortcut, keys', () => {
+    const ek = require('../src/shared/editing-keys');
+    assert.strictEqual(ek.plainPasteText('a\r\nb\rc\nd'), 'a\nb\nc\nd');
+    assert.strictEqual(ek.plainPasteText('x\u0000y'), 'xy');
+    assert.strictEqual(ek.plainPasteText(''), '');
+    assert.strictEqual(ek.plainPasteText(null), '');
+    const { menuTemplate } = require('../src/main/menu');
+    for (const [platform, label, accel] of [['darwin', 'Paste and Match Style', 'Alt+Shift+CmdOrCtrl+V'], ['win32', 'Paste as Plain Text', 'Ctrl+Shift+V']]) {
+      const tpl = menuTemplate({ platform, t: k => i18n.translate('en', k), actions: { send: () => () => {}, about() {}, settings() {}, setSpelling() {}, openRecent() {}, clearRecent() {} } });
+      const edit = tpl.find(m => m.id === 'edit').submenu;
+      const i = edit.findIndex(x => x.id === 'pastePlain');
+      assert.ok(i > 0 && edit[i - 1].role === 'paste', platform);
+      assert.strictEqual(edit[i].label, label);
+      assert.strictEqual(edit[i].accelerator, accel);
+    }
+    assert.strictEqual(i18n.translate('bs', 'menu.edit.pasteMatchStyle'), 'Zalijepi kao običan tekst');
+    assert.strictEqual(i18n.translate('bs', 'menu.edit.pastePlain'), 'Zalijepi kao običan tekst');
+    const sc = require('../src/shared/shortcuts');
+    const k = (o, p) => sc.commandForKey({ key: 'v', code: 'KeyV', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o }, p);
+    assert.strictEqual(k({ metaKey: true, shiftKey: true, altKey: true, key: '◊' }, 'darwin'), 'pastePlain');
+    assert.strictEqual(k({ metaKey: true, shiftKey: true }, 'darwin'), 'pastePlain');
+    assert.strictEqual(k({ metaKey: true }, 'darwin'), null); // ⌘V stays the ordinary paste
+    assert.strictEqual(k({ ctrlKey: true, shiftKey: true }, 'win32'), 'pastePlain');
+    assert.strictEqual(k({ ctrlKey: true }, 'win32'), null);
+    assert.strictEqual(k({ ctrlKey: true, shiftKey: true, altKey: true }, 'win32'), null); // AltGr
+  });
+
+  await test('spelling-split runs in a line with a tab: pieces laid side by side from the run\'s left', () => {
+    const { stackLefts } = require('../src/shared/editing-keys');
+    assert.deepStrictEqual(stackLefts(95.25, [40, 10, 0, 25]), [95.25, 135.25, 145.25, 145.25]);
+    assert.deepStrictEqual(stackLefts('12px', [5]), [0]); // not a number: from 0 (parseFloat is done by the caller)
+    assert.deepStrictEqual(stackLefts(10, [-3, 4]), [10, 10]);
+  });
+
+  // ---- Insert ▸ Page Number (src/shared/page-numbers.js, src/shared/sect-pr.js)
+  const pn = require('../src/shared/page-numbers');
+  const EN_T = i18n.translate('en', 'ins.pageNumber.template'), BS_T = i18n.translate('bs', 'ins.pageNumber.template');
+  const TEMPLATES = [EN_T, BS_T];
+  const para = text => ({ type: 'paragraph', attrs: { paragraphProperties: {} }, content: [{ type: 'run', content: [{ type: 'text', text }] }] });
+  const texts = doc => doc.content.map(b => (b.content || []).map(n => n.type === 'page-number' ? '#' : n.type === 'total-page-number' ? 'N' : (n.content || []).map(c => c.text).join('')).join(''));
+
+  await test('page numbers: the paragraph is real PAGE / NUMPAGES fields with the language\'s text around them', () => {
+    assert.strictEqual(EN_T, 'Page {n} of {total}');
+    assert.strictEqual(BS_T, 'Stranica {n} od {total}');
+    const one = pn.buildParagraph({ format: 'page', align: 'center' });
+    assert.deepStrictEqual(one, { type: 'paragraph', attrs: { paragraphProperties: { justification: 'center' } }, content: [{ type: 'page-number', attrs: { instruction: 'PAGE' } }] });
+    const bs = pn.buildParagraph({ format: 'pageOfTotal', align: 'right', template: BS_T });
+    assert.strictEqual(bs.attrs.paragraphProperties.justification, 'right');
+    assert.deepStrictEqual(bs.content.map(n => n.type === 'run' ? n.content[0].text : n.attrs.instruction), ['Stranica ', 'PAGE', ' od ', 'NUMPAGES']);
+    assert.deepStrictEqual(pn.templateParts('{n} / {total}'), ['\u0001', ' / ', '\u0002']);
+    assert.strictEqual(pn.buildParagraph({ format: 'page', align: 'bogus' }).attrs.paragraphProperties.justification, 'center');
+  });
+
+  await test('page numbers: recognised again in either language, and Word\'s plain PAGE paragraph too; anything else is not', () => {
+    for (const [format, align, template] of [['page', 'left'], ['page', 'right'], ['pageOfTotal', 'center', EN_T], ['pageOfTotal', 'right', BS_T]]) {
+      assert.deepStrictEqual(pn.describeParagraph(pn.buildParagraph({ format, align, template }), TEMPLATES), { format, align });
+    }
+    // Word: a PAGE field in its own text node layout, aligned with textAlign
+    assert.deepStrictEqual(pn.describeParagraph({ type: 'paragraph', attrs: { textAlign: 'right' }, content: [{ type: 'page-number' }] }, TEMPLATES), { format: 'page', align: 'right' });
+    // text next to the number is the user's, not ours
+    const mixed = { type: 'paragraph', content: [{ type: 'run', content: [{ type: 'text', text: 'Footer text · page ' }] }, { type: 'page-number' }] };
+    assert.strictEqual(pn.describeParagraph(mixed, TEMPLATES), null);
+    assert.strictEqual(pn.describeParagraph(para('Page 1 of 3'), TEMPLATES), null);
+    assert.strictEqual(pn.describeParagraph(pn.buildParagraph({ format: 'pageOfTotal', template: 'Seite {n} von {total}' }), TEMPLATES), null);
+    assert.strictEqual(pn.describeParagraph({ type: 'table' }, TEMPLATES), null);
+  });
+
+  await test('page numbers: planPart keeps the part\'s own text, footer at the bottom, header at the top, replaces in place, removes', () => {
+    const add = { format: 'page', align: 'center' };
+    const footer = { type: 'doc', content: [para('Existing footer')] };
+    const f1 = pn.planPart(footer, { add, header: false, templates: TEMPLATES });
+    assert.ok(f1.changed && !f1.had);
+    assert.deepStrictEqual(texts(f1.doc), ['Existing footer', '#']);
+    const h1 = pn.planPart({ type: 'doc', content: [para('Existing header')] }, { add, header: true, templates: TEMPLATES });
+    assert.deepStrictEqual(texts(h1.doc), ['#', 'Existing header']);
+    // an empty part: the number is its only paragraph
+    assert.deepStrictEqual(texts(pn.planPart({ type: 'doc', content: [{ type: 'paragraph' }] }, { add, templates: TEMPLATES }).doc), ['#']);
+    // again with the same settings: nothing changes (no double number)
+    const again = pn.planPart(f1.doc, { add, templates: TEMPLATES });
+    assert.ok(!again.changed && again.had);
+    // another format replaces it where it is
+    const swap = pn.planPart({ type: 'doc', content: [para('a'), pn.buildParagraph(add), para('b')] }, { add: { format: 'pageOfTotal', align: 'right', template: BS_T }, templates: TEMPLATES });
+    assert.deepStrictEqual(texts(swap.doc), ['a', 'Stranica # od N', 'b']);
+    assert.strictEqual(swap.doc.content[1].attrs.paragraphProperties.justification, 'right');
+    // a style of the part's paragraphs is used for the new one
+    const styled = { type: 'doc', content: [{ ...para('x'), attrs: { paragraphProperties: { styleId: 'Footer' } } }] };
+    assert.strictEqual(pn.planPart(styled, { add, templates: TEMPLATES }).doc.content[1].attrs.paragraphProperties.styleId, 'Footer');
+    // remove: only ours go, the part's text stays; an emptied part keeps one empty paragraph
+    const rm = pn.planPart(swap.doc, { add: null, templates: TEMPLATES });
+    assert.ok(rm.changed && rm.had);
+    assert.deepStrictEqual(texts(rm.doc), ['a', 'b']);
+    assert.deepStrictEqual(pn.planPart({ type: 'doc', content: [pn.buildParagraph(add)] }, { templates: TEMPLATES }).doc.content, [{ type: 'paragraph' }]);
+    // a part without page numbers and nothing to add: unchanged
+    assert.ok(!pn.planPart(footer, { templates: TEMPLATES }).changed);
+  });
+
+  await test('page numbers: parts in effect per section and what each one gets (first page, different first page)', () => {
+    const secs = [
+      { titlePage: true, headerRefs: { default: 'h1', first: 'h1f' }, footerRefs: { default: 'f1', first: 'f1f' } },
+      { titlePage: false, headerRefs: {}, footerRefs: { default: 'f2' } },
+    ];
+    assert.deepStrictEqual(pn.effectiveRefs(secs)[1], { header: { default: 'h1', first: 'h1f', even: null }, footer: { default: 'f2', first: 'f1f', even: null } });
+    const roles = s => Object.fromEntries([...pn.partRoles(secs, s)].map(([k, v]) => [k, v.kind[0] + (v.add ? '+' : '-')]));
+    assert.deepStrictEqual(roles({ kind: 'footer', hideFirst: false }), { h1: 'h-', h1f: 'h-', f1: 'f+', f1f: 'f+', f2: 'f+' });
+    assert.deepStrictEqual(roles({ kind: 'footer', hideFirst: true }), { h1: 'h-', h1f: 'h-', f1: 'f+', f1f: 'f-', f2: 'f+' });
+    assert.deepStrictEqual(roles({ kind: 'header', hideFirst: true }), { h1: 'h+', h1f: 'h-', f1: 'f-', f1f: 'f-', f2: 'f-' });
+    assert.deepStrictEqual(roles(null), { h1: 'h-', h1f: 'h-', f1: 'f-', f1f: 'f-', f2: 'f-' });
+    // without a different first page the first-page part is not shown, so it gets no number
+    assert.deepStrictEqual(Object.fromEntries([...pn.partRoles([{ ...secs[0], titlePage: false }], { kind: 'footer' })].map(([k, v]) => [k, v.add])), { h1: false, h1f: false, f1: true, f1f: false });
+  });
+
+  await test('page numbers: section properties are written in the schema\'s order (references first, titlePg before docGrid)', () => {
+    const { orderSectPr } = require('../src/shared/sect-pr');
+    const out = '<w:sectPr><w:headerReference w:type="default" r:id="rId6" /><w:pgSz w:w="11906" /><w:pgMar w:top="1440" /><w:docGrid w:linePitch="360" /><w:titlePg /><w:footerReference w:type="first" r:id="rId12" /></w:sectPr>';
+    assert.strictEqual(orderSectPr(`<w:body><w:p/>${out}</w:body>`),
+      '<w:body><w:p/><w:sectPr><w:headerReference w:type="default" r:id="rId6" /><w:footerReference w:type="first" r:id="rId12" /><w:pgSz w:w="11906" /><w:pgMar w:top="1440" /><w:titlePg /><w:docGrid w:linePitch="360" /></w:sectPr></w:body>');
+    // a sectPrChange's own sectPr is left alone, already ordered XML is returned as it is
+    const tracked = '<w:sectPr><w:pgSz/><w:sectPrChange w:id="1"><w:sectPr><w:docGrid/><w:pgSz/></w:sectPr></w:sectPrChange><w:headerReference w:type="default" r:id="a"/></w:sectPr>';
+    assert.strictEqual(orderSectPr(tracked), '<w:sectPr><w:headerReference w:type="default" r:id="a"/><w:pgSz/><w:sectPrChange w:id="1"><w:sectPr><w:docGrid/><w:pgSz/></w:sectPr></w:sectPrChange></w:sectPr>');
+    const ok = '<w:sectPr><w:footerReference w:type="default" r:id="x"/><w:headerReference w:type="default" r:id="y"/><w:pgSz/></w:sectPr>';
+    assert.strictEqual(orderSectPr(ok), ok);
+    assert.strictEqual(orderSectPr('<w:body/>'), '<w:body/>');
+  });
+
+  await test('page numbers: Insert menu item, ribbon button with an option chooser, chooser texts in both languages', () => {
+    const menu = fs.readFileSync(path.join(root, 'src/main/menu.js'), 'utf8');
+    assert.ok(/id: 'pageNumber', label: t\('menu\.insert\.pageNumber'\), click: send\('pageNumber'\)/.test(menu));
+    const appSrc = fs.readFileSync(path.join(root, 'src/renderer/src/app.js'), 'utf8');
+    assert.ok(/id: 'btn-pagenumber'[^\n]*menu: pageNumberForm/.test(appSrc));
+    assert.ok(/case 'pageNumber':/.test(appSrc));
+    const bs = k => i18n.translate('bs', k);
+    assert.deepStrictEqual(['ins.pageNumber', 'ins.pageNumber.header', 'ins.pageNumber.footer', 'ins.pageNumber.left', 'ins.pageNumber.center', 'ins.pageNumber.right', 'ins.pageNumber.hideFirst', 'ins.pageNumber.remove'].map(bs),
+      ['Broj stranice', 'Zaglavlje', 'Podnožje', 'Lijevo', 'Sredina', 'Desno', 'Ne prikazuj na prvoj stranici', 'Ukloni brojeve stranica']);
+  });
+
+  await test('text box: EMU / px conversion (SuperDoc\'s whole px, 9525 EMU each), clamping to the page, the default place', () => {
+    const tb = require('../src/shared/textbox');
+    assert.strictEqual(tb.pxToEmu(96), 914400);
+    assert.strictEqual(tb.emuToPx(914400), 96);
+    assert.strictEqual(tb.emuToPx(3600000), 378); // 377.95 rounds like SuperDoc
+    assert.strictEqual(tb.pxToEmu(tb.emuToPx(1828800)), 1828800);
+    const page = { w: 794, h: 1123 }; // A4
+    assert.deepStrictEqual(tb.clampBox({ x: 700, y: 1100, w: 240, h: 96 }, page), { x: 554, y: 1027, w: 240, h: 96 });
+    assert.deepStrictEqual(tb.clampBox({ x: -30, y: -5, w: 5, h: 2000 }, page), { x: 0, y: 0, w: 20, h: 1123 });
+    assert.deepStrictEqual(tb.clampBox({ x: 10.4, y: 20.6, w: 100.5, h: 50 }, page), { x: 10, y: 21, w: 101, h: 50 });
+    assert.deepStrictEqual(tb.defaultBox({ page, caretY: 300 }), { x: 277, y: 300, w: 240, h: 96 });
+    assert.deepStrictEqual(tb.defaultBox({ page, caretY: 1100 }), { x: 277, y: 1027, w: 240, h: 96 });
+    assert.deepStrictEqual(tb.defaultBox({ page, margins: { left: 48, right: 48, top: 72, bottom: 72 } }), { x: 277, y: 72, w: 240, h: 96 });
+  });
+
+  await test('text box: the <w:drawing> of a new box (page-relative anchor, wrapNone, txBox, no fill, line on / off), well-formed', () => {
+    const tb = require('../src/shared/textbox');
+    const d = tb.drawingXml({ box: { x: 100, y: 200, w: 240, h: 96 }, id: 7 });
+    const xml = tb.toXml(d);
+    const ns = 'xmlns:w="w" xmlns:wp="wp" xmlns:wps="wps"';
+    execFileSync('/usr/bin/xmllint', ['--noout', '-'], { input: `<r ${ns}>${xml}</r>` });
+    assert.ok(/<wp:positionH relativeFrom="page"><wp:posOffset>952500<\/wp:posOffset><\/wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>1905000<\/wp:posOffset>/.test(xml));
+    assert.ok(/<wp:extent cx="2286000" cy="914400"\/>/.test(xml) && /<a:ext cx="2286000" cy="914400"\/>/.test(xml));
+    assert.ok(/<wp:wrapNone\/>/.test(xml) && /behindDoc="0"/.test(xml) && /<wp:docPr id="7" name="Text Box 7"\/>/.test(xml));
+    assert.ok(/<wps:cNvSpPr txBox="1"\/>/.test(xml) && /<wps:txbx><w:txbxContent><w:p\/><\/w:txbxContent><\/wps:txbx>/.test(xml));
+    assert.ok(/<\/a:prstGeom><a:noFill\/><a:ln w="9525"><a:solidFill><a:srgbClr val="000000"\/>/.test(xml));
+    assert.ok(tb.hasBorder(d));
+    const off = tb.setBorder(d, false);
+    assert.ok(!tb.hasBorder(off) && /<a:ln><a:noFill\/><\/a:ln>/.test(tb.toXml(off)));
+    assert.ok(tb.hasBorder(d), 'setBorder returns a copy');
+    assert.ok(tb.hasBorder(tb.setBorder(off, true)));
+    const a = tb.nodeAttrs({ box: { x: 100, y: 200, w: 240, h: 96 }, drawing: off, border: false });
+    assert.deepStrictEqual([a.container.marginOffset, a.container.width, a.container.strokeColor, a.container.isTextBox, a.container.anchorData.vRelativeFrom], [{ horizontal: 100, top: 200 }, 240, null, true, 'page']);
+  });
+
+  await test('text box: on open, a box\'s run goes to its paragraph\'s start; a paragraph of only boxes is marked; on save it goes back', () => {
+    const tb = require('../src/shared/textbox');
+    const { wordTextBoxRun, WORD_BOX } = require('./textbox-check');
+    const box = wordTextBoxRun(WORD_BOX, 1);
+    const B = '[BOX]';
+    const show = x => x.split(box).join(B).replace(/<w:r><mc:AlternateContent>[\s\S]*?<\/mc:AlternateContent><\/w:r>/g, B);
+    const doc = body => `<w:document><w:body>${body}<w:sectPr/></w:body></w:document>`;
+    const t = x => `<w:r><w:t>${x}</w:t></w:r>`;
+    // in the middle of a paragraph -> at its start (after w:pPr)
+    assert.strictEqual(show(tb.boxRunsFirst(doc(`<w:p><w:pPr><w:jc w:val="left"/></w:pPr>${t('A')}${box}${t('B')}</w:p>`))), show(doc(`<w:p><w:pPr><w:jc w:val="left"/></w:pPr>${box}${t('A')}${t('B')}</w:p>`)));
+    // already first, no box, a box positioned from a character / a line: unchanged (the same string)
+    for (const x of [doc(`<w:p>${box}${t('A')}</w:p>`), doc(`<w:p>${t('A')}</w:p>`), doc(`<w:p>${t('A')}${box.replace('relativeFrom="page"><wp:posOffset>1828800', 'relativeFrom="character"><wp:posOffset>1828800')}</w:p>`)]) assert.strictEqual(tb.boxRunsFirst(x), x);
+    // inside a table cell too
+    assert.ok(show(tb.boxRunsFirst(doc(`<w:tbl><w:tr><w:tc><w:p>${t('C')}${box}</w:p></w:tc></w:tr></w:tbl>`))).includes(`<w:p>${B}${t('C')}</w:p>`));
+    // a paragraph with nothing but the box: its anchor is marked (SuperDoc drops such a paragraph)
+    const own = tb.boxRunsFirst(doc(`<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${box}</w:p><w:p>${t('D')}</w:p>`));
+    assert.ok(own.includes(`<wp:anchor ${tb.OWN}="1" `) && own.split(tb.OWN).length === 2, 'one mark (the VML fallback has no wp:anchor)');
+    // save: the paragraph SuperDoc writes for a box goes into the next paragraph (after its pPr); boxes in a row too
+    const sd = r => `<w:p>${r}</w:p>`;
+    assert.strictEqual(show(tb.mergeBoxParagraphs(doc(`${sd(box)}${sd(box)}<w:p><w:pPr><w:jc/></w:pPr>${t('E')}</w:p>${sd(t('F'))}`))), show(doc(`<w:p><w:pPr><w:jc/></w:pPr>${box}${box}${t('E')}</w:p>${sd(t('F'))}`)));
+    assert.strictEqual(show(tb.mergeBoxParagraphs(doc(`${sd(box)}<w:p/>`))), show(doc(`<w:p>${box}</w:p>`)));
+    // run properties inside a box are put in the schema's order on save (SuperDoc wrote <w:szCs/><w:b/>)
+    assert.strictEqual(tb.orderRunProperties('<w:rPr><w:szCs w:val="22" /><w:b /><w:lang w:val="bs"/><w:color w:val="FF0000"/></w:rPr>'), '<w:rPr><w:b /><w:color w:val="FF0000"/><w:szCs w:val="22" /><w:lang w:val="bs"/></w:rPr>');
+    const unordered = box.replace('<w:rPr><w:b/></w:rPr>', '<w:rPr><w:szCs w:val="22"/><w:b/></w:rPr>');
+    assert.ok(tb.mergeBoxParagraphs(doc(`${sd(unordered)}<w:p/>`)).includes('<w:rPr><w:b/><w:szCs w:val="22"/></w:rPr>'));
+    // a marked box keeps its own paragraph (the mark goes); a box before a table or at the end stays as it is
+    const marked = tb.mergeBoxParagraphs(own.replace(/<w:pPr><w:jc w:val="center"\/><\/w:pPr>/, ''));
+    assert.ok(!marked.includes(tb.OWN) && show(marked).includes(`<w:p>${B}</w:p><w:p>${t('D')}</w:p>`));
+    assert.strictEqual(show(tb.mergeBoxParagraphs(doc(`${sd(box)}<w:tbl/>`))), show(doc(`${sd(box)}<w:tbl/>`)));
+    // a box in the body round-trips: open (moved first) -> SuperDoc's split -> save (merged) = the box at the paragraph's start
+    const opened = tb.boxRunsFirst(doc(`<w:p>${t('A')}${box}${t('B')}</w:p>`));
+    assert.strictEqual(show(opened), show(doc(`<w:p>${box}${t('A')}${t('B')}</w:p>`)));
+    assert.strictEqual(show(tb.mergeBoxParagraphs(doc(`${sd(box)}<w:p>${t('A')}${t('B')}</w:p>`))), show(opened));
+  });
+
+  await test('text box: Insert menu item, ribbon button with its chooser, texts in both languages, wired into open and save', () => {
+    const menu = fs.readFileSync(path.join(root, 'src/main/menu.js'), 'utf8');
+    assert.ok(/id: 'textBox', label: t\('menu\.insert\.textBox'\), click: send\('textBox'\)/.test(menu));
+    const appSrc = fs.readFileSync(path.join(root, 'src/renderer/src/app.js'), 'utf8');
+    assert.ok(/id: 'btn-textbox'[^\n]*menu: textBoxForm/.test(appSrc) && /case 'textBox':/.test(appSrc));
+    assert.ok(/textBoxesOnSave\(bytes\)/.test(appSrc) && (appSrc.match(/textBoxesOnOpen\(/g) || []).length >= 2, 'open (editor and print view) and save fix-ups');
+    const bs = k => i18n.translate('bs', k), en = k => i18n.translate('en', k);
+    assert.deepStrictEqual(['menu.insert.textBox', 'ins.textBox', 'ins.textBox.border', 'ins.textBox.insert'].map(en), ['Text Box', 'Text Box', 'Border', 'Insert Text Box']);
+    assert.deepStrictEqual(['menu.insert.textBox', 'ins.textBox', 'ins.textBox.border', 'ins.textBox.insert'].map(bs), ['Tekstualni okvir', 'Tekstualni okvir', 'Ivica', 'Umetni tekstualni okvir']);
+  });
+
+  await test('text box fixtures in test/fixtures are what test/textbox-check.js writes', async () => {
+    const JSZip = require('jszip');
+    const { makeTextboxFixtures } = require('./textbox-check');
+    const made = await makeTextboxFixtures(path.join(tmp, 'tbfix'));
+    for (const k of ['word', 'plain']) {
+      const read = async f => (await JSZip.loadAsync(fs.readFileSync(f))).file('word/document.xml').async('string');
+      assert.strictEqual(await read(path.join(root, 'test/fixtures', path.basename(made[k]))), await read(made[k]), k);
+    }
+  });
+
+  await test('no TEKST_PROBE_MAIN hook in shipped code (a main-process module named by an env var) unless guarded by !app.isPackaged', () => {
+    const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
+    const bad = [];
+    for (const f of walk(path.join(root, 'src')).filter(f => /\.(js|cjs|mjs|json|html)$/.test(f))) {
+      const lines = fs.readFileSync(f, 'utf8').split('\n');
+      lines.forEach((l, i) => {
+        if (!l.includes('TEKST_PROBE_MAIN')) return;
+        const ctx = lines.slice(Math.max(0, i - 3), i + 1).join('\n');
+        if (!/!\s*app\.isPackaged/.test(ctx)) bad.push(path.relative(root, f) + ':' + (i + 1));
+      });
+    }
+    assert.deepStrictEqual(bad, []);
   });
 
   fs.rmSync(tmp, { recursive: true, force: true });

@@ -60,6 +60,28 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     assert.match(STRINGS.en['feedback.public'], /public issue on GitHub/);
   });
 
+  // Bosnian: {app} is Tabele (pl. f.), Slova (pl. n.) or Skripta (sg. f.), so no verb or adjective can agree with it.
+  // Every sentence that makes the app its subject or object says "aplikacija {app}" (sg. f.) instead. Covers the
+  // update strings too (they share the rule; update/test.js does not check it).
+  const BS_APP_RULE = /(^|[^\p{L}])(?<![Aa]plikacij[aueiom]{1,2} )\{app\}(?! \{)(?=\s+\p{Ll}|[.,;:!?]|$)/u;
+  await test('strings: no Bosnian sentence uses {app} on its own as subject or object ("aplikacija {app}")', () => {
+    const UPDATE = require('../update/update-strings.json');
+    // the rule itself: the old forms are caught, the new ones and "{app} {version}" pass
+    for (const bad of ['{app} preuzima ažuriranje.', 'pa se {app} nije ponovo pokrenuo.', 'zatvorite {app}.', 'odgovor koji {app} ne razumije.', 'da {app} bude bolji?', 'Ako pristanete, {app} šalje']) {
+      assert.ok(BS_APP_RULE.test(bad), 'not caught: ' + bad);
+    }
+    for (const ok of ['Aplikacija {app} preuzima ažuriranje.', 'zatvorite aplikaciju {app}.', '{app} {version} je najnovija verzija.', '{app} {current} → {latest}', 'O aplikaciji {app}']) {
+      assert.ok(!BS_APP_RULE.test(ok), 'flagged: ' + ok);
+    }
+    const offenders = [];
+    for (const [file, strings] of [['support-strings.json', STRINGS], ['update-strings.json', UPDATE]]) {
+      for (const [k, v] of Object.entries(strings.bs)) if (BS_APP_RULE.test(v)) offenders.push(`${file} ${k}: ${v}`);
+    }
+    assert.deepStrictEqual(offenders, []);
+    assert.strictEqual(STRINGS.bs['consent.title'], 'Želite li pomoći da aplikacija {app} bude bolja?');
+    assert.strictEqual(UPDATE.bs['available.auto'], 'Aplikacija {app} preuzima ažuriranje, čuva vaše otvorene dokumente i ponovo se pokreće.');
+  });
+
   // ------------------------------------------------------------------ feedback
   await test('feedback: validation counts code points after the server normalisation', () => {
     assert.ok(fb.validate({ type: 'problem', title: 'Abc', description: '0123456789' }).ok);
@@ -97,15 +119,15 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
   });
 
   await test('feedback: browser fallback URL (encoding, labels, footer, length cap)', () => {
-    const p = { app: 'tekst', appName: 'Tekst', type: 'problem', title: 'Save & close #1 fails?', description: 'Ćevapi čćžšđ\nline 2 with = and & and 😀', appVersion: '1.0.1', os: 'macOS 15.1', locale: 'bs' };
+    const p = { app: 'tekst', appName: 'Slova', type: 'problem', title: 'Save & close #1 fails?', description: 'Ćevapi čćžšđ\nline 2 with = and & and 😀', appVersion: '1.0.1', os: 'macOS 15.1', locale: 'bs' };
     const url = fb.fallbackUrl(p);
     assert.ok(url.startsWith('https://github.com/omnitaskba/dokumenti/issues/new?title='));
     const u = new URL(url);
-    assert.strictEqual(u.searchParams.get('title'), '[Tekst] Save & close #1 fails?');
-    assert.strictEqual(u.searchParams.get('labels'), 'problem,tekst');
+    assert.strictEqual(u.searchParams.get('title'), '[Slova] Save & close #1 fails?');
+    assert.strictEqual(u.searchParams.get('labels'), 'problem,tekst'); // the label is the app key, not the display name
     const body = u.searchParams.get('body');
     assert.ok(body.startsWith('Ćevapi čćžšđ\nline 2 with = and & and 😀'));
-    assert.match(body, /App: Tekst 1\.0\.1\nOS: macOS 15\.1\nLanguage: bs/);
+    assert.match(body, /App: Slova 1\.0\.1\nOS: macOS 15\.1\nLanguage: bs/);
     assert.ok(!/[#&= ]/.test(url.split('?')[1].replace(/(^|&)(title|body|labels)=/g, '')), 'query values encoded');
     const long = fb.fallbackUrl({ ...p, description: 'ž😀 '.repeat(1700) }); // ~5100 code points, much longer encoded
     assert.ok(long.length <= 6000 && long.length > 5000, 'length ' + long.length);

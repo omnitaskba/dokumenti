@@ -686,15 +686,15 @@ test('landing links straight to the newest universal DMG and Windows installer p
     const html = await (await s.req('/')).text();
     assert.match(html, new RegExp(`class="button" href="${DL}/tabele-v1.0.2/Tabele-1.0.2-universal.dmg">Download Tabele`));
     // Tekst only has an arm64 DMG: link to its release page instead
-    assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases/tag/tekst-v1.0.0">Download Tekst`));
+    assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases/tag/tekst-v1.0.0">Download Slova`));
     const bs = await (await s.req('/?lang=bs')).text();
     assert.match(bs, /Tabele-1\.0\.2-universal\.dmg">Preuzmi Tabele za Mac/);
     // Windows: the newest release's x64 installer, next to the Mac button
     assert.match(html, new RegExp(`class="button" href="${DL}/tabele-v1.0.2/Tabele-1.0.2-win-x64-setup.exe">Download Tabele for Windows`));
     assert.match(bs, /Tabele-1\.0\.2-win-x64-setup\.exe">Preuzmi Tabele za Windows/);
     // Tekst has no Windows installer: Mac only
-    assert.doesNotMatch(html, /Download Tekst for Windows/);
-    assert.match(html, /Download Tekst for Mac/);
+    assert.doesNotMatch(html, /Download Slova for Windows/);
+    assert.match(html, /Download Slova for Mac/);
   } finally { await s.close(); }
 });
 
@@ -703,7 +703,7 @@ test('landing falls back to the releases page without data', async () => {
   try {
     const html = await (await s.req('/')).text();
     assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases">Download Tabele`));
-    assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases">Download Tekst`));
+    assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases">Download Slova`));
     assert.doesNotMatch(html, /for Windows/);
   } finally { await s.close(); }
 });
@@ -728,4 +728,148 @@ test('privacy page explains update checks in both languages', async () => {
     assert.match(bs, /Uz te brojke se ne čuva nijedan identifikator, IP adresa ni vrijeme, samo datum\./);
     assert.doesNotMatch(bs, /Ništa od toga se ne sprema/);
   } finally { await s.close(); }
+});
+
+// ---------- Tekst renamed Slova (1.1.0): tag prefix "slova" is an alias of the app key "tekst" ----------
+
+const HEX_SLOVA = 'c'.repeat(64);
+const HEX_TEKST = 'd'.repeat(64);
+
+const TEKST_106 = () => release('tekst-v1.0.6',
+  ['Tekst-1.0.6-universal.dmg', 'Tekst-1.0.6-universal.zip', 'Tekst-1.0.6-win-x64-setup.exe', 'Tekst-1.0.6-win-x64.zip'], {
+    body: `## English\n\n- Fixes.\n\n## Checksums\n\nsha256(Tekst-1.0.6-win-x64-setup.exe)= ${HEX_TEKST}`,
+    published_at: '2026-11-30T10:00:00Z',
+  });
+const SLOVA_110 = () => release('slova-v1.1.0',
+  ['Slova-1.1.0-universal.dmg', 'Slova-1.1.0-universal.zip', 'Slova-1.1.0-win-x64-setup.exe', 'Slova-1.1.0-win-x64.zip'], {
+    body: [
+      '**Slova 1.1.0** (formerly Tekst).',
+      '',
+      '## English',
+      '',
+      '- Tekst is now called Slova',
+      '- [mac] The app is renamed in Applications',
+      '- [win] The installer moves the app to the Slova folder',
+      '',
+      '## Bosanski',
+      '',
+      '- Tekst se sada zove Slova',
+      '- [mac] Aplikacija je preimenovana u folderu Applications',
+      '- [win] Instalacija premješta aplikaciju u folder Slova',
+      '',
+      '## Checksums',
+      '',
+      `sha256(Slova-1.1.0-win-x64-setup.exe)= ${HEX_SLOVA}`,
+    ].join('\n'),
+    published_at: '2026-12-10T10:00:00Z',
+  });
+
+test('slova: tag prefix "slova" maps to the app key "tekst"; unknown prefixes are rejected', () => {
+  const t = parseTag('slova-v1.1.0');
+  assert.equal(t.app, 'tekst');
+  assert.equal(t.version.text, '1.1.0');
+  assert.equal(parseTag('tekst-v1.0.6').app, 'tekst'); // old tags keep working
+  for (const bad of ['slovo-v1.1.0', 'Slova-v1.1.0', 'slova-1.1.0', 'slova-v1.1', 'slovatekst-v1.0.0', 'slova', 'constructor-v1.0.0', '__proto__-v1.0.0']) {
+    assert.equal(parseTag(bad), null, bad);
+  }
+});
+
+test('slova: tekst-v… and slova-v… releases form one list under "tekst", newest first', () => {
+  // GitHub's order does not matter; an alias release of another app's prefix never lands elsewhere
+  const r = normalizeReleases([TEKST_106(), release('tekst-v1.0.5', ['Tekst-1.0.5-universal.dmg']), SLOVA_110(), ...fixture()], REPO);
+  assert.deepEqual(r.tekst.map((x) => x.tag), ['slova-v1.1.0', 'tekst-v1.0.6', 'tekst-v1.0.5', 'tekst-v1.0.0']);
+  assert.ok(!Object.hasOwn(r, 'slova'));
+  assert.deepEqual(r.tekst[0].assets.map((a) => [a.name, a.kind]), [
+    ['Slova-1.1.0-universal.dmg', 'dmg'], ['Slova-1.1.0-universal.zip', 'zip'], ['Slova-1.1.0-win-x64-setup.exe', 'exe'],
+  ]);
+  assert.equal(r.tekst[0].assets[2].sha256, HEX_SLOVA);
+  assert.equal(r.tekst[1].assets.find((a) => a.kind === 'exe').sha256, HEX_TEKST);
+});
+
+test('slova: a Tekst 1.0.6 client is offered Slova 1.1.0 on macOS and Windows, with per-platform and per-language notes', () => {
+  const r = normalizeReleases([TEKST_106(), SLOVA_110()], REPO).tekst;
+  const base = { version: v('1.0.6'), feedBase: 'https://dokumenti.omnitask.ba', app: 'tekst' };
+
+  const mac = findUpdate(r, { ...base, platform: 'darwin', arch: 'arm64' });
+  assert.equal(mac.update, true);
+  assert.equal(mac.latest, '1.1.0');
+  assert.equal(mac.download, `${DL}/slova-v1.1.0/Slova-1.1.0-universal.dmg`);
+  assert.deepEqual(mac.auto, { kind: 'squirrel-mac', feed: 'https://dokumenti.omnitask.ba/api/updates/tekst/squirrel?version=1.0.6&arch=arm64' });
+  assert.equal(mac.notes, '• Tekst is now called Slova\n• The app is renamed in Applications');
+  assert.equal(findUpdate(r, { ...base, platform: 'darwin', arch: 'x64', lang: 'bs' }).notes,
+    '• Tekst se sada zove Slova\n• Aplikacija je preimenovana u folderu Applications');
+
+  const win = findUpdate(r, { ...base, platform: 'win32', arch: 'x64', lang: 'bs' });
+  assert.equal(win.update, true);
+  assert.deepEqual(win.auto, { kind: 'installer', url: `${DL}/slova-v1.1.0/Slova-1.1.0-win-x64-setup.exe`, sha256: HEX_SLOVA, size: 1000 });
+  assert.equal(win.notes, '• Tekst se sada zove Slova\n• Instalacija premješta aplikaciju u folder Slova');
+  assert.equal(findUpdate(r, { ...base, platform: 'win32', arch: 'x64' }).notes,
+    '• Tekst is now called Slova\n• The installer moves the app to the Slova folder');
+
+  // Squirrel.Mac gets the Slova zip
+  assert.equal(findSquirrel(r, { version: v('1.0.6'), arch: 'x64' }).url, `${DL}/slova-v1.1.0/Slova-1.1.0-universal.zip`);
+  // Slova 1.1.0 itself (still sending app=tekst): no update
+  assert.deepEqual(findUpdate(r, { ...base, version: v('1.1.0'), platform: 'win32', arch: 'x64' }), { ok: true, update: false, latest: '1.1.0' });
+  assert.equal(findSquirrel(r, { version: v('1.1.0'), arch: 'arm64' }), null);
+});
+
+test('slova: the sha256 line must name the new asset; a line with the old Tekst name does not count', () => {
+  const rel = SLOVA_110();
+  rel.body = `- Fixes\n\nsha256(Tekst-1.1.0-win-x64-setup.exe)= ${HEX_SLOVA}`;
+  const r = normalizeReleases([rel], REPO).tekst;
+  const win = findUpdate(r, { version: v('1.0.6'), platform: 'win32', arch: 'x64', feedBase: 'https://x', app: 'tekst' });
+  assert.equal(win.update, true);
+  assert.equal(win.auto.sha256, null); // the app then offers "Download…" only
+});
+
+test('slova: GET /api/updates/tekst and its Squirrel feed serve the slova-v release to old Tekst clients', async () => {
+  const s = await start({ fetch: releasesFetch([TEKST_106(), SLOVA_110()]) });
+  try {
+    const mac = await (await s.req('/api/updates/tekst?version=1.0.6&platform=darwin&arch=arm64&lang=bs')).json();
+    assert.equal(mac.latest, '1.1.0');
+    assert.equal(mac.auto.feed, 'https://dokumenti.omnitask.ba/api/updates/tekst/squirrel?version=1.0.6&arch=arm64');
+    assert.equal(mac.page, `https://github.com/${REPO}/releases/tag/slova-v1.1.0`);
+    const sq = await s.req('/api/updates/tekst/squirrel?version=1.0.6&arch=arm64');
+    assert.equal(sq.status, 200);
+    assert.deepEqual(await sq.json(), {
+      url: `${DL}/slova-v1.1.0/Slova-1.1.0-universal.zip`, name: '1.1.0',
+      notes: '• Tekst is now called Slova\n• The app is renamed in Applications', pub_date: '2026-12-10T10:00:00.000Z',
+    });
+    const win = await (await s.req('/api/updates/tekst?version=1.0.6&platform=win32&arch=x64')).json();
+    assert.equal(win.auto.url, `${DL}/slova-v1.1.0/Slova-1.1.0-win-x64-setup.exe`);
+    assert.equal(win.auto.sha256, HEX_SLOVA);
+    // there is no separate "slova" key
+    const none = await s.req('/api/updates/slova?version=1.0.6&platform=darwin&arch=arm64');
+    assert.equal(none.status, 400);
+    assert.deepEqual(await none.json(), { ok: false, error: 'invalid', field: 'app' });
+  } finally { await s.close(); }
+});
+
+test('slova: landing shows "Slova" with the Tekst 1.0.6 files before the first Slova release, the Slova files after', async () => {
+  const before = await start({ fetch: releasesFetch([TEKST_106(), ...fixture().slice(0, 5)]) });
+  try {
+    const en = await (await before.req('/')).text();
+    const bs = await (await before.req('/?lang=bs')).text();
+    assert.match(en, /<article class="card app app-tekst">\s*<h2><span class="dot" aria-hidden="true"><\/span>Slova<\/h2>/);
+    assert.match(en, /Imports \.doc\. <span class="muted">\(formerly Tekst\)<\/span>/);
+    assert.match(bs, /Uvozi \.doc\. <span class="muted">\(ranije Tekst\)<\/span>/);
+    assert.match(en, new RegExp(`href="${DL}/tekst-v1.0.6/Tekst-1.0.6-universal.dmg">Download Slova for Mac<`));
+    assert.match(en, new RegExp(`href="${DL}/tekst-v1.0.6/Tekst-1.0.6-win-x64-setup.exe">Download Slova for Windows<`));
+    assert.match(bs, new RegExp(`href="${DL}/tekst-v1.0.6/Tekst-1.0.6-universal.dmg">Preuzmi Slova za Mac<`));
+    assert.match(bs, new RegExp(`href="${DL}/tekst-v1.0.6/Tekst-1.0.6-win-x64-setup.exe">Preuzmi Slova za Windows<`));
+    assert.doesNotMatch(en, />Tekst<\/h2>|Download Tekst/);
+    assert.doesNotMatch(bs, />Tekst<\/h2>|Preuzmi Tekst/);
+  } finally { await before.close(); }
+
+  const after = await start({ fetch: releasesFetch([TEKST_106(), SLOVA_110(), ...fixture().slice(0, 5)]) });
+  try {
+    for (const [q, mac, win] of [['/', 'Download Slova for Mac', 'Download Slova for Windows'], ['/?lang=bs', 'Preuzmi Slova za Mac', 'Preuzmi Slova za Windows']]) {
+      const page = await (await after.req(q)).text();
+      assert.match(page, new RegExp(`href="${DL}/slova-v1.1.0/Slova-1.1.0-universal.dmg">${mac}<`), q);
+      assert.match(page, new RegExp(`href="${DL}/slova-v1.1.0/Slova-1.1.0-win-x64-setup.exe">${win}<`), q);
+      assert.doesNotMatch(page, /Tekst-1\.0\.6/, q);
+      // Tabele is untouched
+      assert.match(page, new RegExp(`href="${DL}/tabele-v1.0.2/Tabele-1.0.2-universal.dmg">`), q);
+    }
+  } finally { await after.close(); }
 });

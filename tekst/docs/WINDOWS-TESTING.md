@@ -1,23 +1,23 @@
-# Tekst for Windows: test checklist
+# Slova (formerly Tekst) for Windows: test checklist
 
-Build under test: **Tekst 1.0.2, Windows x64, UNSIGNED** (built on a Mac with `npm run installer:win`).
+Build under test: **Slova 1.1.0, Windows x64, UNSIGNED** (built on a Mac with `npm run installer:win`).
 
-- Installer: `dist/Tekst-1.0.2-win-x64-setup.exe` (per user, no admin rights)
-- Portable: `dist/Tekst-1.0.2-win-x64.zip` (unzip, run `Tekst\Tekst.exe`)
+- Installer: `dist/Slova-1.1.0-win-x64-setup.exe` (per user, no admin rights)
+- Portable: `dist/Slova-1.1.0-win-x64.zip` (unzip, run `Slova\Slova.exe`)
 
 Nothing here was run on Windows before this test. Tick each item, and for each failure note what you saw,
 a screenshot, and the main-process output (`[tekst] …` lines; with Playwright: `electronApp.process().stdout/stderr`).
 
-**Rules:** never press **Send** in the report form. No network is expected: Tekst cancels every http(s)/ws request
+**Rules:** never press **Send** in the report form. No network is expected: Slova cancels every http(s)/ws request
 and logs `[tekst] blocked network request <url>`; the update check and diagnostics go to the real server only when
 not in a test run (see 9 and 10). Keep the test on a test account or with an isolated profile (below).
 
-## 0. Driving Tekst with Playwright
+## 0. Driving Slova with Playwright
 
 ```js
 const { _electron } = require('playwright');
 const app = await _electron.launch({
-  executablePath: 'C:\\Users\\<you>\\AppData\\Local\\Programs\\Tekst\\Tekst.exe',
+  executablePath: 'C:\\Users\\<you>\\AppData\\Local\\Programs\\Slova\\Slova.exe',
   args: ['C:\\test\\Report.docx'],             // optional: a document to open
   env: { ...process.env, TEKST_USER_DATA: 'C:\\test\\profile' }, // optional: isolated settings + single-instance lock
 });
@@ -55,21 +55,21 @@ Useful hooks (all already in the app):
 ## 1. Install
 
 - [ ] Run the setup .exe. SmartScreen warns about an unknown publisher (unsigned build): "More info" → "Run anyway".
-- [ ] No admin prompt. Tekst installs to `%LOCALAPPDATA%\Programs\Tekst` (folder name **Tekst**, capital T) and starts.
-- [ ] Start menu and desktop shortcut "Tekst" with the blue page icon; the taskbar groups Tekst windows under that icon
+- [ ] No admin prompt. Slova installs to `%LOCALAPPDATA%\Programs\Slova` (folder name **Slova**, capital S) and starts.
+- [ ] Start menu and desktop shortcut "Slova" with the blue page icon; the taskbar groups Slova windows under that icon
       (pin it, then open a second window: same taskbar button).
-- [ ] Settings ▸ Apps ▸ Installed apps lists **Tekst 1.0.2**, publisher OMNITASK d.o.o. Sarajevo. Registry
+- [ ] Settings ▸ Apps ▸ Installed apps lists **Slova 1.1.0**, publisher OMNITASK d.o.o. Sarajevo. Registry
       `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<guid>` has `InstallLocation` = the install folder.
-- [ ] Right-click a .docx ▸ Open with: Tekst is offered. Word (or the previous default) is **still the default**:
+- [ ] Right-click a .docx ▸ Open with: Slova is offered. Word (or the previous default) is **still the default**:
       a double-click on a .docx still opens it as before.
-- [ ] Right-click a .doc / .rtf / .odt ▸ Open with: Tekst is **not** in the list (Windows may still show it under
+- [ ] Right-click a .doc / .rtf / .odt ▸ Open with: Slova is **not** in the list (Windows may still show it under
       "Choose another app", which is expected).
-- [ ] `Tekst.exe` ▸ Properties ▸ Details: product Tekst, version 1.0.2.0, copyright OMNITASK d.o.o. Sarajevo.
+- [ ] `Slova.exe` ▸ Properties ▸ Details: product Slova, version 1.1.0.0, copyright OMNITASK d.o.o. Sarajevo.
 
 ## 2. First window
 
-- [ ] An "Untitled" window opens; title bar `Untitled - Tekst`. Menu bar: **File Edit Insert Format View Help**
-      (no "Tekst" app menu, no Window menu).
+- [ ] An "Untitled" window opens; title bar `Untitled - Slova`. Menu bar: **File Edit Insert Format View Help**
+      (no "Slova" app menu, no Window menu).
 - [ ] The look matches the Mac version: indigo accent, icon buttons with tooltips; tooltips show **Ctrl+N, Ctrl+O,
       Ctrl+S, Ctrl+Shift+S, Ctrl+P, Ctrl+Shift+E, Ctrl+,** (not ⌘ glyphs). Find bar tooltips: Ctrl+Shift+G, Ctrl+G,
       **Ctrl+H**, Esc. Status bar zoom: Ctrl+-, Ctrl++, Ctrl+0. Insert group: Page break Ctrl+Enter, Link Ctrl+K.
@@ -79,7 +79,7 @@ Useful hooks (all already in the app):
 
 ## 3. Type and format
 
-- [ ] Type a paragraph with `čćžšđ ČĆŽŠĐ`. Title becomes `*Untitled - Tekst`.
+- [ ] Type a paragraph with `čćžšđ ČĆŽŠĐ`. Title becomes `*Untitled - Slova`.
 - [ ] Bosnian keyboard: AltGr characters type into the document and do **not** trigger commands:
       AltGr+F `[`, AltGr+G `]`, AltGr+B `{`, AltGr+N `}`, AltGr+V `@`, AltGr+Q `\`, AltGr+W `|`, AltGr+E `€`.
 - [ ] Ctrl+B / I / U, Ctrl+Shift+X, superscript/subscript buttons, alignment Ctrl+L/E/R/J, lists Ctrl+Shift+8 / 7.
@@ -98,10 +98,10 @@ Useful hooks (all already in the app):
 ## 4. Save, reopen, round trip
 
 - [ ] Ctrl+S on the untitled document: Save dialog in Documents, name `Untitled.docx`, type "Word Document".
-      Save as `Probe čćž.docx`. Title becomes `Probe čćž.docx - Tekst` (no `*`).
-- [ ] Edit again → `*Probe čćž.docx - Tekst`; Ctrl+S saves in place without a dialog; `*` disappears.
+      Save as `Probe čćž.docx`. Title becomes `Probe čćž.docx - Slova` (no `*`).
+- [ ] Edit again → `*Probe čćž.docx - Slova`; Ctrl+S saves in place without a dialog; `*` disappears.
 - [ ] Ctrl+Shift+S (Save As) to another folder: title shows the new name.
-- [ ] Close, reopen through File ▸ Open Recent (the entry is there) and through Explorer (Open with ▸ Tekst):
+- [ ] Close, reopen through File ▸ Open Recent (the entry is there) and through Explorer (Open with ▸ Slova):
       text, bold/italic, list, table, image, comment, tracked change, page break and landscape setting all came back.
 - [ ] Open the saved file in **Microsoft Word** (if available): it opens without a repair prompt; same content.
 - [ ] Save into a path with spaces and non-ASCII characters (`C:\Users\<you>\Documents\Mapa š\Izvještaj.docx`).
@@ -111,7 +111,7 @@ Useful hooks (all already in the app):
 ## 5. Open an existing .docx
 
 - [ ] A Word-made .docx with a **table, an image, a header and a footer** (and page numbers): everything shows; the
-      header/footer text is on every page; title `<name>.docx - Tekst`.
+      header/footer text is on every page; title `<name>.docx - Slova`.
 - [ ] Open the same file again (Explorer, other letter case in the path): the existing window comes to the front,
       no second window.
 - [ ] Unchanged open → save → the file still opens in Word (fidelity).
@@ -130,7 +130,7 @@ Useful hooks (all already in the app):
 - [ ] Edit: Undo, Redo (**Ctrl+Y**), Cut/Copy/Paste/Select All, Find…, Find and Replace… (**Ctrl+H**), Find Next,
       Find Previous, Check Spelling While Typing (checkbox), Word Count….
 - [ ] Insert, Format, View (Zoom, Toggle Full Screen F11, Toggle Developer Tools).
-- [ ] Help: **About Tekst**, **Check for Updates…**, separator, **Report a problem or request a feature…**.
+- [ ] Help: **About Slova**, **Check for Updates…**, separator, **Report a problem or request a feature…**.
 - [ ] Alt shows the menu mnemonics; no menu item does nothing.
 
 ## 8. Language switch
@@ -141,7 +141,7 @@ Useful hooks (all already in the app):
 
 ## 9. Settings: Diagnostics and Updates blocks
 
-- [ ] Settings shows the language, spelling, **Updates** block (version 1.0.2, automatic checks switch,
+- [ ] Settings shows the language, spelling, **Updates** block (version 1.1.0, automatic checks switch,
       "Check Now") and **Diagnostics** block (switch, what is sent, delete data). Both localised.
 - [ ] Switching diagnostics/updates off and on is kept after a restart.
 - [ ] Help ▸ Check for Updates… opens the update window. (Against the real server only if the tester is allowed to;
@@ -155,35 +155,35 @@ Useful hooks (all already in the app):
 
 ## 11. About
 
-- [ ] Help ▸ About Tekst: version 1.0.2 and a build number (12 digits), copyright, AGPL licence line, source line;
+- [ ] Help ▸ About Slova: version 1.1.0 and a build number (12 digits), copyright, AGPL licence line, source line;
       "Licence" and "Third-party notices" open readable text (from `resources\`). The window has no menu bar.
 
 ## 12. .doc / .rtf / .odt refusal
 
-- [ ] `Tekst.exe C:\test\Old.doc` (Tekst not running): a message **"Tekst for Windows opens .docx files only"** (in
-      Bosnian: "Tekst za Windows otvara samo .docx datoteke") with an explanation; then an empty window. Same for .rtf
-      and .odt. The main-process log has `[tekst] not opened (Tekst for Windows opens .docx files only): …`.
-- [ ] Same with Tekst already running (the second start forwards the file; the message appears once).
+- [ ] `Slova.exe C:\test\Old.doc` (Slova not running): a message **"Slova for Windows opens .docx files only"** (in
+      Bosnian: "Aplikacija Slova za Windows otvara samo .docx datoteke") with an explanation; then an empty window. Same for .rtf
+      and .odt. The main-process log has `[tekst] not opened (Slova for Windows opens .docx files only): …`.
+- [ ] Same with Slova already running (the second start forwards the file; the message appears once).
 - [ ] File ▸ Open…: the "Word Documents" filter shows only .docx; choosing "All Files" and a .doc gives the same message.
 
 ## 13. Second file opens in the running app
 
-- [ ] With Tekst running, double-click / Open with another .docx (or run `Tekst.exe D:\b.docx`): it opens as a new
-      window **in the same process** (Task Manager: one Tekst app group), title `b.docx - Tekst`; no second app.
-- [ ] Minimise Tekst, open the same file again from Explorer: the window is restored and comes to the front
+- [ ] With Slova running, double-click / Open with another .docx (or run `Slova.exe D:\b.docx`): it opens as a new
+      window **in the same process** (Task Manager: one Slova app group), title `b.docx - Slova`; no second app.
+- [ ] Minimise Slova, open the same file again from Explorer: the window is restored and comes to the front
       (**real screen**: Windows may only flash the taskbar button instead of stealing focus).
-- [ ] `Tekst.exe --save-all-and-quit --result C:\test\r.json` while documents are dirty (one saved .docx, one untitled):
-      the running Tekst saves without dialogs (untitled → `Documents\Untitled <date time>.docx`), writes the JSON
+- [ ] `Slova.exe --save-all-and-quit --result C:\test\r.json` while documents are dirty (one saved .docx, one untitled):
+      the running Slova saves without dialogs (untitled → `Documents\Untitled <date time>.docx`), writes the JSON
       (`saved`, `open`, `errors: []`) and quits; the command exits 0. With nothing running it exits 0 with empty lists.
 
 ## 14. Spelling
 
-Decision: on Windows Electron uses Hunspell dictionaries, which it would download from Google's CDN. Tekst never
+Decision: on Windows Electron uses Hunspell dictionaries, which it would download from Google's CDN. Slova never
 contacts the network, so the download is pointed at a closed local port and fails at once.
 
 - [ ] Type `Ovo je tset rečenica` / `This is a tset`. Record what happens:
       **expected: no underline** (no dictionary) and the right-click menu shows only Cut / Copy / Paste, with
-      `[tekst] no spelling dictionary for <lang> (Tekst does not download dictionaries)` in the log. If words ARE
+      `[tekst] no spelling dictionary for <lang> (Slova does not download dictionaries)` in the log. If words ARE
       underlined, note it (the Windows spell checker answered) and check that suggestions replace the word.
 - [ ] No request to `redirector.gvt1.com` / `*.googleusercontent.com` / any external host (Resource Monitor ▸ Network,
       or a proxy). The log may show `[tekst] blocked network request http://127.0.0.1:9/…` which is fine.
@@ -193,15 +193,34 @@ contacts the network, so the download is pointed at a closed local port and fail
 
 - [ ] Dirty document, click X: "Do you want to save the changes you made to “…”?" Save / Don't Save / Cancel all
       behave (Cancel keeps the window; Save on an untitled document shows the Save dialog).
-- [ ] Closing the **last** window quits Tekst (no process left in Task Manager).
+- [ ] Closing the **last** window quits Slova (no process left in Task Manager).
 - [ ] File ▸ Exit with two dirty windows: one prompt per window; Cancel on any stops the exit.
 
 ## 16. Uninstall
 
-- [ ] Settings ▸ Apps ▸ Tekst ▸ Uninstall: no admin prompt; the install folder, shortcuts and the Uninstall entry are
-      gone; "Open with" no longer lists Tekst for .docx; the .docx default app is unchanged.
-- [ ] `%APPDATA%\Tekst\settings.json` is kept (by design).
-- [ ] Reinstall over an existing install (run the setup again): it installs to the same `...\Programs\Tekst` folder.
+- [ ] Settings ▸ Apps ▸ Slova ▸ Uninstall: no admin prompt; the install folder, shortcuts and the Uninstall entry are
+      gone; "Open with" no longer lists Slova for .docx; the .docx default app is unchanged.
+- [ ] `%APPDATA%\Tekst\settings.json` is kept (by design; the settings folder keeps the app's old name).
+- [ ] Reinstall over an existing install (run the setup again): it installs to the same `...\Programs\Slova` folder.
+
+## 17. Upgrade from Tekst 1.0.6
+
+Machines: one with PowerShell and one with PowerShell blocked. Settings stay in `%APPDATA%\Tekst` (the folder keeps
+the old name on purpose); the appId `app.omnitask.Tekst` is unchanged, so the new setup replaces the old install.
+
+- [ ] Install `Tekst-1.0.6-win-x64-setup.exe` and set up: language bs, an opted-in diagnostics choice, recent files,
+      Tekst set as the .docx default in Settings ▸ Default apps, pinned to the taskbar and Start; on one machine delete
+      the desktop shortcut.
+- [ ] Run `Slova-1.1.0-win-x64-setup.exe` by hand **while Tekst is open with an unsaved document**: the banner says it
+      is waiting, then the usual prompt to close the app. Again after quitting Tekst.
+- [ ] Once end to end: Tekst 1.0.6's Help ▸ Check for Updates… against a stub (`DOKUMENTI_SERVER`) offering 1.1.0.
+- [ ] Settings ▸ Apps lists one **Slova** and no Tekst. `%LOCALAPPDATA%\Programs\Tekst` is gone,
+      `%LOCALAPPDATA%\Programs\Slova\Slova.exe` exists.
+- [ ] Start shows Slova; the desktop shortcut is there only if it was before. The taskbar pin starts Slova.
+- [ ] Double-clicking a .docx opens Slova (the default survived: ProgID `Tekst.docx` kept). "Open with" lists Slova
+      once and no Tekst.
+- [ ] `%APPDATA%\Tekst\settings.json` unchanged: language, recent files, opt-ins intact; About says 1.1.0.
+- [ ] Rollback: installing Tekst 1.0.6 over Slova works and reads the same settings.
 
 ## Only checkable on the real screen
 

@@ -58,8 +58,9 @@ const LETTER_KEYS = {
   'x+shift': 'strikethrough', e: 'alignCenter', l: 'alignLeft', r: 'alignRight', j: 'justify', k: 'link',
   f: 'find', g: 'findNext', 'g+shift': 'findPrevious',
 };
-const MAC_LETTERS = { ...LETTER_KEYS, 'f+alt': 'findReplace' };
-const WIN_LETTERS = { ...LETTER_KEYS, h: 'findReplace', y: 'redo' };
+// Paste and Match Style: ⌥⇧⌘V (macOS convention) and ⇧⌘V; Paste as Plain Text: Ctrl+Shift+V
+const MAC_LETTERS = { ...LETTER_KEYS, 'f+alt': 'findReplace', 'v+shift': 'pastePlain', 'v+shift+alt': 'pastePlain' };
+const WIN_LETTERS = { ...LETTER_KEYS, h: 'findReplace', y: 'redo', 'v+shift': 'pastePlain' };
 
 /**
  * The Tekst command for a keydown event, or null. `e`: { key, code, metaKey, ctrlKey, altKey, shiftKey }.

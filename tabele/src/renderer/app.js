@@ -199,7 +199,8 @@
       options: [
         { type: 'label', cmd: 'report', icon: 'report', labelKey: 'option.report', tooltipKey: 'option.report.tooltip', cluster: 'feedback' },
         { type: 'label', cmd: 'requestFeature', icon: 'idea', labelKey: 'option.requestFeature', tooltipKey: 'option.requestFeature.tooltip', cluster: 'feedback' },
-        { type: 'label', cmd: 'checkUpdates', icon: 'update', labelKey: 'option.checkUpdates', tooltipKey: 'option.checkUpdates.tooltip', cluster: 'app' },
+        // not in a Microsoft Store copy (the Store updates it; preload updatesInApp)
+        ...(api.updatesInApp === false ? [] : [{ type: 'label', cmd: 'checkUpdates', icon: 'update', labelKey: 'option.checkUpdates', tooltipKey: 'option.checkUpdates.tooltip', cluster: 'app' }]),
         { type: 'label', cmd: 'about', icon: 'info', labelKey: 'option.about', tooltipKey: 'option.about.tooltip', cluster: 'app' },
       ],
     },

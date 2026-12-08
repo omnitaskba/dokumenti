@@ -51,12 +51,21 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/** "tabele-v1.0.1" → { app: "tabele", version }; null for other apps or unparseable tags. */
+/**
+ * Tag prefixes that belong to another app key. Tekst was renamed Slova in 1.1.0: its releases are tagged
+ * "slova-v…" from then on, but the app key stays "tekst" (old clients ask /api/updates/tekst, and the DB,
+ * feedback and diagnostics use it), so "tekst-v…" and "slova-v…" releases form one list.
+ */
+export const TAG_ALIASES = Object.freeze({ slova: 'tekst' });
+
+/** "tabele-v1.0.1" → { app: "tabele", version }; "slova-v1.1.0" → { app: "tekst", … }; null for other apps or unparseable tags. */
 export function parseTag(tag) {
   const m = /^([a-z]+)-v(.+)$/.exec(String(tag ?? ''));
-  if (!m || !Object.hasOwn(APPS, m[1])) return null;
+  if (!m) return null;
+  const app = Object.hasOwn(TAG_ALIASES, m[1]) ? TAG_ALIASES[m[1]] : m[1];
+  if (!Object.hasOwn(APPS, app)) return null;
   const version = parseVersion(m[2]);
-  return version ? { app: m[1], version } : null;
+  return version ? { app, version } : null;
 }
 
 // ---------- assets ----------

@@ -1745,6 +1745,21 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.match(out, /update ZIP \(ditto --sequesterRsrc --keepParent\) of the stapled app before the DMG/);
   });
 
+  // ------------------------------------------------------------------ Microsoft Store package (shared store-win.js)
+  await test('store: npm run store:win builds the Store package via the shared store-win.js (self-test: identity, version, file types, assets)', () => {
+    const script = path.join(appRoot, '..', 'dokumenti-ui', 'scripts', 'store-win.js');
+    if (!fs.existsSync(script)) return;
+    assert.match(execFileSyncNode(script, ['--self-test']), /store self-test: \d+ passed/);
+    const pj = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8'));
+    assert.strictEqual(pj.scripts['store:win'], 'node scripts/build.js --win --store');
+    const build = fs.readFileSync(path.join(appRoot, 'scripts', 'build.js'), 'utf8');
+    assert.ok(build.includes("const store = process.argv.includes('--store') ? storeWin().preflight({ root, pkg }) : null;"), 'identity checked before packaging');
+    assert.ok(build.includes("if (store) { await storeWin().build({ root, pkg, appDir: dir, pre: store }); return; }"));
+    // the same "Open with" types as the setup.exe
+    const types = require(script).fileTypesFromNsh(path.join(appRoot, 'scripts', 'installer-win.nsh'), 'Tabele').map(t => t.ext);
+    assert.ok(types.length > 0);
+  });
+
   // ---------------------------------------------------------------- in-app updater (shared update module)
   await test('update: shared self-test (versions, parsing, allow-lists, schedule, prompt policy, state machine, Windows download, stub)', () => {
     const script = path.join(appRoot, '..', 'dokumenti-ui', 'update', 'test.js');
@@ -1819,8 +1834,13 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.ok(!/data-cmd="report"/.test(html), 'the file menu has no report button any more');
     const app = read('src', 'renderer', 'app.js');
     assert.ok(!/id: 'report'/.test(/const FILE_MENU = \[([\s\S]*?)\n {2}\];/.exec(app)[1]), 'nor the File menu');
-    const groups = Function('return ' + /const OPTION_GROUPS = (\[[\s\S]*?\n  \]);/.exec(app)[1])();
+    const optionGroups = api => Function('api', 'return ' + /const OPTION_GROUPS = (\[[\s\S]*?\n  \]);/.exec(app)[1])(api);
+    const groups = optionGroups({ platform: 'darwin' });
     assert.deepEqual(groups.map(g => g.id), ['home', 'data', 'view', 'design', 'help'], 'Help is the last tab');
+    // a Microsoft Store copy (preload updatesInApp false, the shared update-core isStoreCopy): no "Check for updates…"
+    assert.deepEqual(optionGroups({ updatesInApp: true }).pop().options.map(o => o.cmd), ['report', 'requestFeature', 'checkUpdates', 'about']);
+    assert.deepEqual(optionGroups({ updatesInApp: false }).pop().options.map(o => o.cmd), ['report', 'requestFeature', 'about']);
+    assert.match(read('src', 'main', 'preload.js'), /updatesInApp: ipcRenderer\.sendSync\('update:in-app'\),/);
     const help = groups[groups.length - 1];
     assert.equal(help.labelKey, 'group.help');
     assert.deepEqual(help.options.map(o => [o.cmd, o.icon, o.cluster, o.type]), [

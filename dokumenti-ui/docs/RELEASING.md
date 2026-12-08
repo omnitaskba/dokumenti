@@ -1,8 +1,9 @@
-# Releasing a Dokumenti app (Tabele, Tekst, Skripta)
+# Releasing a Dokumenti app (Tabele, Slova, Skripta)
 
 The apps are developed directly in the `omnitaskba/dokumenti` repository (`tabele/`, `tekst/`, `skripta/` next to
-`dokumenti-ui/` and `server/`); there is no separate working copy to copy from. Publishing a version is: build and
-check it (below), commit, push, then create the GitHub release with the files from `dist/` ("Publishing" below).
+`dokumenti-ui/` and `server/`; Slova, called Tekst before 1.1.0, still lives in `tekst/`); there is no separate
+working copy to copy from. Publishing a version is: build and check it (below), commit, push, then create the GitHub
+release with the files from `dist/` ("Publishing" below).
 
 `npm run release` in an app folder runs its `scripts/build.js --release`, which uses the shared
 `../dokumenti-ui/scripts/release.js` (signing, notarisation, DMG) and `../dokumenti-ui/scripts/notices.js`
@@ -54,7 +55,7 @@ both ways to create the profile.
 
 ```sh
 cd ../tabele && npm run release          # dist/Tabele-<version>-arm64.dmg + dist/Tabele-<version>-arm64.zip
-cd ../tekst  && npm run release          # dist/Tekst-<version>-arm64.dmg + dist/Tekst-<version>-arm64.zip
+cd ../tekst  && npm run release          # Slova: dist/Slova-<version>-arm64.dmg + dist/Slova-<version>-arm64.zip
 cd ../skripta && npm run release         # dist/Skripta-<version>-arm64.dmg + dist/Skripta-<version>-arm64.zip
 npm run release -- --universal           # dist/<App>-<version>-universal.dmg + .zip (arm64 + x86_64, about 1.8x the size)
 npm run release -- --skip-notarize       # sign + DMG only, no upload (for testing the signed app)
@@ -66,11 +67,14 @@ A full release uploads the app (zipped) and then the DMG to Apple's notary servi
 Windows (all three apps): `npm run installer:win` builds `dist/<App>-<version>-win-x64-setup.exe` (unsigned, per
 user; electron-builder's NSIS target with the app's `scripts/installer-win.nsh`).
 
+Microsoft Store (all three apps, on Windows): `npm run store:win` builds `dist/<App>-<version>-win-x64-store.appx`
+(unsigned; Microsoft signs it). See "Microsoft Store" below.
+
 ## What each step does and verifies
 
 1. **Preflight**: exactly one Developer ID Application identity for the team; notary credentials work
    (`notarytool history`). Nothing is built if this fails.
-2. **Notices** (`scripts/notices.js` in the app): lists every package that ships (production dependency tree; Tekst:
+2. **Notices** (`scripts/notices.js` in the app): lists every package that ships (production dependency tree; Slova:
    the esbuild metafile of the renderer bundle), with licence id and full licence text; fails on a licence outside
    the allow-list or without a licence text, naming the package. Reviewed decisions: `scripts/licence-review.json`
    (overrides for packages without a licence file; exceptions, which may block a public release).
@@ -105,7 +109,7 @@ dokumenti-server (`dokumenti/server/API.md`, "Update feed") offers a release to 
 decide the names:
 
 - [ ] **Tag** `<app>-v<semver>` on `omnitaskba/dokumenti`, e.g. `tabele-v1.0.2` (lower-case app, no other tag form; not
-      a draft, not a prerelease — both are ignored).
+      a draft, not a prerelease — both are ignored). Slova: `slova-v<semver>` (see "Slova (formerly Tekst)" below).
 - [ ] **Upload the `.dmg` AND the `.zip`** from `dist/` with their names unchanged (`Tabele-1.0.2-universal.dmg`,
       `Tabele-1.0.2-universal.zip`; the `-universal` / `-arm64` token decides which Macs get it). Without the `.zip`
       the app only offers "Download…" (no "Install and Restart"); without the `.dmg` macOS clients are not offered
@@ -124,6 +128,44 @@ decide the names:
       (`UPDATES_CACHE_SECONDS`, default 600), and its answers may be cached for another 5 minutes
       (`Cache-Control: public, max-age=300`, e.g. by Cloudflare). So within about 10 minutes, at most 15, an older
       version shows the new one under Check for Updates… (macOS app menu, Windows Help menu / Help tab).
+
+## Slova (formerly Tekst)
+
+Tekst was renamed **Slova** in 1.1.0. Users see only "Slova"; the machine identifiers stay `tekst`:
+
+| | Value |
+| --- | --- |
+| Folder in the repository | `tekst/` (unchanged) |
+| App key (update checks, feedback, diagnostics, DB rows, issue label) | `tekst` (unchanged) — the app keeps asking `/api/updates/tekst` |
+| Bundle id / appId | `app.omnitask.Tekst` (unchanged: Squirrel.Mac and the Windows uninstall entry depend on it) |
+| Release tag | `slova-v<semver>`, from `slova-v1.1.0` on (`release.js` prints it; older releases keep their `tekst-v…` tags) |
+| Asset names | `Slova-<version>-universal.dmg`, `Slova-<version>-universal.zip`, `Slova-<version>-win-x64-setup.exe`, `Slova-<version>-win-x64.zip` |
+| Issue titles, dashboard | `[Slova] …`, "Slova" |
+
+- **The alias.** The update server treats the tag prefix `slova` as the app key `tekst` (`server/src/updates.js`
+  `TAG_ALIASES`): `tekst-v…` and `slova-v…` releases form one list, newest first. A Tekst 1.0.6 copy asking
+  `/api/updates/tekst?version=1.0.6&…` is offered the newest `slova-v…` release, its Squirrel feed stays
+  `/api/updates/tekst/squirrel`, and the landing page's "Download Slova for Mac / for Windows" buttons switch from the
+  Tekst 1.0.6 files to the Slova files by themselves. There is no `/api/updates/slova`.
+- **Order: deploy the server first.** Deploy dokumenti-server with the alias **before** publishing the first
+  `slova-v…` release. A server without it ignores the tag (no `<app>` key `slova`): nothing breaks, but no update is
+  offered and the landing page keeps pointing at Tekst 1.0.6 until the server is deployed. Check after deploying, with
+  the release still a draft: `curl 'https://dokumenti.omnitask.ba/api/updates/tekst?version=1.0.5&platform=darwin&arch=arm64'`
+  still offers Tekst 1.0.6 (the alias changes nothing while there is no `slova-v…` release).
+- **The sha256 line must use the new asset name**, exactly: `sha256(Slova-1.1.0-win-x64-setup.exe)= <hex>`. A line
+  with the old name (`Tekst-…`) does not match the asset, and every Windows copy is then offered "Download…" only.
+- **After publishing**, within about 15 minutes: `curl 'https://dokumenti.omnitask.ba/api/updates/tekst?version=1.0.6&platform=win32&arch=x64'`
+  answers `"latest":"1.1.0"` with `auto.url` ending in `Slova-1.1.0-win-x64-setup.exe` and a non-null `sha256`; the
+  same for `platform=darwin&arch=arm64` has `auto.feed` `…/api/updates/tekst/squirrel?version=1.0.6&arch=arm64`.
+- **Release notes** of `slova-v1.1.0`: say "formerly Tekst" / "ranije Tekst" in the title line, and keep the
+  `## English` / `## Bosanski` lists as usual.
+- **Root `README.md`**: switch the two "Slova" download links from `tekst-v1.0.6/Tekst-1.0.6-…` to the new
+  `slova-v<version>/Slova-<version>-…` files in the same commit as the version bump (the README states which lines).
+- **Rollback.** If the release misbehaves, turn it into a prerelease or a draft on GitHub: the server stops offering it
+  within about 15 minutes (cache 600 s plus 300 s) and offers Tekst 1.0.6 again; the landing page buttons go back to
+  the Tekst files too. Copies that already updated get a fixed 1.1.1 (tagged `slova-v1.1.1`). A manual downgrade to
+  the Tekst 1.0.6 DMG / setup.exe works as well (same bundle id and settings folder). Removing the alias from the
+  server is never needed and would hide every `slova-v…` release.
 
 ## Release notes
 
@@ -188,8 +230,9 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 
 ## Pre-flight checklist (before the first public release, and every release)
 
-- [ ] **Bundle identifier final** (`bundleId` in package.json: `app.omnitask.Tabele`, `app.omnitask.Tekst`, `app.omnitask.Skripta`). It must never
-      change after the first public release (settings, permissions and updates are tied to it).
+- [ ] **Bundle identifier final** (`bundleId` in package.json: `app.omnitask.Tabele`, `app.omnitask.Tekst` (Slova keeps
+      it), `app.omnitask.Skripta`). It must never change after the first public release (settings, permissions and
+      updates are tied to it).
 - [ ] **Source URL filled in**: package.json `repository.url` points to the public source of exactly this version
       (tag it). While it is empty, About and SOURCE.txt show a written offer ("available on request from OMNITASK
       d.o.o. Sarajevo"), which is a valid GPL route only if you can honour it for three years.
@@ -199,8 +242,170 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 - [ ] `npm test` passes; `npm run release -- --skip-notarize`, then smoke the signed app
       (`dist/<App>-darwin-arm64/<App>.app/Contents/MacOS/<App> --smoke-test …`).
 - [ ] Licences: nothing in `scripts/licence-review.json` with `blocksPublicRelease: true` (currently none in any app;
-      Tekst pins SuperDoc to a version without the proprietary `@superdoc/docx-engine`, so it has no exceptions).
+      Slova pins SuperDoc to a version without the proprietary `@superdoc/docx-engine`, so it has no exceptions).
       `DOKUMENTI_ALLOW_BLOCKED_LICENCES=1` lets a notarised build through for testing only; never distribute it.
 - [ ] Windows: from the previous version installed with its setup.exe, Help → Check for Updates… → Install and Restart
       ends in the new version; `%TEMP%\dokumenti-update-*` folders older than an hour disappear about a minute after
       a later start.
+
+## Microsoft Store
+
+The three apps can also be distributed through the Microsoft Store, next to the direct downloads (setup.exe, zip,
+DMG). Publisher: OMNITASK d.o.o. Sarajevo (verified Partner Center developer account). Everything below is the same for
+Tabele, Slova and Skripta; the shared code is `dokumenti-ui/scripts/store-win.js`.
+
+Items marked *(unverified)* could not be checked when this was written: the package can only be built and installed
+on Windows, and Partner Center was not opened.
+
+### What the Store package is
+
+- `dist/<App>-<version>-win-x64-store.appx`: electron-builder's AppX target (the pinned electron-builder 26.18.1)
+  around exactly the folder `npm run build:win` packages (`dist/<App>-win32-x64`: same exe, same `app.asar`, same
+  legal files). x64 only.
+- **Unsigned.** Packages submitted to the Store are signed by Microsoft; no certificate is needed or used
+  (`CSC_LINK`, `WIN_CSC_LINK` and similar variables are ignored for this build).
+- Manifest: Identity Name / Publisher / Publisher display name from Partner Center (below); Application Id = the
+  product name (`Tabele`, `Slova`, `Skripta`); DisplayName = the product name unless overridden; languages `en-US`
+  and `bs`; capability `runFullTrust` (an Electron app packaged with the desktop bridge); `MinVersion` 10.0.17763.0
+  (Windows 10 1809), `MaxVersionTested` 10.0.26100.0 (Windows 11 24H2); tile background transparent.
+- **Version**: package.json `x.y.z` becomes `x.y.z.0` (electron-builder's `getVersionInWeirdWindowsForm` with
+  `setBuildNumber: false`; the self-test checks the installed electron-builder still does this). The Store requires
+  the fourth part to be 0 and every submission to have a higher version than the last one, so bump `version` in
+  package.json before each submission, as for any release. Pre-release versions (`1.0.7-beta.1`) are refused by the
+  build, because they would become `1.0.7.0`, the same as `1.0.7`.
+- **File types**: exactly the ones the setup.exe registers in the app's `scripts/installer-win.nsh` (Tabele `.xlsx`
+  `.xlsm` `.xls` `.csv` `.tsv`; Slova `.docx`; Skripta `.fountain` `.fdx`), as `uap:FileTypeAssociation` entries. A
+  packaged app is only offered under "Open with"; Windows never makes it the default by itself.
+- **Tiles and logos**: drawn on every build from the app's `build/icon.png` into `dist/store/resources/appx/` (nothing
+  to commit): `StoreLogo` (50×50), `Square44x44Logo` (44×44, plus `targetsize-16/24/32/48/256` plated and
+  `altform-unplated`), `SmallTile` (71×71), `Square150x150Logo` (150×150), `Wide310x150Logo` (310×150), `LargeTile`
+  (310×310), each at `scale-100`, `scale-200` and `scale-400`; the icon's rounded square (its transparent macOS margin
+  cut off) centred on a transparent background (100 % of the Store logo and the 44 px logo, 60 % of the tiles' shorter
+  side). electron-builder then indexes them with `makepri` into `resources.pri`. If that step fails, set
+  `DOKUMENTI_STORE_PLAIN_ASSETS=1` for the 6 plain 100 % images under the manifest's own names (no `makepri`; they
+  look soft on high-DPI screens). *(unverified: the scaled set has not been through makepri yet)*
+
+### In the app: Store copies have no in-app updater
+
+When the app runs from a Store package, Electron sets `process.windowsStore` to `true`; `update-core.js`
+`isStoreCopy()` is the one place that decides on it (unit-tested in `update/test.js`). In a Store copy:
+
+- the updater is off entirely (`update-main.js`): no update check requests, no `first` / `daily` count flags, no
+  automatic checks, no update window, no "The update was not installed" message, no cleanup of installer downloads,
+  no "Check for Updates…" in the Windows Help menu;
+- the Help tab has no "Check for updates…" (all three apps; the preload asks `update:in-app` synchronously);
+- Settings has no Updates block (`update-settings.js`);
+- About shows "Installed from the Microsoft Store" / "Instalirano iz trgovine Microsoft Store" under the version;
+- `app.setAppUserModelId()` is not called (the package gives the app its identity; a different one would split its
+  windows from the Start-menu entry and taskbar pin) *(unverified on Windows)*.
+
+Report a problem, Request a feature and the diagnostics opt-in work as in every other copy. The Mac app and the
+setup.exe / zip copies are unchanged.
+
+### One-time: the identity values from Partner Center
+
+1. Partner Center → Apps and games → **New product** → MSIX or PWA app, and reserve the name (one product per app:
+   Tabele, Slova, Skripta). If a name is taken and you reserve another one (e.g. "Tabele – Excel files"), that exact
+   reserved name must become the package's DisplayName (`displayName` below).
+2. For each app: **(app) → Product management → Product identity**. Copy:
+   - `Package/Identity/Name` → `identityName` (different per app, e.g. `12345OMNITASKdoo.Tabele`)
+   - `Package/Identity/Publisher` → `publisher` (`CN=…`, the same for all three)
+   - `Package/Properties/PublisherDisplayName` → `publisherDisplayName` (the same for all three)
+   The page also shows the Package Family Name (PFN), the Package SID and the Store ID; the build does not need them.
+3. Put them in **`dokumenti-ui/store-identity.json`** (git-ignored; never commit it — the values are not secret, but
+   they are account-specific): copy `dokumenti-ui/store-identity.example.json` and replace every `PASTE…` value.
+   ```json
+   {
+     "publisher": "CN=…",
+     "publisherDisplayName": "…",
+     "apps": {
+       "tabele": { "identityName": "…", "displayName": "Tabele" },
+       "tekst": { "identityName": "…", "displayName": "Slova" },
+       "skripta": { "identityName": "…", "displayName": "Skripta" }
+     }
+   }
+   ```
+   Or set them in the environment for one build (the environment wins over the file):
+   `DOKUMENTI_STORE_IDENTITY_NAME`, `DOKUMENTI_STORE_PUBLISHER`, `DOKUMENTI_STORE_PUBLISHER_DISPLAY_NAME`, optionally
+   `DOKUMENTI_STORE_DISPLAY_NAME`; `DOKUMENTI_STORE_IDENTITY_FILE` points at a JSON file elsewhere.
+   A missing value, a value still containing `PASTE`, an identity name that is not 3–50 letters, digits, dots or
+   dashes, or a publisher that does not start with `CN=` stops the build before anything is packaged, with a message
+   that names the value and where it comes from.
+
+### Building the package (on the Windows PC)
+
+Prerequisites: Windows 10 or 11 x64; Node.js 22 or later; a checkout of this repository (the app folder with
+`../dokumenti-ui` next to it); `dokumenti-ui/store-identity.json` filled in (above). Network access on the first run:
+the Windows Electron (@electron/get) and electron-builder's Windows SDK tools (`makeappx.exe`, `makepri.exe`, in its
+winCodeSign bundle) are downloaded into the user's caches (`%LOCALAPPDATA%\electron\Cache`,
+`%LOCALAPPDATA%\electron-builder\Cache`); nothing is installed system-wide.
+
+```powershell
+cd tabele            # or tekst (Slova), skripta
+npm install
+npm test
+npm run store:win -- --dry-run   # optional: identity, version, file types, tile images, electron-builder config; no packaging (works on any OS)
+npm run store:win                # dist\Tabele-<version>-win-x64-store.appx
+```
+
+`npm run store:win` = `node scripts/build.js --win --store`: checks the version and the identity values, packages
+`dist\<App>-win32-x64` as `npm run build:win` does (notices, legal files, build number), draws the tiles, runs
+electron-builder's AppX target on that folder and prints the package's path, size and sha256. electron-builder's own
+logs stay in `dist\store\out\`. On macOS (or without the identity values) it stops before packaging.
+
+### Submitting (Partner Center)
+
+For a new product, Partner Center asks for these sections; for an update, only Packages (and "What's new") change.
+
+- **Packages**: upload `dist\<App>-<version>-win-x64-store.appx` as built (unsigned). Device family: Windows 10/11
+  Desktop. Partner Center checks that Identity Name, Publisher, Publisher display name and the display name match
+  the product's reserved values *(unverified: the exact error texts)*.
+- **Pricing and availability**: free; markets as wanted.
+- **Properties**: category **Productivity**; privacy policy URL `https://dokumenti.omnitask.ba/privacy`; website /
+  support contact `https://dokumenti.omnitask.ba`. Product declarations as true for the app (it does not collect
+  personal information without consent: diagnostics are opt-in).
+- **Age ratings**: the IARC questionnaire (no violence, no user-to-user communication, no purchases; the "Report a
+  problem" form creates a public GitHub issue — answer the questions about user-generated content accordingly).
+- **Store listings**: English (en-US) and Bosnian (bs) — the manifest declares both, so both listings are required.
+  Texts: `dokumenti-ui/docs/STORE-LISTING.md`. Screenshots are required (at least one desktop screenshot; take them
+  from the Windows app). *(unverified: the current minimum size Partner Center accepts; check the upload page)*
+- **Submission options → Restricted capabilities**: `runFullTrust` needs a short justification; the text is in
+  `STORE-LISTING.md` ("runFullTrust justification").
+- Notes for certification: the app needs no account or sign-in; it works offline.
+
+### Pre-submission checklist
+
+- [ ] `version` bumped in package.json and higher than the last Store submission of that app (the package version is
+      `x.y.z.0`).
+- [ ] `npm test` passes; `npm run store:win` ran on Windows without warnings about identity values.
+- [ ] **Windows App Certification Kit** (part of the Windows SDK, if installed): run it on the package, e.g. from an
+      administrator PowerShell
+      `& "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe" test -appxpackagepath <path>.appx -reportoutputpath $env:TEMP\wack.xml`
+      (or the "Windows App Cert Kit" app → "Validate Store App"). Fix failures; read warnings. *(unverified: whether
+      WACK accepts an unsigned package or needs it installed/signed first; if it refuses, test the test-signed copy
+      from option 3 below)*
+- [ ] **Install it locally and try it.** A package must normally be signed to install. Options for the unsigned build
+      (Developer Mode on: Settings → System → For developers → Developer Mode):
+      1. *Loose-file registration* (no certificate): unpack the .appx (a ZIP archive) and register its manifest:
+         ```powershell
+         Copy-Item dist\Tabele-1.0.6-win-x64-store.appx $env:TEMP\tabele-store.zip
+         Expand-Archive $env:TEMP\tabele-store.zip $env:TEMP\tabele-store -Force
+         Add-AppxPackage -Register $env:TEMP\tabele-store\AppxManifest.xml
+         ```
+         The unpacked folder must stay where it is while the app is registered.
+      2. `Add-AppxPackage -AllowUnsigned` (Windows 11) only installs unsigned packages whose Publisher contains
+         `OID.2.25.311729368913984317654407730594956997722=1`; the Store identity does not, so use 1 or 3.
+      3. *Test-sign a copy*: a self-signed code-signing certificate whose subject is exactly the `publisher` value
+         (`New-SelfSignedCertificate -Type Custom -Subject "<publisher>" -KeyUsage DigitalSignature
+         -CertStoreLocation Cert:\CurrentUser\My -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3",
+         "2.5.29.19={text}")`), trusted in Local Machine → Trusted People, then `signtool sign /fd SHA256 /a /f
+         <cert>.pfx /p <password> <copy>.appx` and `Add-AppxPackage <copy>.appx`. Never upload the test-signed copy.
+      Remove it afterwards: `Get-AppxPackage *Tabele* | Remove-AppxPackage` (or Settings → Apps).
+      *(unverified: all three were not tried with these packages)*
+- [ ] In the installed Store copy: it starts from the Start menu; the Help tab shows Report a problem, Request a
+      feature and About (no Check for updates…); the Windows Help menu has no Check for Updates…; Settings has no
+      Updates block but has Diagnostics; About says "Installed from the Microsoft Store"; a file of each type opens
+      through right-click → Open with, and the default app for that type has not changed; the taskbar button groups
+      with the pinned Start entry. No request to `/api/updates/` reaches the server (its logs) *(optional)*.
+- [ ] Settings of a Store copy are kept apart from a setup.exe copy on the same PC: Windows redirects a packaged app's
+      writes under `%APPDATA%` to `%LOCALAPPDATA%\Packages\<PFN>\LocalCache\Roaming\` *(unverified for these apps)*.

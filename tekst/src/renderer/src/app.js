@@ -4,7 +4,7 @@
 // and the Document API at superdoc.activeEditor.doc.
 import { SuperDoc } from 'superdoc';
 import 'superdoc/style.css';
-import { createAdapter, failed, ensureStylesPart, blankDocument } from './sd1.js';
+import { createAdapter, failed, ensureStylesPart, blankDocument, orderSectionProperties, textBoxesOnOpen, textBoxesOnSave } from './sd1.js';
 import i18n from '../../i18n/index.js';
 import { hydrateIcons, superdocToolbarIcons } from './icons.js';
 import stats from '../../shared/text-stats.js';
@@ -12,6 +12,9 @@ import shortcuts from '../../shared/shortcuts.js';
 import sdLabels from '../../shared/sd-labels.js';
 import fonts from '../../shared/fonts.js';
 import { createSpellingProvider } from './spelling.js';
+import { installEditing, attachEditing, watchSelectionLayer, pastePlainText } from './editing.js';
+import { attachPageNumbers, readPageNumbers, applyPageNumbers, pageNumberSectionsChanged } from './page-numbers.js';
+import { attachTextBoxes, insertTextBox, setTextBoxBorder, currentTextBox, textBoxHasBorder, installTextBoxClicks } from './textbox.js';
 
 const { t } = i18n;
 const api = window.tekst;
@@ -94,7 +97,11 @@ async function exportBytes() {
     const blob = await superdoc.export({ triggerDownload: false });
     if (exportError) throw new Error('The editor could not export the document: ' + (exportError.message || exportError));
     if (!blob || typeof blob.arrayBuffer !== 'function') throw new Error('The editor did not return a document.');
-    return new Uint8Array(await blob.arrayBuffer());
+    let bytes = new Uint8Array(await blob.arrayBuffer());
+    // a text box's paragraph back where Word keeps it (./sd1.js textBoxesOnSave; unchanged bytes without text boxes)
+    bytes = await textBoxesOnSave(bytes);
+    // section properties changed by Insert ▸ Page Number: put in the schema's order (./sd1.js)
+    return pageNumberSectionsChanged() ? await orderSectionProperties(bytes) : bytes;
   } finally {
     api.invoke('doc:keepAwake', false);
     exporting--;
@@ -628,6 +635,91 @@ async function insertLink(href, text) {
   return !failed(await runAsync('link', payload));
 }
 
+// Insert ▸ Page Number: where (header / footer), alignment, "1" or "Page 1 of 3", and not on the first page, as in Word;
+// it opens with the document's current page numbers, and offers Remove when there are any. The fields go into the header
+// or footer part as a paragraph of their own (./page-numbers.js), one undo step.
+const pageNumberTexts = () => ({
+  template: t('ins.pageNumber.template'),
+  templates: i18n.LANGUAGES.map(l => i18n.translate(l.code, 'ins.pageNumber.template')),
+});
+
+function setPageNumbers(settings) {
+  let changed = false;
+  try {
+    changed = applyPageNumbers(superdoc, settings, { ...pageNumberTexts(), onChange: () => { setDirty(true); scheduleCounts(); } });
+  } catch (e) {
+    console.error('[tekst] page numbers failed: ' + describe(e));
+    api.invoke('alert', t('dialog.pageNumberFailed'), String(e && e.message || e));
+  }
+  return changed;
+}
+
+function pageNumberForm(p) {
+  const cur = readPageNumbers(superdoc, pageNumberTexts().templates);
+  const state = { kind: cur.kind, align: cur.align, format: cur.format, hideFirst: cur.hideFirst };
+  const form = document.createElement('form');
+  form.className = 'pagenum-form';
+  const choice = (key, name, options) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dk-field';
+    const l = document.createElement('span');
+    l.className = 'label'; l.id = 'pagenum-' + name; l.textContent = t(key);
+    const row = document.createElement('div');
+    row.className = 'choices'; row.setAttribute('role', 'radiogroup'); row.setAttribute('aria-labelledby', l.id);
+    for (const [value, text, iconName] of options) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'dk-option'; b.dataset.value = value; b.id = `pagenum-${name}-${value}`;
+      b.setAttribute('role', 'radio');
+      if (iconName) b.dataset.dkIcon = iconName;
+      const s = document.createElement('span'); s.textContent = text; b.append(s);
+      const mark = () => { for (const o of row.children) o.setAttribute('aria-checked', String(o.dataset.value === state[name])); };
+      b.addEventListener('mousedown', e => e.preventDefault());
+      b.addEventListener('click', () => { state[name] = value; mark(); });
+      row.append(b);
+      mark();
+    }
+    wrap.append(l, row);
+    return wrap;
+  };
+  form.append(
+    menuHeading(t('ins.pageNumber')),
+    choice('ins.pageNumber.position', 'kind', [['header', t('ins.pageNumber.header')], ['footer', t('ins.pageNumber.footer')]]),
+    choice('ins.pageNumber.alignment', 'align', [['left', t('ins.pageNumber.left'), 'align-left'], ['center', t('ins.pageNumber.center'), 'align-center'], ['right', t('ins.pageNumber.right'), 'align-right']]),
+    choice('ins.pageNumber.format', 'format', [['page', '1'], ['pageOfTotal', t('ins.pageNumber.template', { n: 1, total: 3 })]]),
+  );
+  const first = document.createElement('label');
+  first.className = 'check';
+  const box = document.createElement('input');
+  box.type = 'checkbox'; box.id = 'pagenum-hide-first'; box.checked = state.hideFirst;
+  box.addEventListener('change', () => { state.hideFirst = box.checked; });
+  const boxText = document.createElement('span'); boxText.textContent = t('ins.pageNumber.hideFirst');
+  first.append(box, boxText);
+  form.append(first);
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  if (cur.exists) {
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.className = 'dk-btn'; remove.id = 'pagenum-remove'; remove.textContent = t('ins.pageNumber.remove');
+    remove.addEventListener('mousedown', e => e.preventDefault());
+    remove.addEventListener('click', () => { closePopover(); track('insert.page-number-remove'); setPageNumbers(null); focusEditor(); });
+    actions.append(remove);
+  }
+  const ok = document.createElement('button');
+  ok.type = 'submit'; ok.className = 'dk-btn dk-btn--primary'; ok.id = 'pagenum-ok';
+  ok.textContent = t(cur.exists ? 'ins.pageNumber.update' : 'ins.pageNumber.insert');
+  actions.append(ok);
+  form.append(actions);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    closePopover();
+    track('insert.page-number');
+    setPageNumbers({ ...state });
+    focusEditor();
+  });
+  form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closePopover(); focusEditor(); } });
+  p.append(form);
+}
+
 // A horizontal line as Word draws one for "---": an empty paragraph with a bottom border.
 async function insertHorizontalLine() {
   const d = docApi();
@@ -676,17 +768,56 @@ function symbolPicker(p) {
   p.append(menuHeading(t('ins.symbol')), grid);
 }
 
+// Insert ▸ Text Box (./textbox.js). The ribbon button's chooser: Border (for the text box the selection is on, at once;
+// otherwise for the next new box) and Insert Text Box. The Insert menu item inserts straight away.
+let textBoxBorder = true;
+function addTextBox() {
+  const editor = superdoc && superdoc.activeEditor;
+  if (!ready || !editor || !insertTextBox(editor, { border: textBoxBorder })) return false;
+  focusEditor();
+  return true;
+}
+function textBoxForm(p) {
+  const editor = superdoc && superdoc.activeEditor;
+  const cur = currentTextBox(editor);
+  const form = document.createElement('form');
+  form.className = 'textbox-form';
+  const line = document.createElement('label');
+  line.className = 'check';
+  const box = document.createElement('input');
+  box.type = 'checkbox'; box.id = 'textbox-border'; box.checked = cur ? textBoxHasBorder(cur) : textBoxBorder;
+  box.addEventListener('change', () => {
+    textBoxBorder = box.checked;
+    if (currentTextBox(superdoc.activeEditor)) { setTextBoxBorder(superdoc.activeEditor, box.checked); setDirty(true); }
+  });
+  const text = document.createElement('span'); text.textContent = t('ins.textBox.border');
+  line.append(box, text);
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const ok = document.createElement('button');
+  ok.type = 'submit'; ok.className = 'dk-btn dk-btn--primary'; ok.id = 'textbox-insert'; ok.textContent = t('ins.textBox.insert');
+  actions.append(ok);
+  form.append(line, actions);
+  form.addEventListener('submit', (e) => { e.preventDefault(); closePopover(); track('insert.text-box'); addTextBox(); });
+  form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closePopover(); focusEditor(); } });
+  p.append(menuHeading(t('ins.textBox')), form);
+}
+
 function buildInsert() {
   $('group-insert').append(
-    cluster(makeButton({ id: 'btn-pagebreak', iconName: 'page-break', label: 'ins.pageBreak', kbd: '⌘↩', option: true, onClick: insertPageBreak })),
+    cluster(
+      makeButton({ id: 'btn-pagebreak', iconName: 'page-break', label: 'ins.pageBreak', kbd: '⌘↩', option: true, onClick: insertPageBreak }),
+      makeButton({ id: 'btn-pagenumber', iconName: 'page-number', label: 'ins.pageNumber', tip: 'ins.pageNumberTip', option: true, menu: pageNumberForm }),
+    ),
     cluster(
       makeButton({ id: 'btn-table', iconName: 'table', label: 'ins.table', option: true, menu: tablePicker }),
       makeButton({ id: 'btn-image', iconName: 'image', label: 'ins.image', tip: 'ins.imageTip', option: true, onClick: pickImage }),
       makeButton({ id: 'btn-link', iconName: 'link', label: 'ins.link', kbd: '⌘K', option: true, menu: linkForm }),
       makeButton({ id: 'btn-hr', iconName: 'horizontal-line', label: 'ins.hr', option: true, onClick: insertHorizontalLine }),
     ),
-    // No Page Number button: SuperDoc 1.x's Document API cannot put a field (or set alignment) in a
-    // header/footer story (fields.insert / format.paragraph.* find no block there), so it is not offered.
+    cluster(
+      makeButton({ id: 'btn-textbox', iconName: 'borders-outside', label: 'ins.textBox', tip: 'ins.textBoxTip', option: true, menu: textBoxForm }),
+    ),
     cluster(
       makeButton({ id: 'btn-date', iconName: 'date', label: 'ins.date', tip: 'ins.dateTip', option: true, onClick: insertDate }),
       makeButton({ id: 'btn-symbol', iconName: 'more', label: 'ins.symbol', option: true, menu: symbolPicker }),
@@ -899,7 +1030,8 @@ function buildHelp() {
       labelButton({ id: 'btn-request-feature', iconName: 'idea', label: 'help.requestFeature', usage: 'app.request-feature', onClick: () => api.invoke('support:open-feedback', 'request') }),
     ),
     cluster(
-      labelButton({ id: 'btn-check-updates', iconName: 'update', label: 'help.checkUpdates', usage: 'app.check-updates', onClick: () => api.invoke('update:check-now') }),
+      // not in a Microsoft Store copy (the Store updates it; preload updatesInApp)
+      ...(api.updatesInApp === false ? [] : [labelButton({ id: 'btn-check-updates', iconName: 'update', label: 'help.checkUpdates', usage: 'app.check-updates', onClick: () => api.invoke('update:check-now') })]),
       labelButton({ id: 'btn-about', iconName: 'info', label: 'menu.app.about', usage: 'app.about', onClick: () => api.invoke('app:about') }),
     ),
   );
@@ -1318,7 +1450,7 @@ function editorOptions(bytes, isNewFile = false) {
   const opts = {
     selector: '#editor',
     documentMode: view.mode,
-    user: { name: info.userName || 'Tekst', email: '' },
+    user: { name: info.userName || 'Slova', email: '' },
     telemetry: { enabled: false },
     title: info.name,
     // SuperDoc writes this font inline on the toolbar container (it outranks CSS variables)
@@ -1419,6 +1551,10 @@ function refreshToolbarFonts() {
 async function onEditorReady() {
   if (ed) ed.destroy();
   ed = createAdapter(superdoc);
+  attachEditing(superdoc.activeEditor); // caret, deletion and paste fixes (./editing.js)
+  watchSelectionLayer(() => superdoc && superdoc.activeEditor); // selection highlight fixes (./editing.js)
+  attachPageNumbers(superdoc.activeEditor); // Insert ▸ Page Number keeps its section changes out of the body history
+  attachTextBoxes(superdoc.activeEditor, { zoom: () => (ui().zoom.getSnapshot().value || 100) / 100 }); // text boxes stay on their page (./textbox.js)
   applyCommentsLayout();
   // don't pull focus out of a dialog (a language switch rebuilds the editor behind it)
   for (let i = 0; i < 60 && settingsEl.hidden && !editorHasFocus(); i++) {
@@ -1440,7 +1576,7 @@ async function onEditorReady() {
 async function createEditor(bytes, isNewFile = false) {
   ready = false;
   document.body.classList.remove('ready');
-  if (bytes && !isNewFile) bytes = await ensureStylesPart(bytes);
+  if (bytes && !isNewFile) bytes = await textBoxesOnOpen(await ensureStylesPart(bytes));
   superdoc = new SuperDoc(editorOptions(bytes, isNewFile));
 }
 
@@ -1521,11 +1657,11 @@ const ALIGN = { alignLeft: 'left', alignCenter: 'center', alignRight: 'right', j
 
 // Usage ids for the diagnostics counters (never arguments or text): 'saveAs' -> 'file.save-as', 'bold' -> 'format.bold'.
 const COMMAND_AREA = {
-  save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file', settings: 'app', undo: 'edit', redo: 'edit',
+  save: 'file', saveAs: 'file', print: 'file', exportPdf: 'file', settings: 'app', undo: 'edit', redo: 'edit', pastePlain: 'edit',
   find: 'edit', findReplace: 'edit', findNext: 'edit', findPrevious: 'edit', bold: 'format', italic: 'format',
   underline: 'format', strikethrough: 'format', alignLeft: 'format', alignCenter: 'format', alignRight: 'format',
   justify: 'format', bulletList: 'format', numberedList: 'format', subscript: 'format', superscript: 'format',
-  pageBreak: 'insert', link: 'insert', zoomIn: 'view', zoomOut: 'view', zoomReset: 'view', wordCount: 'review',
+  pageBreak: 'insert', link: 'insert', textBox: 'insert', zoomIn: 'view', zoomOut: 'view', zoomReset: 'view', wordCount: 'review',
 };
 const usageId = cmd => COMMAND_AREA[cmd] && `${COMMAND_AREA[cmd]}.${cmd.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`;
 
@@ -1549,6 +1685,9 @@ async function command(cmd) {
     case 'superscript': return toggleVertAlign('superscript');
     case 'pageBreak': return insertPageBreak();
     case 'link': selectGroup('insert'); return togglePopover($('btn-link'), linkForm);
+    case 'pageNumber': selectGroup('insert'); return togglePopover($('btn-pagenumber'), pageNumberForm);
+    case 'textBox': return addTextBox();
+    case 'pastePlain': return pastePlain();
     case 'find': return openFind(false);
     case 'findReplace': return openFind(true);
     case 'findNext': return findStep(1);
@@ -1561,11 +1700,29 @@ async function command(cmd) {
   }
 }
 
+// Edit ▸ Paste and Match Style / Paste as Plain Text (menu, ⌥⇧⌘V / ⇧⌘V / Ctrl+Shift+V, right-click): the clipboard's
+// text only, with the formatting where it lands (./editing.js pastePlainText). In one of Slova's own fields (find bar,
+// a popover) it is the ordinary paste, which is plain text there anyway. `text`: the smoke test's seam (no clipboard).
+async function pastePlain(text) {
+  const el = document.activeElement;
+  if (el && el.closest && el.closest('input, textarea, select') && !el.closest('#editor')) return api.invoke('edit:paste');
+  if (!ready || !superdoc || !superdoc.activeEditor) return false;
+  const t = typeof text === 'string' ? text : await api.invoke('clipboard:text');
+  if (!pastePlainText(superdoc.activeEditor, t)) return false;
+  focusEditor();
+  return true;
+}
+
 // Keyboard shortcuts handled here (capture phase, before SuperDoc), so each has exactly one path.
 // ⌘B/⌘I/⌘U go through toggleInline (SuperDoc 1.x workaround above); ⌘Z/⇧⌘Z through SuperDoc's undo/redo
 // commands (1.x's own keymap missed ⇧⌘Z from synthesized key events). SuperDoc keeps the clipboard.
 // The key table per platform (⌘ on macOS, Ctrl on Windows, never Ctrl+Alt = AltGr there) is src/shared/shortcuts.js.
 const shortcutFor = e => shortcuts.commandForKey(e, PLATFORM);
+
+// Caret and deletion keys SuperDoc 1.x gets wrong (./editing.js). Registered first: it also makes the editor read a
+// caret move the browser has just made before any other key handler (this one's shortcuts too) uses the selection.
+installEditing({ getEditor: () => superdoc && superdoc.activeEditor, platform: PLATFORM, isReady: () => ready });
+installTextBoxClicks(() => (ready && superdoc ? superdoc.activeEditor : null)); // a click anywhere in a text box puts the caret in it (./textbox.js)
 
 window.addEventListener('keydown', (e) => {
   // an Escape Tekst uses (closing a popover or the find bar) is not passed on to SuperDoc as well
@@ -1600,7 +1757,7 @@ async function initPrintView() {
   const opts = {
     selector: '#editor',
     documentMode: 'viewing',
-    user: { name: info.userName || 'Tekst', email: '' },
+    user: { name: info.userName || 'Slova', email: '' },
     telemetry: { enabled: false },
     title: info.name,
     zoom: { initial: 100 },
@@ -1610,7 +1767,7 @@ async function initPrintView() {
     onReady: () => { printReady().catch(e => console.error('[tekst] print view failed: ' + describe(e))); },
     onException: (e) => console.error('[tekst] editor exception: ' + describe(e)),
   };
-  opts.document = new File([await ensureStylesPart(info.bytes)], info.fileName || 'document.docx', { type: DOCX_MIME });
+  opts.document = new File([await textBoxesOnOpen(await ensureStylesPart(info.bytes))], info.fileName || 'document.docx', { type: DOCX_MIME });
   info.bytes = null;
   superdoc = new SuperDoc(opts);
 }
@@ -1696,6 +1853,10 @@ window.__tekst = {
   view: () => ({ ...view }),
   counts: async () => ({ ...(await recount()) }),
   pageState: () => readPageState(),
+  // Insert ▸ Page Number without the chooser (the smoke test's pagenumbers group drives the chooser too)
+  pastePlain: text => pastePlain(text),
+  pageNumbers: { read: () => readPageNumbers(superdoc, pageNumberTexts().templates), apply: settings => setPageNumbers(settings) },
+  textBoxes: { current: () => { const c = currentTextBox(superdoc && superdoc.activeEditor); return c && { pos: c.pos, selected: c.selected, border: textBoxHasBorder(c), width: c.node.attrs.width, height: c.node.attrs.height, x: (c.node.attrs.marginOffset || {}).horizontal, y: (c.node.attrs.marginOffset || {}).top }; } },
 };
 
 init().catch(e => {

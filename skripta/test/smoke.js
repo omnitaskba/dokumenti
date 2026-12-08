@@ -4,6 +4,7 @@
 // it wrote: the saved .fountain, the PDF (page count = paginate() + title page, Letter size, embedded
 // Courier Prime, selectable text) and the .fdx. Then the --save-all-and-quit path.
 // Temporary output goes to SKRIPTA_TMP (default: the system temp folder).
+// SKRIPTA_SMOKE_ONLY=editing runs only the editing group (src/main/smoke-editing.js).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -27,6 +28,16 @@ const results = [];
 const check = (name, ok, detail) => { results.push(!!ok); console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ' (' + detail + ')' : ''}`); };
 
 (async () => {
+  // SKRIPTA_SMOKE_ONLY=editing: only the editing group (src/main/smoke-editing.js: caret, selection, deletion,
+  // Enter, paste, composition) on sample.fountain; every edit is undone, nothing is saved
+  if (process.env.SKRIPTA_SMOKE_ONLY === 'editing') {
+    const r = spawnSync(bin, ['--smoke-test', sample, '--smoke-out', out], { encoding: 'utf8', timeout: 180000, env: { ...process.env, SKRIPTA_TMP: TMP } });
+    const line = (r.stdout || '').split('\n').find(l => l.startsWith('SMOKE OK') || l.startsWith('SMOKE FAIL'));
+    console.log(line || '(no SMOKE line)\n' + (r.stdout || '').slice(-3000) + (r.stderr || '').slice(-3000));
+    check('editing group', r.status === 0 && line && line.startsWith('SMOKE OK'), 'exit ' + r.status);
+    check('sample.fountain unchanged', before.equals(fs.readFileSync(sample)));
+    process.exit(results.every(Boolean) ? 0 : 1);
+  }
   // SKRIPTA_SMOKE_ONLY=saveall[-hide] SKRIPTA_SMOKE_REPEAT=n: run only the save-all section, n times
   if (process.env.SKRIPTA_SMOKE_ONLY) {
     const mode = process.env.SKRIPTA_SMOKE_ONLY === 'saveall-hide' ? 'hide' : '';

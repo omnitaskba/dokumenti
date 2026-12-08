@@ -5,6 +5,9 @@
 //        node scripts/build.js --win [--installer]   (npm run build:win / installer:win): UNSIGNED Windows x64 build,
 //        cross-packaged from macOS: dist/Skripta-win32-x64/, dist/Skripta-<version>-win-x64.zip and, with --installer,
 //        the per-user NSIS installer dist/Skripta-<version>-win-x64-setup.exe (scripts/installer-win.js)
+//        node scripts/build.js --win --store [--dry-run]   (npm run store:win): the Microsoft Store package
+//        dist/Skripta-<version>-win-x64-store.appx (UNSIGNED, the Store signs it; Windows only; --dry-run checks the
+//        identity values on any OS), via ../dokumenti-ui/scripts/store-win.js (RELEASING.md "Microsoft Store").
 //        node scripts/build.js --release [--skip-notarize] [--dry-run] [--universal]   (npm run release): Developer ID
 //        signature + hardened runtime, signed DMG, notarised and stapled, via ../dokumenti-ui/scripts/release.js
 //        (see the README). No ad-hoc signature, never installs.
@@ -42,6 +45,7 @@ const utTypes = {
 const pkg = require('../package.json');
 const release = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'));
 const notices = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'notices.js'));
+const storeWin = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-win.js'));
 
 // arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release,
 // which refuses licences that block one (scripts/licence-review.json).
@@ -140,7 +144,12 @@ function zipWin(dir) {
 
 (async () => {
   if (process.argv.includes('--win')) {
+    // --store (npm run store:win): the identity values and version are checked before anything is packaged
+    const store = process.argv.includes('--store') ? storeWin().preflight({ root, pkg }) : null;
+    if (store && process.argv.includes('--dry-run')) { storeWin().dryRun({ root, pkg, pre: store }); return; }
+    if (store && process.platform !== 'win32') throw new Error('the Store package (AppX) can only be built on Windows 10 or 11; here use npm run store:win -- --dry-run');
     const dir = await packageWin();
+    if (store) { await storeWin().build({ root, pkg, appDir: dir, pre: store }); return; }
     const zip = zipWin(dir);
     console.log(`portable zip ${zip} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB): unzip, run Skripta\\Skripta.exe`);
     if (process.argv.includes('--installer')) await require('./installer-win').build({ root, pkg, appDir: dir });

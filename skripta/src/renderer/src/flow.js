@@ -2,7 +2,8 @@
 // Final Draft's element flow as ProseMirror commands: what Enter and Tab do in each element, the
 // automatic conversions while typing, element changes (⌘1…⌘7), dual dialogue, centred action, page
 // breaks and the outline elements. The rules themselves are plain tables (unit-tested in test/run.js).
-const { TextSelection, NodeSelection } = require('prosemirror-state');
+const { TextSelection, NodeSelection, Plugin, PluginKey } = require('prosemirror-state');
+const { Fragment } = require('prosemirror-model');
 const { schema, UPPERCASE, attrsFor } = require('./schema');
 
 // Enter at the end of an element: the element that follows.
@@ -46,17 +47,31 @@ function setBlockText(tr, pos, node, text) {
   return tr;
 }
 
+// Upper-cases the text between from and to that lies in scene/character/transition/shot elements (marks kept).
+// The selection stays where it was: replacing a text run would otherwise map a caret inside it to the run's end.
+function upperRange(tr, from, to) {
+  const sel = tr.selection;
+  const keep = sel instanceof TextSelection ? { anchor: sel.anchor, head: sel.head } : null;
+  const size = tr.doc.content.size;
+  const runs = [];
+  tr.doc.nodesBetween(from, to, (node, pos, parent) => {
+    if (!node.isText || !parent || !UPPERCASE.has(parent.type.name)) return;
+    const s = Math.max(from, pos), e = Math.min(to, pos + node.nodeSize);
+    const text = node.text.slice(s - pos, e - pos);
+    if (text && text !== upper(text)) runs.push([s, e, upper(text), node.marks]);
+  });
+  if (!runs.length) return tr;
+  for (const [s, e, text, marks] of runs.reverse()) tr.replaceWith(s, e, schema.text(text, marks));
+  if (keep && tr.doc.content.size === size) tr.setSelection(TextSelection.create(tr.doc, keep.anchor, keep.head));
+  return tr;
+}
+
 // Changes the type of the block at `pos` (upper-casing the text for scene, character, transition, shot).
 function changeType(tr, pos, node, type) {
   const nodeType = schema.nodes[type];
   if (node.type === nodeType) return tr;
   tr.setNodeMarkup(pos, nodeType, attrsFor(type, node.attrs));
-  if (UPPERCASE.has(type)) {
-    const n = tr.doc.nodeAt(pos);
-    n.forEach((child, offset) => {
-      if (child.isText && child.text !== upper(child.text)) tr.replaceWith(pos + 1 + offset, pos + 1 + offset + child.nodeSize, schema.text(upper(child.text), child.marks));
-    });
-  }
+  if (UPPERCASE.has(type)) upperRange(tr, pos + 1, pos + 1 + tr.doc.nodeAt(pos).content.size);
   return tr;
 }
 
@@ -133,13 +148,17 @@ function enter(state, dispatch) {
     return true;
   }
   if (offset === 0) {
-    // at the start: a new empty element of the same kind above, the caret stays in this one
-    tr.insert(pos, schema.nodes[type].create(attrsFor(type, type === 'character' ? {} : node.attrs)));
+    // at the start: a new empty element of the same kind above, the caret stays in this one (a new element never
+    // takes over a locked scene number: two headings would carry the same "7A")
+    tr.insert(pos, schema.nodes[type].create(attrsFor(type, type === 'character' || type === 'scene' ? {} : node.attrs)));
     if (dispatch) dispatch(tr.scrollIntoView());
     return true;
   }
-  // in the middle: split, both halves keep the element type
-  tr.split(sel.from, 1);
+  // in the middle: split, both halves keep the element type; a locked scene number stays with the first half
+  tr.split(sel.from, 1, type === 'scene' ? [{ type: node.type, attrs: attrsFor('scene') }] : undefined);
+  // a dual-dialogue cue: the flag stays on the half that keeps the dialogue after it (the second), so that speech
+  // stays the right column; the first half is a plain cue (Enter at the start makes a plain empty cue above, too)
+  if (type === 'character' && node.attrs.dual) tr.setNodeMarkup(pos, null, { ...node.attrs, dual: false });
   if (dispatch) dispatch(tr.scrollIntoView());
   return true;
 }
@@ -209,6 +228,9 @@ function shiftTab(state, dispatch) {
 // handleTextInput: upper case in scene/character/transition/shot; "(" in an empty dialogue starts a
 // parenthetical; int./ext. at the start of an action makes it a scene heading; "TO:" ends a transition.
 function textInput(view, from, to, text) {
+  // an IME / dead-key composition (´ then e) is never replaced while it runs: that would double the composed
+  // letter. capsPlugin upper-cases it once the composition has ended.
+  if (view.composing) return false;
   const state = view.state;
   const $from = state.doc.resolve(from);
   if ($from.depth < 1 || !$from.parent.isTextblock) return false;
@@ -225,7 +247,12 @@ function textInput(view, from, to, text) {
     return true;
   }
   if (UPPERCASE.has(type) && text !== upper(text)) {
-    view.dispatch(state.tr.replaceWith(from, to, schema.text(upper(text), marks)).scrollIntoView());
+    // the caret goes after the typed letter (typed over a selection, the mapping would leave the letter selected,
+    // and the next letter would replace it)
+    const up = upper(text);
+    const tr = state.tr.replaceWith(from, to, schema.text(up, marks));
+    tr.setSelection(TextSelection.create(tr.doc, from + up.length));
+    view.dispatch(tr.scrollIntoView());
     return true;
   }
   if (type === 'action' && !node.attrs.centered) {
@@ -240,12 +267,63 @@ function textInput(view, from, to, text) {
     }
     if (!after && text === ':' && isTransitionText(before)) {
       const tr = state.tr.replaceWith(from, to, schema.text(text, marks));
+      tr.setSelection(TextSelection.create(tr.doc, from + text.length));
       changeType(tr, pos, tr.doc.nodeAt(pos), 'transition');
       view.dispatch(tr.scrollIntoView());
       return true;
     }
   }
   return false;
+}
+
+// Upper case for text that does not come through textInput: pasted or dropped text and IME / dead-key
+// compositions in scene headings, character cues, transitions and shots. The screen shows these elements in
+// capitals (CSS), the file and the PDF use the stored text, so the stored text must be capitals too. The ranges
+// inserted by such transactions are collected (mapped through later ones) and upper-cased in one appended
+// transaction once no composition is running; compositionend nudges it with an empty transaction.
+const capsKey = new PluginKey('caps');
+
+function insertedRanges(tr) {
+  const out = [];
+  tr.mapping.maps.forEach((map, i) => {
+    const rest = tr.mapping.slice(i + 1);
+    map.forEach((_a, _b, start, end) => { if (end > start) out.push([rest.map(start, -1), rest.map(end, 1)]); });
+  });
+  return out;
+}
+
+function capsPlugin() {
+  let viewRef = null;
+  return new Plugin({
+    key: capsKey,
+    state: {
+      init: () => [],
+      apply(tr, ranges) {
+        if (tr.getMeta(capsKey) === 'done') return [];
+        let next = tr.docChanged ? ranges.map(([a, b]) => [tr.mapping.map(a, -1), tr.mapping.map(b, 1)]).filter(([a, b]) => b > a) : ranges;
+        const ui = tr.getMeta('uiEvent');
+        if (tr.docChanged && (ui === 'paste' || ui === 'drop' || tr.getMeta('composition') != null)) next = next.concat(insertedRanges(tr));
+        return next;
+      },
+    },
+    appendTransaction(_trs, _old, state) {
+      const ranges = capsKey.getState(state);
+      if (!ranges.length || (viewRef && viewRef.composing)) return null;
+      const tr = state.tr;
+      for (const [a, b] of ranges) upperRange(tr, Math.max(0, a), Math.min(tr.doc.content.size, b));
+      return tr.setMeta(capsKey, 'done');
+    },
+    view(v) { viewRef = v; return {}; },
+    props: {
+      handleDOMEvents: {
+        // ProseMirror ends a composition 20 ms after compositionend; then flush what it typed
+        compositionend: (view) => {
+          setTimeout(() => { if (!view.isDestroyed && !view.composing && capsKey.getState(view.state).length) view.dispatch(view.state.tr.setMeta(capsKey, 'flush')); }, 40);
+          return false;
+        },
+      },
+    },
+  });
 }
 
 // The speech (character block index range) around the caret: { charIndex, start, end } or null.
@@ -301,6 +379,38 @@ function toggleCentered(state, dispatch) {
   return changed;
 }
 
+// Pasting several elements at the very start of a non-empty element (caret, no selection): the pasted elements
+// keep their own types and the element at the caret keeps its own (ProseMirror's default merged the first pasted
+// element into it, so a pasted scene heading became dialogue). wholeEnd (the paste ends with a line break or is
+// whole elements): everything goes in before the element, which follows untouched, caret at its start. Otherwise
+// the last pasted line joins the front of the element when both are of the same type (caret after it), and stays
+// its own element when they are not (caret at its end). Returns the transaction, or null for ProseMirror's default
+// (one element pasted inline, the middle or the end of an element, a selection).
+function pasteAtStartTr(state, slice, wholeEnd) {
+  const sel = state.selection;
+  if (!sel.empty || !(sel instanceof TextSelection)) return null;
+  const $p = sel.$from;
+  if ($p.depth !== 1 || $p.parentOffset !== 0 || !$p.parent.content.size) return null;
+  const nodes = [];
+  slice.content.forEach(n => nodes.push(n));
+  if (nodes.length < 2 || slice.openStart > 1 || slice.openEnd > 1 || !nodes.every(n => n.isBlock && (n.isTextblock || n.isAtom))) return null;
+  const before = $p.before(1);
+  const tr = state.tr;
+  const last = nodes[nodes.length - 1];
+  if (!wholeEnd && slice.openEnd === 1 && last.isTextblock && last.type === $p.parent.type) {
+    const head = Fragment.from(nodes.slice(0, -1));
+    tr.insert(before, head);
+    const at = before + head.size + 1;
+    tr.insert(at, last.content);
+    tr.setSelection(TextSelection.create(tr.doc, at + last.content.size));
+  } else {
+    tr.insert(before, Fragment.from(nodes));
+    const end = before + Fragment.from(nodes).size;
+    tr.setSelection(wholeEnd || !last.isTextblock ? TextSelection.create(tr.doc, end + 1) : TextSelection.create(tr.doc, end - 1));
+  }
+  return tr.scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste');
+}
+
 // A forced page break after the current element; the caret goes to the element after it.
 function insertPageBreak(state, dispatch) {
   const cur = currentBlock(state);
@@ -338,6 +448,6 @@ function insertElement(type, level = 1) {
 
 module.exports = {
   NEXT_ON_ENTER, TAB_EMPTY, SHIFT_TAB_EMPTY, SHORTCUT_TYPES, SCENE_START,
-  nextOnEnter, tabTarget, shiftTabTarget, isTransitionText, currentBlock, changeType, setBlockText,
+  nextOnEnter, tabTarget, shiftTabTarget, isTransitionText, currentBlock, changeType, setBlockText, upperRange, capsPlugin, pasteAtStartTr,
   endWithSummary, setElement, enter, tab, shiftTab, textInput, toggleDual, toggleCentered, insertPageBreak, insertElement, speechAt,
 };

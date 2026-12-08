@@ -1,7 +1,7 @@
 {
   "name": "tabele",
   "productName": "Tabele",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "A very simple spreadsheet app for opening, editing and saving Excel files.",
   "main": "src/main/main.js",
   "private": true,
@@ -22,6 +22,7 @@
     "build": "node scripts/build.js",
     "build:win": "node scripts/build.js --win",
     "installer:win": "node scripts/build.js --win --installer",
+    "store:win": "node scripts/build.js --win --store",
     "release": "node scripts/build.js --release",
     "smoke": "dist/Tabele-darwin-arm64/Tabele.app/Contents/MacOS/Tabele --smoke-test sample.xlsx",
     "sync-ui": "node scripts/sync-ui.js"

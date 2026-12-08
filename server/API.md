@@ -4,6 +4,11 @@ Base URL: `https://dokumenti.omnitask.ba`. The endpoints take and return JSON on
 (`Content-Type: application/json`, UTF-8). There are no CORS headers: the endpoints are meant for the
 desktop apps (Electron main process), not for web pages.
 
+App keys: `tabele`, `tekst`, `prezentacije`, `skripta`. The key `tekst` belongs to the app **Slova** (called
+Tekst before 1.1.0). Keys are machine identifiers and never change: Slova keeps sending `tekst` everywhere
+(feedback, diagnostics, update checks), and there is no `slova` key. Display names come from the server
+(`Slova` in issue titles and on the dashboard).
+
 Common error answers (all endpoints):
 
 | Status | Body | When |
@@ -64,8 +69,8 @@ Lengths are counted in Unicode code points.
 
 ### What is created
 
-- Title: `[Tabele] <title>`
-- Labels: `[<type>, <app>, "from-app"]`
+- Title: `[<display name>] <title>`, e.g. `[Tabele] …`, `[Slova] …` (for app key `tekst`)
+- Labels: `[<type>, <app>, "from-app"]` with the app key, so Slova's issues carry the label `tekst`
 - Body: the description in a fenced code block, then a footer with app, version, OS and language.
 
 User text is untrusted and becomes public, so the server: removes control and invisible formatting
@@ -360,7 +365,12 @@ as above; `400` with `field` on invalid input).
 
 - Source: the GitHub releases of `omnitaskba/dokumenti`, one release per app and version, tagged
   `<app>-v<semver>` (e.g. `tabele-v1.0.2`). Drafts, prereleases, other tags and tags whose version does not
-  parse are ignored. Versions are compared numerically by semver rules (`1.0.10` > `1.0.9`; `1.0.2-beta.1` <
+  parse are ignored.
+- Tag aliases: Slova's releases are tagged `slova-v<semver>` (from `slova-v1.1.0` on) and belong to the app key
+  `tekst`, next to the older `tekst-v…` releases: both form one list, newest first, served at
+  `/api/updates/tekst`. So a Tekst 1.0.6 client asking `/api/updates/tekst?version=1.0.6&…` is offered
+  Slova 1.1.0, and its Squirrel feed stays `/api/updates/tekst/squirrel`. `/api/updates/slova` is a `400`
+  (`field: "app"`). Versions are compared numerically by semver rules (`1.0.10` > `1.0.9`; `1.0.2-beta.1` <
   `1.0.2`).
 - Assets, by file name (case-insensitive):
   - `*.dmg` → macOS installer, `*.zip` → macOS update payload (not if the name contains `-win`),
@@ -369,6 +379,7 @@ as above; `400` with `field` on invalid input).
     serves both arches; `-arm64`/`-x64` only that arch; no token counts as x64 (electron-builder's default
     naming). When several fit, the arch-specific one wins over universal.
   - Expected names: `Tabele-1.0.2-universal.dmg`, `Tabele-1.0.2-universal.zip`, `Tabele-1.0.2-win-x64-setup.exe`.
+    For Slova: `Slova-1.1.0-universal.dmg`, `Slova-1.1.0-universal.zip`, `Slova-1.1.0-win-x64-setup.exe`.
 - Which release is offered: the newest release that has an installer (dmg / exe) for the client's
   platform and arch. So a newest release without, say, the Windows installer does not hide the previous one
   from Windows clients, and an old arm64-only release is never offered to an x64 Mac. `auto` is taken from
@@ -376,7 +387,8 @@ as above; `400` with `field` on invalid input).
 - `sha256` of the Windows installer comes from the release text: a line `sha256(<asset name>)= <hex>`
   (exactly one such line for that asset; this is what `openssl dgst -sha256 <file>` prints, and
   `SHA2-256(<asset name>)= <hex>` from OpenSSL 3 is accepted too), or else a single line `SHA-256: <hex>`
-  when the release has exactly one `.exe`. Otherwise `null`.
+  when the release has exactly one `.exe`. Otherwise `null`. The name in the line must be the asset's exact file
+  name (`sha256(Slova-1.1.0-win-x64-setup.exe)= …`, not the old `Tekst-…` name).
 - The list is cached in memory for `UPDATES_CACHE_SECONDS` (default 600). Only one request to GitHub runs at
   a time. If GitHub fails, the last good list is served (and GitHub is retried after a minute at the
   earliest); with no list at all the answers are `{"ok":true,"update":false}` / `204`. An update check never

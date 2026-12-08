@@ -172,9 +172,31 @@ test('dashboard shows a Releases table with missing assets', async () => {
     const section = dash.slice(dash.indexOf('<h2>Releases</h2>'), dash.indexOf('Recent feedback'));
     assert.match(section, /<th>dmg<\/th><th>zip<\/th><th>setup\.exe<\/th>/);
     assert.match(section, /<td>Tabele<\/td><td><a href="[^"]+tabele-v1\.0\.2">1\.0\.2<\/a><\/td><td>2026-11-25 09:30<\/td>\s*<td>universal<\/td><td>universal<\/td><td>x64<\/td>/);
-    assert.match(section, /<td>Tekst<\/td>.*1\.0\.1.*<td>universal<\/td><td><strong>missing<\/strong><\/td><td><strong>missing<\/strong><\/td>/s);
+    assert.match(section, /<td>Slova<\/td>.*1\.0\.1.*<td>universal<\/td><td><strong>missing<\/strong><\/td><td><strong>missing<\/strong><\/td>/s);
     assert.match(section, /<td>Prezentacije<\/td><td colspan="5" class="muted">No release<\/td>/);
     assert.match(section, /GitHub data from/);
+  } finally { await s.close(); }
+});
+
+test('dashboard: Slova (key tekst) shows its newest release across tekst-v and slova-v tags, downloads summed', async () => {
+  const D = 'https://github.com/omnitaskba/dokumenti/releases/download';
+  const rel = (tag, assets) => ({
+    tag_name: tag, draft: false, prerelease: false, published_at: '2026-12-10T10:00:00Z',
+    html_url: `https://github.com/omnitaskba/dokumenti/releases/tag/${tag}`, body: '',
+    assets: assets.map(([name, n]) => ({ name, state: 'uploaded', size: 1, download_count: n, browser_download_url: `${D}/${tag}/${name}` })),
+  });
+  const fetch = async () => new Response(JSON.stringify([
+    rel('tekst-v1.0.6', [['Tekst-1.0.6-universal.dmg', 30], ['Tekst-1.0.6-universal.zip', 20], ['Tekst-1.0.6-win-x64-setup.exe', 5]]),
+    rel('slova-v1.1.0', [['Slova-1.1.0-universal.dmg', 3], ['Slova-1.1.0-universal.zip', 7], ['Slova-1.1.0-win-x64-setup.exe', 1]]),
+  ]), { status: 200 });
+  const s = await start({ env: env(), fetch });
+  try {
+    const sc = pair(cookiesOf(await login(s)).find((c) => c.startsWith('__Host-dk_session=')));
+    const dash = await (await s.req('/admin', { headers: { cookie: sc } })).text();
+    const releases = dash.slice(dash.indexOf('<h2>Releases</h2>'), dash.indexOf('Recent feedback'));
+    assert.match(releases, /<td>Slova<\/td><td><a href="[^"]+slova-v1\.1\.0">1\.1\.0<\/a><\/td>/);
+    assert.doesNotMatch(releases, /<td>Tekst<\/td>/);
+    assert.match(dash, /<td>Slova<\/td><td class="num">39<\/td><td class="num">27<\/td>/); // GitHub downloads, both tags
   } finally { await s.close(); }
 });
 
@@ -212,7 +234,7 @@ test('dashboard shows anonymous install counts and GitHub downloads', async () =
     assert.ok(section.length > 100, 'Installs section before the diagnostics charts');
     // per app: new all time, new in range, active latest full day + its date, average per full day
     assert.match(section, /<td>Tabele<\/td><td class="num">8<\/td><td class="num">3<\/td>\s*<td class="num">3<\/td><td>2026-11-30<\/td><td class="num">2\.5<\/td>/);
-    assert.match(section, /<td>Tekst<\/td><td class="num">0<\/td><td class="num">0<\/td>\s*<td class="num">–<\/td><td>–<\/td><td class="num">0<\/td>/);
+    assert.match(section, /<td>Slova<\/td><td class="num">0<\/td><td class="num">0<\/td>\s*<td class="num">–<\/td><td>–<\/td><td class="num">0<\/td>/);
     assert.match(section, /Average over 2 full days in the range \(counting since 2026-11-29\)/);
     // splits by system and by version (range totals)
     assert.match(section, /<td>Tabele<\/td><td>darwin arm64<\/td><td class="num">3<\/td><td class="num">5<\/td>/);
@@ -226,7 +248,7 @@ test('dashboard shows anonymous install counts and GitHub downloads', async () =
     // GitHub downloads, clearly not installs: installers (dmg + exe) vs updates (zip), over all releases
     assert.match(section, /GitHub downloads \(downloads, not installs\)/);
     assert.match(section, /<td>Tabele<\/td><td class="num">142<\/td><td class="num">25<\/td>/);
-    assert.match(section, /<td>Tekst<\/td><td class="num">9<\/td><td class="num">1<\/td>/);
+    assert.match(section, /<td>Slova<\/td><td class="num">9<\/td><td class="num">1<\/td>/);
     assert.match(section, /<td>Prezentacije<\/td><td class="num">0<\/td><td class="num">0<\/td>/);
 
     // 90 days: the September installs are still outside; nothing breaks without data

@@ -200,6 +200,18 @@ function clipboardTextParser(text) {
   return new Slice(Fragment.from(nodes), open(nodes[0]), open(nodes[nodes.length - 1]));
 }
 
+// Several elements pasted at the very start of an element keep their own types (flow.pasteAtStartTr). "Whole
+// elements": a Skripta copy that ends with complete elements, or plain text that ends with a line break.
+function handlePaste(v, event, slice) {
+  const cd = event.clipboardData;
+  const html = cd ? cd.getData('text/html') : '';
+  const wholeEnd = html ? slice.openEnd === 0 : /\n\s*$/.test(cd ? cd.getData('text/plain') : '');
+  const tr = flow.pasteAtStartTr(v.state, slice, wholeEnd);
+  if (!tr) return false;
+  v.dispatch(tr);
+  return true;
+}
+
 const softBreak = (state, dispatch) => {
   if (!state.selection.$head.parent.isTextblock) return false;
   if (dispatch) dispatch(state.tr.insertText('\n').scrollIntoView());
@@ -221,12 +233,11 @@ function scriptKeymap() {
     'Mod-d': flow.toggleDual,
     'Mod-Enter': flow.insertPageBreak,
     [shortcuts.summaryKey(PLATFORM)]: () => { addSummary(); return true; },
-    Backspace: summariesMod.backspace,
+    ...summariesMod.guardKeys(PLATFORM), // Backspace / Delete and their word, line and Emacs variants
     ArrowRight: summariesMod.arrow('right'),
     ArrowDown: summariesMod.arrow('down'),
     ArrowLeft: summariesMod.arrow('left'),
     ArrowUp: summariesMod.arrow('up'),
-    Delete: summariesMod.deleteForward,
   };
   flow.SHORTCUT_TYPES.forEach((type, i) => { keys['Mod-' + (i + 1)] = flow.setElement(type); });
   return keymap(keys);
@@ -237,6 +248,7 @@ function plugins() {
     acMod.autocompletePlugin({ suggestions: () => suggestions, prefixes: sceneHeadingPrefixes, enterFlow: flow.enter }),
     summariesMod.summariesPlugin(),
     summariesMod.guardPlugin(),
+    flow.capsPlugin(),
     scriptKeymap(),
     keymap(baseKeymap),
     history(),
@@ -266,6 +278,7 @@ function createEditor(doc) {
     dispatchTransaction,
     handleTextInput: flow.textInput,
     clipboardTextParser,
+    handlePaste,
     attributes: { class: 'script', spellcheck: String(settings.spelling), 'aria-label': info.name || 'Skripta' },
   });
   view.dispatch(view.state.tr.setSelection(Selection.atStart(view.state.doc)));
@@ -522,7 +535,7 @@ function buildGroups() {
     cluster(makeButton({ id: 'btn-statistics', iconName: 'statistics', label: 'review.statistics', option: true, onClick: openStatistics })),
   ];
   // Help (last tab): help-card.js
-  GROUPS.help = helpCard.HELP_CLUSTERS.map(items => cluster(...items.map(makeLabelButton)));
+  GROUPS.help = helpCard.helpClusters({ updatesInApp: api.updatesInApp !== false }).map(items => cluster(...items.map(makeLabelButton)));
   // priorities for More (higher leaves first), only used when a tab would need a fourth row
   for (const list of Object.values(GROUPS)) list.forEach((c, i) => { if (i > 0) c.dataset.dkDrop = String(i); });
   $('strip-store').append(...Object.values(GROUPS).flat());

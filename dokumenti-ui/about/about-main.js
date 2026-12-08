@@ -11,9 +11,14 @@
 // Strings (src/i18n/<lang>.json): about.title, about.version, about.version.dev, about.licence, about.source.url,
 // about.source.offer, about.button.licence, about.button.notices, about.viewer.licence, about.viewer.notices,
 // about.viewer.missing. Values: {app}, {version}, {build}, {url}, {file}.
+// A Microsoft Store copy (update-core.js isStoreCopy) also shows its install source under the version (INSTALL_SOURCE,
+// kept here rather than in every app's i18n files).
 const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('fs');
 const path = require('path');
+// update-core.js sits next to this file in the apps' generated/ folders, and in ../update/ in dokumenti-ui
+const { isStoreCopy } = (() => { try { return require('./update-core'); } catch (e) { return require('../update/update-core'); } })();
+const INSTALL_SOURCE = { store: { en: 'Installed from the Microsoft Store', bs: 'Instalirano iz trgovine Microsoft Store' } };
 
 const WIDTH = 440;
 const TEXTS = { licence: 'LICENSE', notices: 'THIRD-PARTY-NOTICES.txt' };
@@ -52,9 +57,10 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
 
   function info() {
     const v = { app: name, version: app.getVersion(), build: buildNumber(), url: sourceUrl() };
+    const lang = t.lang ? t.lang() : 'en';
     return {
       name,
-      lang: t.lang ? t.lang() : 'en',
+      lang,
       copyright: pkg.copyright || '',
       s: {
         title: t('about.title', v),
@@ -64,6 +70,7 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
         licenceButton: t('about.button.licence', v),
         noticesButton: t('about.button.notices', v),
         reportButton: report ? report.label() : null,
+        installSource: isStoreCopy() ? INSTALL_SOURCE.store[lang === 'bs' ? 'bs' : 'en'] : null,
       },
     };
   }

@@ -97,6 +97,19 @@ body {
 #popover .cell.sym:hover { background: var(--surface-hover); }
 #popover .link-form { display: grid; gap: var(--space-3); padding: var(--space-2); width: 290px; }
 #popover .link-form .actions { display: flex; justify-content: flex-end; }
+#popover .pagenum-form { display: grid; gap: var(--space-3); padding: 0 var(--space-2) var(--space-2); width: 300px; }
+#popover .pagenum-form .menu-heading { padding: var(--space-1) 0 0; }
+#popover .pagenum-form .label { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+#popover .pagenum-form .choices { display: flex; flex-wrap: wrap; gap: 2px; }
+#popover .pagenum-form .choices .dk-option[aria-checked="true"] { background: var(--accent-tint); color: var(--accent-strong); }
+#popover .pagenum-form .check { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+#popover .pagenum-form .check input { margin: 0; accent-color: var(--accent); }
+#popover .pagenum-form .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+/* Insert ▸ Text Box chooser (same look as the page-number chooser) */
+#popover .textbox-form { display: grid; gap: var(--space-3); padding: 0 var(--space-2) var(--space-2); width: 240px; }
+#popover .textbox-form .check { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+#popover .textbox-form .check input { margin: 0; accent-color: var(--accent); }
+#popover .textbox-form .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 #popover .comment-form { display: grid; gap: var(--space-3); padding: var(--space-2); width: 290px; }
 #popover .comment-form textarea { height: auto; min-height: 64px; padding: 6px 8px; resize: vertical; font: inherit; line-height: 18px; }
 #popover .comment-form .actions { display: flex; justify-content: flex-end; }

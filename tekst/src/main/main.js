@@ -1,8 +1,14 @@
 'use strict';
-const { app, BrowserWindow, Menu, dialog, ipcMain, session } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, session, clipboard } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const legacy = require('./legacy');
+// The settings folder keeps the app's old name "Tekst" (legacy.js): pinned before anything reads userData (settings,
+// the support/update modules below, Chromium's single-instance lock). Test runs override it further down.
+// TEKST_APP_DATA (tests only: the rename smoke test) moves appData itself, so the pin is exercised on a throwaway folder.
+if (process.env.TEKST_APP_DATA) app.setPath('appData', path.resolve(process.env.TEKST_APP_DATA));
+app.setPath('userData', legacy.userDataDir(app.getPath('appData')));
 const { execFile } = require('child_process');
 const i18n = require('../i18n');
 const settings = require('./settings');
@@ -14,10 +20,13 @@ const platformLib = require('./platform');
 const { menuTemplate } = require('./menu');
 
 const { t } = i18n;
-app.setName('Tekst');
+const APP_NAME = require('../../package.json').productName; // "Slova" (formerly Tekst)
+app.setName(APP_NAME);
 const IS_MAC = process.platform === 'darwin';
 // Windows: taskbar grouping / jump list identity; the installer's Start-menu shortcut uses the same id
-if (process.platform === 'win32') app.setAppUserModelId(require('../../package.json').bundleId);
+// Not in a Microsoft Store copy: there Windows gives the app its identity from the package (an own id would split it
+// from its Start-menu entry and taskbar pin).
+if (process.platform === 'win32' && !require('./generated/update-core').isStoreCopy()) app.setAppUserModelId(require('../../package.json').bundleId);
 
 // macOS: .docx, plus .doc/.rtf/.odt converted with macOS textutil on open. Windows: .docx only; .doc/.rtf/.odt are
 // refused with a message (no textutil there). See platform.js formats().
@@ -29,13 +38,18 @@ const SMOKE = process.argv.includes('--smoke-test');
 const SAVE_ALL = process.argv.includes('--save-all-and-quit');
 // Smoke-harness host for the save-all test (see smoke.js runSaveAllHost); needs TEKST_USER_DATA.
 const SMOKE_HOST = process.argv.includes('--smoke-saveall-host');
-const TEST_MODE = SMOKE || SMOKE_HOST;
+// Smoke-harness check of the macOS self-rename (test/smoke.js renameTest): `--smoke-rename --result <json>` from a copy
+// named Tekst.app renames it and relaunches as `--smoke-rename-done`, which reports its paths and settings and quits.
+// No windows; needs TEKST_APP_DATA (a throwaway settings folder).
+const SMOKE_RENAME = process.argv.includes('--smoke-rename') ? 'rename' : process.argv.includes('--smoke-rename-done') ? 'done' : null;
+const TEST_MODE = SMOKE || SMOKE_HOST || !!SMOKE_RENAME;
 // The smoke test must never touch the user's real settings: give it a throwaway profile.
 if (SMOKE) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'tekst-smoke-profile-')));
 // Test isolation: a separate profile (and with it a separate single-instance lock) and Documents folder.
 if (process.env.TEKST_USER_DATA) app.setPath('userData', path.resolve(process.env.TEKST_USER_DATA));
 if (process.env.TEKST_DOCUMENTS_DIR) app.setPath('documents', path.resolve(process.env.TEKST_DOCUMENTS_DIR));
 if (SMOKE_HOST && !process.env.TEKST_USER_DATA) { console.error('--smoke-saveall-host needs TEKST_USER_DATA'); process.exit(2); }
+if (SMOKE_RENAME && !process.env.TEKST_APP_DATA) { console.error('--smoke-rename needs TEKST_APP_DATA'); process.exit(2); }
 // Test runs (smoke, save-all host) work in fully transparent windows that let clicks through: they are
 // shown (inactive, so Chromium paints) but never appear over the user's work, catch a click or take focus
 // (test input goes to their webContents directly).
@@ -71,7 +85,7 @@ const about = require('./generated/about-main')({
 });
 
 // macOS may deliver files before 'ready' (Finder "Open With", `open -a`). Windows has no open-file event: Explorer
-// starts `Tekst.exe <file>`, read from process.argv at startup or forwarded by 'second-instance' below.
+// starts `Slova.exe <file>`, read from process.argv at startup or forwarded by 'second-instance' below.
 app.on('open-file', (event, file) => {
   event.preventDefault();
   if (secondary) return;
@@ -193,10 +207,10 @@ function displayName(doc) {
 
 // Every change of the document's file (new, open via argv / second instance / Open / Open Recent, Save, Save As,
 // save-all), its dirty state or the language ends here. Title text: platform.windowTitle (macOS "Name — Edited",
-// Windows "*Name - Tekst").
+// Windows "*Name - Slova").
 function updateTitle(doc) {
   if (doc.win.isDestroyed()) return;
-  doc.win.setTitle(platformLib.windowTitle({ name: displayName(doc), dirty: doc.dirty, editedLabel: t('doc.edited'), appName: 'Tekst', platform: process.platform }));
+  doc.win.setTitle(platformLib.windowTitle({ name: displayName(doc), dirty: doc.dirty, editedLabel: t('doc.edited'), appName: APP_NAME, platform: process.platform }));
   if (IS_MAC) { // the dot in the close button + the title's proxy icon; macOS only
     doc.win.setDocumentEdited(doc.dirty);
     doc.win.setRepresentedFilename(doc.filePath || '');
@@ -225,7 +239,7 @@ function createWindow(file = null, loaded = null) {
     minHeight: 400,
     show: false,
     backgroundColor: windowGround(),
-    title: 'Tekst',
+    title: APP_NAME,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -307,9 +321,9 @@ async function openPath(file) {
     support.fileEvent({ action: 'open', format: ext(file), ok: true, size: loaded.bytes.length });
   } catch (e) {
     support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file) });
-    if (e.docxOnly) console.warn('[tekst] not opened (Tekst for Windows opens .docx files only):', file);
+    if (e.docxOnly) console.warn('[tekst] not opened (Slova for Windows opens .docx files only):', file);
     if (SMOKE) console.error('[tekst] open failed', e.message);
-    else if (e.docxOnly) await dialog.showMessageBox({ type: 'info', title: 'Tekst', message: t('dialog.docxOnly.message'), detail: e.message });
+    else if (e.docxOnly) await dialog.showMessageBox({ type: 'info', title: APP_NAME, message: t('dialog.docxOnly.message'), detail: e.message });
     else await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail: e.message });
     return null;
   }
@@ -390,7 +404,7 @@ async function saveDoc(doc, bytes, saveAs) {
 // SuperDoc's DOCX export waits for animation frames. Chromium stops those (and idle callbacks, and
 // slows timers to once a second or less) in a window that is hidden, minimised, fully covered by
 // other windows or on another Space, so an export started there never finishes: that is what made
-// `--save-all-and-quit` time out while Tekst was in the background. Every export therefore runs with
+// `--save-all-and-quit` time out while the app was in the background. Every export therefore runs with
 // background throttling off for its window (the renderer asks for it around each export, and save-all
 // also asks before calling in). Electron then treats the page as shown again: frames run without the
 // window appearing or taking focus. Reference-counted; the normal setting comes back afterwards.
@@ -616,6 +630,8 @@ async function onContextMenu(doc, params) {
     { role: 'cut', label: t('menu.edit.cut'), enabled: editable && (info ? info.hasSelection : params.editFlags.canCut) },
     { role: 'copy', label: t('menu.edit.copy'), enabled: info ? info.hasSelection : params.editFlags.canCopy },
     { role: 'paste', label: t('menu.edit.paste'), enabled: editable },
+    inEditor ? { label: t(IS_MAC ? 'menu.edit.pasteMatchStyle' : 'menu.edit.pastePlain'), enabled: editable, click: () => doc.win.webContents.send('menu', 'pastePlain') }
+      : { role: 'pasteAndMatchStyle', label: t(IS_MAC ? 'menu.edit.pasteMatchStyle' : 'menu.edit.pastePlain'), enabled: editable },
   );
   doc.lastContextMenu = template.map(i => i.label || i.type);
   if (doc.smokeContextMenu) { doc.smokeContextMenu(template); return; }
@@ -719,7 +735,7 @@ function newDocumentPaper() {
 let userNameCache = null;
 function fullUserName() {
   if (userNameCache) return userNameCache;
-  let short = 'Tekst';
+  let short = APP_NAME;
   try { short = os.userInfo().username || short; } catch (e) { /* no account info */ }
   if (!IS_MAC) { userNameCache = short; return short; }
   try {
@@ -747,6 +763,10 @@ function registerIpc() {
   handle('doc:dirty', (doc, dirty) => { doc.dirty = !!dirty; updateTitle(doc); return true; });
   handle('doc:save', (doc, bytes, saveAs) => { doc.saveStage = 'write'; return saveDoc(doc, bytes, saveAs); });
   handle('doc:saveStage', (doc, stage) => { doc.saveStage = String(stage); return true; });
+  // Paste as plain text (the renderer pastes it into the editor itself); the smoke test sets doc.smokeClipboardText,
+  // so tests never touch the system clipboard
+  handle('clipboard:text', doc => (SMOKE && typeof doc.smokeClipboardText === 'string' ? doc.smokeClipboardText : clipboard.readText()));
+  handle('edit:paste', doc => { doc.win.webContents.paste(); return true; });
   handle('doc:keepAwake', (doc, on) => { keepAwake(doc, !!on); return true; });
   handle('file', async (doc, cmd) => {
     if (cmd === 'new' || cmd === 'open') support.track('file.' + cmd);
@@ -766,7 +786,7 @@ function registerIpc() {
 }
 
 // Spelling. macOS: the system checker (its own languages; nothing is downloaded). Windows/Linux: Electron's Hunspell
-// checker, whose dictionaries Electron would download from Google's CDN by default: Tekst points the download URL at
+// checker, whose dictionaries Electron would download from Google's CDN by default: Slova points the download URL at
 // a closed loopback port instead (platform.NO_DICTIONARY_DOWNLOAD_URL), so nothing leaves the machine. Without a
 // dictionary the checker reports no word as misspelt: spelling marks nothing and the right-click menu has no
 // suggestions, but everything else works. Languages: English (US) + Croatian for a Bosnian/Croatian/Serbian UI or
@@ -780,7 +800,7 @@ function setupSpelling(s = settings.load()) {
     if (!spellingSetUp) {
       spellingSetUp = true;
       ses.setSpellCheckerDictionaryDownloadURL(platformLib.NO_DICTIONARY_DOWNLOAD_URL);
-      ses.on('spellcheck-dictionary-download-failure', (_e, lang) => console.warn('[tekst] no spelling dictionary for', lang, '(Tekst does not download dictionaries)'));
+      ses.on('spellcheck-dictionary-download-failure', (_e, lang) => console.warn('[tekst] no spelling dictionary for', lang, '(Slova does not download dictionaries)'));
       ses.on('spellcheck-dictionary-initialized', (_e, lang) => console.log('[tekst] spelling dictionary ready:', lang));
     }
     let system = [];
@@ -815,8 +835,58 @@ app.on('web-contents-created', (_e, wc) => {
   wc.on('will-navigate', e => e.preventDefault());
 });
 
+// macOS, once after the update from Tekst 1.0.x: Squirrel installed Slova into the old Tekst.app, so the bundle renames
+// itself to Slova.app and relaunches from there (legacy.js renamePlan says when). The relaunch is scheduled before the
+// rename: Electron starts its relauncher helper right away, from the bundle's current path. Any failure leaves the app
+// running as it is; the next launch tries again. Returns true when this process is about to exit.
+function selfRename({ pendingFiles, args = [] }) {
+  let plan;
+  try {
+    plan = legacy.renamePlan({ platform: process.platform, packaged: app.isPackaged, execPath: process.execPath, exists: f => fs.existsSync(f), pendingFiles });
+    if (plan.action !== 'rename') return { renamed: false, reason: plan.reason };
+    fs.accessSync(path.dirname(plan.from), fs.constants.W_OK); // e.g. a standard user and an admin-owned folder: no relaunch scheduled
+  } catch (e) {
+    console.warn('[tekst] app rename skipped:', e.message);
+    return { renamed: false, reason: e.message };
+  }
+  try {
+    app.relaunch({ execPath: plan.relaunch, args });
+    fs.renameSync(plan.from, plan.to);
+  } catch (e) {
+    // the scheduled relaunch then finds no Slova.app when this process quits, and does nothing
+    console.warn('[tekst] app rename failed:', e.message);
+    return { renamed: false, reason: e.message };
+  }
+  console.log('[tekst] renamed', plan.from, '->', plan.to, '; relaunching');
+  app.exit(0);
+  return { renamed: true, plan };
+}
+
+// --smoke-rename / --smoke-rename-done (see SMOKE_RENAME): no windows, no Dock icon
+function runSmokeRename() {
+  try { app.dock.hide(); } catch (e) { /* not fatal */ }
+  const resultPath = path.resolve(argValue(process.argv, '--result'));
+  if (SMOKE_RENAME === 'rename') {
+    const r = selfRename({ pendingFiles: [], args: ['--smoke-rename-done', '--result', resultPath] });
+    if (!r.renamed) { writeJsonAtomic(resultPath, { stage: 'rename', renamed: false, reason: r.reason, execPath: process.execPath }); app.exit(1); }
+    return;
+  }
+  const userData = app.getPath('userData');
+  let lock = false;
+  try { fs.lstatSync(path.join(userData, 'SingletonLock')); lock = true; } catch (e) { /* none (Windows has no such file) */ }
+  const s = settings.load();
+  writeJsonAtomic(resultPath, {
+    stage: 'done', execPath: process.execPath, name: app.getName(), appData: app.getPath('appData'), userData, lock,
+    settings: { language: s.language, spelling: s.spelling, recent: s.recent },
+    again: legacy.renamePlan({ platform: process.platform, packaged: app.isPackaged, execPath: process.execPath, exists: f => fs.existsSync(f), pendingFiles: [] }),
+  });
+  app.exit(0);
+}
+
 app.whenReady().then(async () => {
   if (secondary) return;
+  if (SMOKE_RENAME) return runSmokeRename();
+  if (!TEST_MODE && selfRename({ pendingFiles: [...pendingOpen, ...argvFiles(process.argv)] }).renamed) return;
   blockNetwork();
   i18n.setLanguage(settings.load().language);
   setupSpelling();

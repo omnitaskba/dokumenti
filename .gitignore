@@ -3,3 +3,5 @@ dist/
 .DS_Store
 # Copied in from dokumenti-ui at build time by each app's scripts/sync-ui.js
 generated/
+# Microsoft Store package identity (dokumenti-ui/scripts/store-win.js); copy store-identity.example.json
+dokumenti-ui/store-identity.json

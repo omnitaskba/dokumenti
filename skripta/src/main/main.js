@@ -21,7 +21,9 @@ const openFile = require('./open-file');
 const { t } = i18n;
 app.setName('Skripta');
 // Windows: the taskbar groups windows and the installer's shortcuts by this id (package.json bundleId)
-if (process.platform === 'win32') app.setAppUserModelId(require('../../package.json').bundleId);
+// Not in a Microsoft Store copy: there Windows gives the app its identity from the package (an own id would split it
+// from its Start-menu entry and taskbar pin).
+if (process.platform === 'win32' && !require('./generated/update-core').isStoreCopy()) app.setAppUserModelId(require('../../package.json').bundleId);
 
 const FOUNTAIN = ['fountain', 'spmd', 'txt']; // all read and written as Fountain
 const FDX = ['fdx']; // Final Draft: imported, saved as .fountain unless the user keeps .fdx

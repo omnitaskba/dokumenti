@@ -1,0 +1,10 @@
+{
+  "_comment": "Copy to store-identity.json (git-ignored) and replace every PASTE value with what Partner Center shows under <app> > Product management > Product identity. Used by `npm run store:win` (dokumenti-ui/scripts/store-win.js). displayName is optional: the reserved app name, if it differs from the product name. The keys are the package.json names (Slova's is still \"tekst\").",
+  "publisher": "CN=PASTE-PACKAGE-IDENTITY-PUBLISHER",
+  "publisherDisplayName": "PASTE Package/Properties/PublisherDisplayName",
+  "apps": {
+    "tabele": { "identityName": "PASTE.TabelePackageIdentityName", "displayName": "Tabele" },
+    "tekst": { "identityName": "PASTE.SlovaPackageIdentityName", "displayName": "Slova" },
+    "skripta": { "identityName": "PASTE.SkriptaPackageIdentityName", "displayName": "Skripta" }
+  }
+}

@@ -481,6 +481,123 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(flow.currentBlock(v.state).node.textContent, 'DINO');
   });
 
+  // ---- editing defects found by the smoke "editing" group (src/main/smoke-editing.js checks the same in the app)
+  const fakeView = (state, composing = false) => { const v = { state, composing, dispatch: tr => { v.state = v.state.apply(tr); } }; return v; };
+  const typeIn = (v, text) => { for (const ch of text) { const { from, to } = v.state.selection; if (!flow.textInput(v, from, to, ch)) v.dispatch(v.state.tr.insertText(ch, from, to)); } };
+  const caretText = s => { const $h = s.selection.$head; const t = $h.parent.textContent; const o = s.selection.head - $h.start(); return t.slice(0, o) + '‸' + t.slice(o); };
+
+  await test('editing: typing over a selection in a heading or cue replaces it with every typed letter (caret after, nothing left selected)', () => {
+    let s = stateOf([B('scene', 'INT. KAFANA - NOĆ')], 0, 5);
+    s = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 6, 12)));
+    const v = fakeView(s);
+    typeIn(v, 'bar');
+    assert.strictEqual(caretText(v.state), 'INT. BAR‸ - NOĆ');
+    assert.ok(v.state.selection.empty);
+    const c = fakeView(EditorState.create({ doc: convert.toPM({ blocks: [B('character', 'MUJO')] }), selection: TextSelection.create(convert.toPM({ blocks: [B('character', 'MUJO')] }), 1, 5) }));
+    typeIn(c, 'ana');
+    assert.strictEqual(caretText(c.state), 'ANA‸');
+  });
+
+  await test('editing: an IME / dead-key composition is never replaced while it runs (´ e gave ÉÉ in a heading)', () => {
+    const v = fakeView(stateOf([B('scene', 'INT. KAFANA')], 0, 5), true);
+    assert.strictEqual(flow.textInput(v, 6, 6, 'é'), false, 'left to ProseMirror while composing');
+    v.composing = false;
+    assert.strictEqual(flow.textInput(v, 6, 6, 'é'), true, 'upper-cased when typed');
+  });
+
+  await test('editing: changing the element keeps the caret and the selection (they jumped to the end of the element)', () => {
+    let s = stateOf([B('action', 'Snijeg pada na ulice.')], 0, 3);
+    s = apply(s, flow.setElement('character'));
+    assert.strictEqual(caretText(s), 'SNI‸JEG PADA NA ULICE.');
+    s = stateOf([B('action', 'Snijeg pada na ulice.')], 0, 0);
+    s = s.apply(s.tr.setSelection(TextSelection.create(s.doc, 8, 12)));
+    s = apply(s, flow.setElement('scene'));
+    assert.deepStrictEqual([s.selection.anchor, s.selection.head, caret(s)], [8, 12, 'scene']);
+  });
+
+  await test('editing: pasted, dropped or composed text in headings, cues, transitions and shots is stored in capitals (screen showed caps, PDF and file lower case)', () => {
+    const { history, undo } = require('prosemirror-history');
+    const doc = convert.toPM({ blocks: [B('scene', 'INT. KAFANA'), B('dialogue', 'Da.')] });
+    let s = EditorState.create({ doc, selection: TextSelection.create(doc, 6), plugins: [flow.capsPlugin(), history()] });
+    s = s.apply(s.tr.insertText('mala ', 6).setMeta('uiEvent', 'paste'));
+    assert.strictEqual(s.doc.child(0).textContent, 'INT. MALA KAFANA');
+    assert.strictEqual(caretText(s), 'INT. MALA ‸KAFANA', 'caret after the pasted text');
+    undo(s, tr => { s = s.apply(tr); });
+    assert.strictEqual(s.doc.child(0).textContent, 'INT. KAFANA', 'one undo step');
+    const dlg = s.doc.child(0).nodeSize + 1;
+    s = s.apply(s.tr.insertText('ne ', dlg).setMeta('uiEvent', 'paste'));
+    assert.strictEqual(s.doc.child(1).textContent, 'ne Da.', 'dialogue keeps its case');
+    s = s.apply(s.tr.insertText('é', 6).setMeta('composition', 1));
+    assert.strictEqual(s.doc.child(0).textContent, 'INT. ÉKAFANA', 'a finished composition');
+    s = s.apply(s.tr.insertText('x', 6));
+    assert.strictEqual(s.doc.child(0).textContent, 'INT. xÉKAFANA', 'other changes (typing goes through textInput) are left alone');
+  });
+
+  await test('editing: Enter in a heading with a locked scene number never gives two headings that number', () => {
+    const num = s => { const o = []; s.doc.forEach(n => o.push(n.textContent + '#' + n.attrs.sceneNumber)); return o; };
+    assert.deepStrictEqual(num(apply(stateOf([B('scene', 'EXT. MOST - NOĆ', { sceneNumber: '7A' })], 0, 0), flow.enter)), ['#null', 'EXT. MOST - NOĆ#7A']);
+    assert.deepStrictEqual(num(apply(stateOf([B('scene', 'EXT. MOST - NOĆ', { sceneNumber: '7A' })], 0, 5), flow.enter)), ['EXT. #7A', 'MOST - NOĆ#null']);
+  });
+
+  await test('editing: several elements pasted at the very start of an element keep their own types; the element keeps its own', () => {
+    const { Slice, Fragment } = require('prosemirror-model');
+    const pasted = (...bs) => new Slice(Fragment.from(bs.map(convert.blockToNode)), 1, 1);
+    const run = (slice, whole, at = 0) => {
+      const s = stateOf([B('action', 'Prije.'), B('dialogue', 'Hello')], 1, at);
+      const tr = flow.pasteAtStartTr(s, slice, whole);
+      if (!tr) return null;
+      const n = s.apply(tr);
+      return list(n).join(' | ') + ' @ ' + caretText(n);
+    };
+    const three = pasted(B('scene', 'INT. KUĆA - DAN'), B('character', 'ANA'), B('dialogue', 'Zdravo.'));
+    assert.strictEqual(run(three, true), 'action:Prije. | scene:INT. KUĆA - DAN | character:ANA | dialogue:Zdravo. | dialogue:Hello @ ‸Hello', 'whole elements: before it, caret at its start');
+    assert.strictEqual(run(three, false), 'action:Prije. | scene:INT. KUĆA - DAN | character:ANA | dialogue:Zdravo.Hello @ Zdravo.‸Hello', 'same type: the last line joins it');
+    assert.strictEqual(run(pasted(B('scene', 'INT. KUĆA - DAN'), B('action', 'Ana gleda.')), false), 'action:Prije. | scene:INT. KUĆA - DAN | action:Ana gleda. | dialogue:Hello @ Ana gleda.‸', 'other type: the last line stays its own element');
+    assert.strictEqual(run(pasted(B('action', 'kratko')), false), null, 'one element: the default (joins inline)');
+    assert.strictEqual(run(three, false, 2), null, 'middle of an element: the default');
+    assert.strictEqual(run(three, false, 5), null, 'end of an element: the default');
+    assert.match(read('src/renderer/src/app.js'), /handlePaste,/);
+  });
+
+  await test('editing: pasted elements at the end of an element: the last keeps its type and no empty element is left behind (ProseMirror default, checked)', () => {
+    const { Slice, Fragment } = require('prosemirror-model');
+    for (const openEnd of [0, 1]) {
+      let s = stateOf([B('dialogue', 'Hello')]);
+      s = s.apply(s.tr.replaceSelection(new Slice(Fragment.from([B('scene', 'INT. KUĆA'), B('action', 'Ana gleda.')].map(convert.blockToNode)), 1, openEnd)));
+      assert.deepStrictEqual(list(s), ['dialogue:HelloINT. KUĆA', 'action:Ana gleda.']);
+    }
+  });
+
+  await test('editing: Enter inside a dual-dialogue cue keeps the flag on the cue that keeps the dialogue (the pair stays a pair; undo restores it)', () => {
+    const { history, undo } = require('prosemirror-history');
+    const duals = s => { const o = []; s.doc.forEach(n => o.push(n.textContent + (n.attrs.dual ? '^' : ''))); return o.join(' | '); };
+    for (const [off, expect] of [[2, 'AMRA | Da. | DI | NO^ | Ne.'], [0, 'AMRA | Da. |  | DINO^ | Ne.']]) {
+      const doc = convert.toPM({ blocks: [B('character', 'AMRA'), B('dialogue', 'Da.'), B('character', 'DINO', { dual: true }), B('dialogue', 'Ne.')] });
+      let s = EditorState.create({ doc, selection: TextSelection.create(doc, convert.blockStarts(doc)[2] + 1 + off), plugins: [history()] });
+      s = apply(s, flow.enter);
+      assert.strictEqual(duals(s), expect);
+      const right = flow.speechAt(s.doc, 3), left = flow.speechAt(s.doc, 2);
+      assert.ok(right && left && s.doc.child(right.charIndex).attrs.dual && !s.doc.child(left.charIndex).attrs.dual, 'one right column with a plain cue before it');
+      undo(s, tr => { s = s.apply(tr); });
+      assert.strictEqual(duals(s), 'AMRA | Da. | DINO^ | Ne.');
+    }
+  });
+
+  await test('editing: every Backspace / Delete variant ProseMirror binds (⌥⌫ ⌘⌫ ⇧⌫ ⌃H, ⌥⌦ ⌘⌦ ⌃D ⌥D, Ctrl+⌫ / Ctrl+Del) is guarded against hidden summaries', () => {
+    const S = require('../src/renderer/src/summaries');
+    const { pcBaseKeymap, macBaseKeymap } = require('prosemirror-commands');
+    for (const [platform, base] of [['darwin', macBaseKeymap], ['win32', pcBaseKeymap]]) {
+      const keys = S.guardKeys(platform);
+      for (const [k, cmd] of Object.entries(base)) {
+        if (cmd === pcBaseKeymap.Backspace) assert.strictEqual(keys[k], S.backspace, platform + ' ' + k);
+        if (cmd === pcBaseKeymap.Delete) assert.strictEqual(keys[k], S.deleteForward, platform + ' ' + k);
+      }
+      for (const k of Object.keys(keys)) assert.ok(k in base, platform + ': ' + k + ' is a ProseMirror binding');
+    }
+    assert.ok(!('Ctrl-d' in S.guardKeys('win32')), 'Ctrl+D stays dual dialogue on Windows');
+    assert.match(read('src/renderer/src/app.js'), /\.\.\.summariesMod\.guardKeys\(PLATFORM\)/);
+  });
+
   await test('flow: ⌘D makes the current speech the right side of a dual dialogue (and back); ⌘1…⌘7 change the element', () => {
     let s = stateOf([B('character', 'ANA'), B('dialogue', 'Da.'), B('character', 'DINO'), B('dialogue', 'Ne.')], 3);
     s = apply(s, flow.toggleDual);
@@ -683,7 +800,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(pkg.license, 'GPL-3.0-only');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
     assert.strictEqual(pkg.productName, 'Skripta');
-    assert.strictEqual(pkg.version, '1.0.3');
+    assert.strictEqual(pkg.version, '1.0.4');
     assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
     for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);
@@ -797,6 +914,21 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(read('src/main/smoke.js'), /generated\/support-smoke/);
   });
 
+  // ------------------------------------------------------------------ Microsoft Store package (shared store-win.js)
+  await test('store: npm run store:win builds the Store package via the shared store-win.js (self-test: identity, version, file types, assets)', () => {
+    const script = path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-win.js');
+    if (!fs.existsSync(script)) return;
+    assert.match(execFileSync(process.execPath, [script, '--self-test'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), /store self-test: \d+ passed/);
+    const pj = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.strictEqual(pj.scripts['store:win'], 'node scripts/build.js --win --store');
+    const build = fs.readFileSync(path.join(root, 'scripts', 'build.js'), 'utf8');
+    assert.ok(build.includes("const store = process.argv.includes('--store') ? storeWin().preflight({ root, pkg }) : null;"), 'identity checked before packaging');
+    assert.ok(build.includes("if (store) { await storeWin().build({ root, pkg, appDir: dir, pre: store }); return; }"));
+    // the same "Open with" types as the setup.exe
+    const types = require(script).fileTypesFromNsh(path.join(root, 'scripts', 'installer-win.nsh'), 'Skripta').map(t => t.ext);
+    assert.ok(types.length > 0);
+  });
+
   // ------------------------------------------------------------------ in-app updater (shared update module)
   await test('update: shared self-test (versions, parsing, allow-lists, schedule, prompt policy, state machine, Windows download, stub)', () => {
     const script = path.join(root, '..', 'dokumenti-ui', 'update', 'test.js');
@@ -883,7 +1015,12 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(html, /id="tab-help" data-group="help" aria-controls="options" aria-selected="false" tabindex="-1"/);
     assert.ok(!/data-cmd="report"|tip-report/.test(html), 'no report button in the tab row');
     const app = read('src/renderer/src/app.js');
-    assert.match(app, /GROUPS\.help = helpCard\.HELP_CLUSTERS\.map\(items => cluster\(\.\.\.items\.map\(makeLabelButton\)\)\);/);
+    assert.match(app, /GROUPS\.help = helpCard\.helpClusters\(\{ updatesInApp: api\.updatesInApp !== false \}\)\.map\(items => cluster\(\.\.\.items\.map\(makeLabelButton\)\)\);/);
+    // a Microsoft Store copy (preload updatesInApp false): no "Check for updates…"; otherwise all four
+    const { helpClusters } = require('../src/renderer/src/help-card');
+    assert.deepStrictEqual(helpClusters().map(c => c.map(i => i.id)), HELP_CLUSTERS.map(c => c.map(i => i.id)));
+    assert.deepStrictEqual(helpClusters({ updatesInApp: false }).map(c => c.map(i => i.id)), [['btn-help-report', 'btn-help-feature'], ['btn-help-about']]);
+    assert.match(read('src/main/preload.js'), /updatesInApp: ipcRenderer\.sendSync\('update:in-app'\),/);
     assert.match(app, /b\.className = 'dk-labelbtn';/);
     const main = read('src/main/main.js');
     assert.match(main, /handle\('help:about', \(\) => \{ about\.open\(\); return true; \}\);/);
@@ -1047,7 +1184,8 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(main, /const body = format === 'fdx' \? payload\.fdx : fountain\.applyFrame\(payload\.fountain, style\.frame\);\n  const text = textfile\.encode\(body, style\);/);
     assert.match(read('src/main/open-file.js'), /fountain\.frame\(text\)/);
     assert.match(main, /if \(SAVE_ALL && process\.platform !== 'darwin'\)/);
-    assert.match(main, /if \(process\.platform === 'win32'\) app\.setAppUserModelId/);
+    // not in a Microsoft Store copy (the package gives the identity there; shared update-core isStoreCopy)
+    assert.match(main, /if \(process\.platform === 'win32' && !require\('\.\/generated\/update-core'\)\.isStoreCopy\(\)\) app\.setAppUserModelId\(require\('\.\.\/\.\.\/package\.json'\)\.bundleId\);/);
     assert.match(main, /if \(process\.platform === 'darwin'\) \{\s*doc\.win\.setDocumentEdited/);
     const build = read('scripts/build.js');
     assert.match(build, /if \(process\.platform !== 'darwin'\) throw new Error\('the macOS build, --release and --install need macOS/);

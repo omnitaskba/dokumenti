@@ -1,10 +1,13 @@
 'use strict';
 // Packages Tabele.app for darwin-arm64 and ad-hoc signs it.
-// Usage: node scripts/build.js [--install] | --release [--skip-notarize] [--dry-run] [--universal] | --win [--installer]
+// Usage: node scripts/build.js [--install] | --release [--skip-notarize] [--dry-run] [--universal] | --win [--installer | --store [--dry-run]]
 //   --win (npm run build:win): UNSIGNED Windows x64 build, cross-packaged from macOS (or built on Windows):
 //   dist/Tabele-win32-x64/ and the portable dist/Tabele-<version>-win-x64.zip (see packageWin below).
 //   --win --installer (npm run installer:win): also the per-user NSIS installer dist/Tabele-<version>-win-x64-setup.exe
 //   (scripts/installer-win.js).
+//   --win --store (npm run store:win): the Microsoft Store package dist/Tabele-<version>-win-x64-store.appx (UNSIGNED, the
+//   Store signs it; Windows only; `-- --dry-run` checks the identity values anywhere), via
+//   ../dokumenti-ui/scripts/store-win.js. See ../dokumenti-ui/docs/RELEASING.md "Microsoft Store".
 //   --release (npm run release): Developer ID signature + hardened runtime, signed DMG, notarised and stapled,
 //   via ../dokumenti-ui/scripts/release.js (see the README). No ad-hoc signature, never installs.
 //   --install copies the build to /Applications/Tabele.app. If Tabele is running it is first asked to
@@ -36,6 +39,7 @@ const docTypes = [
 const pkg = require('../package.json');
 const release = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'));
 const notices = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'notices.js'));
+const storeWin = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-win.js'));
 
 // arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release,
 // which refuses licences that block one (scripts/licence-review.json).
@@ -143,7 +147,12 @@ function zipDir(dir, zipFile, top) {
 
 (async () => {
   if (process.argv.includes('--win')) {
+    // --store (npm run store:win): the identity values and version are checked before anything is packaged
+    const store = process.argv.includes('--store') ? storeWin().preflight({ root, pkg }) : null;
+    if (store && process.argv.includes('--dry-run')) { storeWin().dryRun({ root, pkg, pre: store }); return; }
+    if (store && process.platform !== 'win32') throw new Error('the Store package (AppX) can only be built on Windows 10 or 11; here use npm run store:win -- --dry-run');
     const dir = await packageWin();
+    if (store) { await storeWin().build({ root, pkg, appDir: dir, pre: store }); return; }
     const zip = await zipDir(dir, winZip(), 'Tabele');
     console.log(`portable zip ${zip} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB): unzip, run Tabele\\Tabele.exe`);
     if (process.argv.includes('--installer')) await require('./installer-win').build({ root, pkg, appDir: dir });

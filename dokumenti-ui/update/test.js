@@ -482,7 +482,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
         quit: () => { log.push('quit'); quitHandlers.splice(0).forEach(f => f()); } },
       autoUpdater: { on() {}, setFeedURL() {}, checkForUpdates() {}, quitAndInstall() { log.push('quitAndInstall'); } },
       BrowserWindow: FakeBrowserWindow,
-      ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } },
+      ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; }, on: (ch, fn) => { handlers[ch] = fn; } },
       shell: { openExternal() {} },
       screen: fakeScreen(),
     };
@@ -644,6 +644,82 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       const q = new URL(url).searchParams;
       assert.ok([...q.keys()].every(k => ['version', 'platform', 'arch', 'lang', 'first', 'daily'].includes(k)), url);
       assert.ok(['first', 'daily'].every(k => !q.has(k) || q.get(k) === '1'), url);
+    }
+  });
+
+  await test('store: isStoreCopy only for process.windowsStore === true on Windows', () => {
+    assert.strictEqual(core.isStoreCopy({ platform: 'win32', windowsStore: true }), true);
+    for (const p of [{ platform: 'win32' }, { platform: 'win32', windowsStore: false }, { platform: 'win32', windowsStore: 'true' },
+      { platform: 'win32', windowsStore: 1 }, { platform: 'darwin', windowsStore: true }, { platform: 'darwin', mas: true }, {}, null, undefined]) {
+      assert.strictEqual(core.isStoreCopy(p), false, JSON.stringify(p));
+    }
+    // this test run itself (plain Node on the Mac or Windows): never a Store copy
+    assert.strictEqual(core.isStoreCopy(), false);
+  });
+
+  await test('update-main: a Store copy has no updater (no request, no count flags, no window, no menu item, nothing after launch)', async () => {
+    const h = loadMain();
+    let store = { auto: true, skipped: null, prompted: null, counted: { first: false, day: null },
+      pending: { from: '1.0.1', to: '1.0.2', at: Date.parse('2026-12-02T10:00:00Z') } };
+    const before = JSON.stringify(store);
+    const urls = [];
+    h.srv.request = async (method, url) => { urls.push(url); return { status: 200, json: { ok: true, update: false, latest: '1.0.1' } }; };
+    let cleaned = 0;
+    h.wi.cleanupDownloads = () => { cleaned++; return []; };
+    const timers = [];
+    const origSetTimeout = global.setTimeout;
+    global.setTimeout = (fn, ms) => { timers.push(ms); return { unref() {} }; };
+    let u;
+    try {
+      u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', proc: { platform: 'win32', windowsStore: true },
+        env: { DOKUMENTI_SERVER: '' }, clock: () => Date.parse('2026-12-02T11:00:00Z'),
+        settings: { get: () => store, set: s => { store = s; } }, saveAll: async () => ({ errors: [] }) });
+      h.setFocused(h.docWin);
+      assert.strictEqual(u.store, true);
+      assert.strictEqual(u.menuItem(), null);
+      u.afterLaunch(() => h.docWin);
+    } finally { global.setTimeout = origSetTimeout; }
+    assert.deepStrictEqual(timers, [], 'no first check, no cleanup timer');
+    assert.strictEqual(u.scheduler.active(), false, 'the schedule never starts');
+    assert.deepStrictEqual(await u.autoCheck(), { shown: false, reason: 'store' });
+    await u.checkNow(h.docWin);
+    assert.strictEqual(await u.install(), false);
+    assert.strictEqual(u.reportInstallOutcome(), 'none', 'no "update was not installed" check');
+    assert.deepStrictEqual(u.cleanupDownloads(), []);
+    // the renderer's channels: Check Now does nothing, the switch changes nothing, Settings learns it is a Store copy
+    assert.strictEqual(await h.handlers['update:check-now']({ sender: {} }), false);
+    const info = h.handlers['update:settings:get']();
+    assert.strictEqual(info.store, true);
+    h.handlers['update:settings:set']({}, false);
+    const ev = {};
+    h.handlers['update:in-app'](ev);
+    assert.strictEqual(ev.returnValue, false);
+    assert.deepStrictEqual(urls, [], 'no request at all');
+    assert.strictEqual(cleaned, 0, 'no cleanup of installer downloads');
+    assert.strictEqual(u.windows.update, null, 'no update window');
+    assert.strictEqual(h.all.length, 0);
+    assert.strictEqual(JSON.stringify(store), before, 'settings untouched (no count flags, pending kept as is)');
+  });
+
+  await test('update-main: outside the Store (Mac, setup.exe, zip) the updater is as before', async () => {
+    for (const proc of [{ platform: 'darwin' }, { platform: 'win32' }, { platform: 'win32', windowsStore: false }]) {
+      const h = loadMain();
+      let store = null;
+      const urls = [];
+      h.srv.request = async (method, url) => { urls.push(url); return { status: 200, json: { ok: true, update: false, latest: '1.0.1' } }; };
+      const u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: proc.platform, proc, env: { DOKUMENTI_SERVER: '' },
+        settings: { get: () => store, set: s => { store = s; } }, saveAll: async () => ({ errors: [] }) });
+      h.setFocused(h.docWin);
+      assert.strictEqual(u.store, false);
+      assert.strictEqual(u.menuItem().id, 'checkForUpdates');
+      assert.strictEqual(h.handlers['update:settings:get']().store, false);
+      const ev = {};
+      h.handlers['update:in-app'](ev);
+      assert.strictEqual(ev.returnValue, true);
+      await u.checkNow(h.docWin);
+      assert.strictEqual(urls.length, 1, JSON.stringify(proc));
+      assert.ok(u.windows.update, 'the window shows the result');
+      u.windows.update.close();
     }
   });
 
@@ -853,6 +929,25 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       assert.match(block, /SendMessage \$R8 \$\{WM_SETTEXT\} 0 "STR:\$\(installing\)"\n/);
       assert.ok(block.indexOf('!ifndef BUILD_UNINSTALLER') > 0, app + ': the banner is touched only by the installer');
       assert.match(block, /!insertmacro _CHECK_APP_RUNNING\n!macroend\n$/, app + ': electron-builder\'s own check (with its messages) runs after the wait');
+      // a renamed app (Slova, formerly Tekst) defines DOKUMENTI_LEGACY_EXE before the block: the same clock-bounded
+      // wait also counts the old exe (tasklist, current user, exact name), and afterwards a still running old exe is
+      // asked to be closed (Retry / Cancel) before electron-builder's check; installer only, not the uninstaller
+      const legacy = block.slice(block.indexOf('    !ifdef DOKUMENTI_LEGACY_EXE\n'), block.indexOf('    System::Call \'kernel32::GetTickCount() i .R7\''));
+      assert.match(legacy, /^    !ifdef DOKUMENTI_LEGACY_EXE\n    !ifndef BUILD_UNINSTALLER\n      \$\{If\} \$R0 != 0\n        nsExec::Exec \$\{DOKUMENTI_FIND_LEGACY\}\n        Pop \$R0\n/, app + ': the wait loop checks the old exe');
+      assert.ok(block.indexOf('dokumentiWaitForApp:') < block.indexOf('nsExec::Exec ${DOKUMENTI_FIND_LEGACY}') &&
+        block.indexOf('nsExec::Exec ${DOKUMENTI_FIND_LEGACY}') < block.indexOf('Goto dokumentiWaitForApp'), app + ': inside the same wait loop');
+      assert.ok(block.includes('!define DOKUMENTI_FIND_LEGACY `"$CmdPath" /C tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${DOKUMENTI_LEGACY_EXE}" /FO CSV /NH | "$SYSDIR\\findstr.exe" /B /I /C:"\\"${DOKUMENTI_LEGACY_EXE}\\""`'), app + ': tasklist like electron-builder\'s per-user FIND_PROCESS');
+      assert.ok(block.includes('!searchreplace DOKUMENTI_LEGACY_NAME "${DOKUMENTI_LEGACY_EXE}" ".exe" ""'));
+      assert.match(block, /dokumentiCheckLegacy:\n      nsExec::Exec \$\{DOKUMENTI_FIND_LEGACY\}\n      Pop \$R0\n      \$\{If\} \$R0 == 0\n        MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION `\$\{DOKUMENTI_LEGACY_NAME\} is still running\.[^`]*` \/SD IDCANCEL IDRETRY dokumentiCheckLegacy\n        Quit\n/);
+      assert.ok(block.indexOf('dokumentiCheckLegacy:') < block.indexOf('!insertmacro _CHECK_APP_RUNNING'));
+      for (const at of [block.indexOf('nsExec::Exec ${DOKUMENTI_FIND_LEGACY}'), block.indexOf('dokumentiCheckLegacy:')]) {
+        const before = block.slice(0, at);
+        assert.ok(before.lastIndexOf('!ifndef BUILD_UNINSTALLER') > before.lastIndexOf('!endif'), app + ': legacy check only in the installer');
+      }
+      // only Slova (tekst/) defines it, above the shared block
+      const head = nsh.slice(0, i).split('\n').filter(l => !l.trim().startsWith(';')).join('\n');
+      if (app === 'tekst') assert.match(head, /^!define DOKUMENTI_LEGACY_EXE "Tekst\.exe"$/m);
+      else assert.ok(!head.includes('DOKUMENTI_LEGACY_EXE'), app + ': no legacy exe');
       blocks.push(block);
       // the electron-builder template this relies on (when installed)
       const tpl = path.join(root, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'include', 'allowOnlyOneInstallerInstance.nsh');
@@ -988,6 +1083,57 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       await stub.close();
       assert.deepStrictEqual(await ask(), { ok: false, reason: 'network' });
     } finally { await stub.close(); }
+  });
+
+  await test('stub for upgrade tests: assetBase / tag / zipUrl / exeUrl, local files, the command (renamed app: Slova, key tekst)', async () => {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, 'stubfiles-'));
+    const zip = path.join(dir, 'Slova-1.1.0-universal.zip'), exeFile = path.join(dir, 'Slova-1.1.0-win-x64-setup.exe');
+    fs.writeFileSync(zip, Buffer.from('PK fake update zip ' + 'z'.repeat(3000)));
+    fs.writeFileSync(exeFile, Buffer.from('MZ fake setup ' + 'e'.repeat(4000)));
+    const exeUrl = 'https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.0-test1/Slova-1.1.0-win-x64-setup.exe';
+    const stub = await stubServer.start({ latest: '1.1.0', assetBase: 'Slova', tag: 'slova-v', exeUrl, sha256: 'cd'.repeat(32), size: 4014, files: [zip] });
+    try {
+      stub.zipUrl = stub.fileUrl('Slova-1.1.0-universal.zip');
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const ask = async (platform, arch) => core.parseResponse(
+        await server.request('GET', core.checkUrl({ app: 'tekst', version: '1.0.6', platform, arch }, env), undefined, { timeoutMs: 5000 }),
+        { app: 'tekst', current: '1.0.6', platform }, env);
+      const mac = await ask('darwin', 'arm64');
+      assert.strictEqual(mac.download, 'https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.0/Slova-1.1.0-universal.dmg');
+      assert.strictEqual(mac.page, 'https://github.com/omnitaskba/dokumenti/releases/tag/slova-v1.1.0');
+      assert.ok(core.isAllowedFeed(mac.auto.feed, 'tekst', env), 'the old key tekst: feed /api/updates/tekst/squirrel');
+      const feed = await server.request('GET', mac.auto.feed, undefined, { timeoutMs: 5000 });
+      assert.strictEqual(feed.json.url, stub.base + '/files/Slova-1.1.0-universal.zip');
+      const got = await fetch(feed.json.url);
+      assert.strictEqual(got.status, 200);
+      assert.strictEqual(got.headers.get('content-type'), 'application/zip');
+      assert.ok(Buffer.from(await got.arrayBuffer()).equals(fs.readFileSync(zip)), 'the zip, byte for byte');
+      const head = await fetch(feed.json.url, { method: 'HEAD' });
+      assert.strictEqual(head.headers.get('content-length'), String(fs.statSync(zip).size));
+      for (const bad of ['/files/nope.zip', '/files/..%2f..%2fetc%2fpasswd', '/files/%E0%A4%A', '/files/']) assert.strictEqual((await fetch(stub.base + bad)).status, 404, bad);
+      const w = await ask('win32', 'x64');
+      assert.deepStrictEqual(w.auto, { kind: 'installer', url: exeUrl, sha256: 'cd'.repeat(32), size: 4014 }, 'a prerelease asset passes the app\'s release-URL check');
+      assert.strictEqual(w.download, exeUrl);
+      // without the options: the app's own names (unchanged behaviour)
+      stub.assetBase = stub.tag = stub.zipUrl = stub.exeUrl = null;
+      assert.match((await ask('win32', 'x64')).auto.url, /\/download\/tekst-v1\.1\.0\/Tekst-1\.1\.0-win-x64-setup\.exe$/);
+      assert.match((await server.request('GET', (await ask('darwin', 'arm64')).auto.feed, undefined, { timeoutMs: 5000 })).json.url, /\/download\/tekst-v1\.1\.0\/Tekst-1\.1\.0-universal\.zip$/);
+    } finally { await stub.close(); }
+    // the command: --exe computes sha256 and size of the uploaded setup.exe; --zip serves the zip as the feed url
+    const log = console.log;
+    console.log = () => {};
+    let cli;
+    try {
+      cli = await stubServer.main(['--latest', '1.1.0', '--port', '0', '--asset-base', 'Slova', '--tag', 'slova-v', '--zip', zip, '--exe', exeFile, '--exe-url', exeUrl]);
+    } finally { console.log = log; }
+    try {
+      cli.logRequests = false;
+      assert.strictEqual(cli.sha256, require('crypto').createHash('sha256').update(fs.readFileSync(exeFile)).digest('hex'));
+      assert.strictEqual(cli.size, fs.statSync(exeFile).size);
+      assert.strictEqual(cli.zipUrl, cli.base + '/files/Slova-1.1.0-universal.zip');
+      assert.strictEqual((await fetch(cli.fileUrl('Slova-1.1.0-win-x64-setup.exe'))).status, 200);
+    } finally { await cli.close(); }
+    await assert.rejects(stubServer.main(['--port', '0']), /--latest x\.y\.z is required/);
   });
 
   fs.rmSync(tmpRoot, { recursive: true, force: true });

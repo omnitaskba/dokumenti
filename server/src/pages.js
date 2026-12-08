@@ -38,6 +38,7 @@ const T = {
     lead: 'Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo. In English and Bosnian, open source.',
     tabele: 'Opens, edits and saves Excel spreadsheets (.xlsx). Imports .xls, .csv and .tsv.',
     tekst: 'Opens, edits and saves Word documents (.docx). Imports .doc.',
+    tekstFormer: '(formerly Tekst)',
     prezentacije: 'Presentations. In development.',
     skripta: 'Writes screenplays in the standard layout. Opens and saves Fountain files, imports and exports Final Draft (.fdx).',
     download: (a) => `Download ${a}`,
@@ -58,6 +59,7 @@ const T = {
     lead: 'Besplatne aplikacije za svakodnevne kancelarijske datoteke, od OMNITASK d.o.o. Sarajevo. Na bosanskom i engleskom jeziku, otvorenog koda.',
     tabele: 'Otvara, uređuje i sprema Excel tabele (.xlsx). Uvozi .xls, .csv i .tsv.',
     tekst: 'Otvara, uređuje i sprema Word dokumente (.docx). Uvozi .doc.',
+    tekstFormer: '(ranije Tekst)',
     prezentacije: 'Prezentacije. U izradi.',
     skripta: 'Piše scenarije u standardnom formatu. Otvara i sprema Fountain datoteke, uvozi i izvozi Final Draft (.fdx).',
     download: (a) => `Preuzmi ${a}`,
@@ -86,7 +88,9 @@ function footer(lang) {
 
 const APPS = [
   { id: 'tabele', name: 'Tabele', available: true },
-  { id: 'tekst', name: 'Tekst', available: true },
+  // Slova (formerly Tekst): the id stays "tekst" (update feed key, CSS .app-tekst); releases tagged slova-v… and
+  // tekst-v… are one list (updates.js TAG_ALIASES), so the buttons show Tekst 1.0.6 until the first Slova release.
+  { id: 'tekst', name: 'Slova', available: true },
   { id: 'prezentacije', name: 'Prezentacije', available: false },
   { id: 'skripta', name: 'Skripta', available: true },
 ];
@@ -111,7 +115,7 @@ export function renderLanding(lang, downloads = {}) {
 ${APPS.map(
   (a) => html`<article class="card app app-${a.id}">
   <h2><span class="dot" aria-hidden="true"></span>${a.name}</h2>
-  <p>${t[a.id]}</p>
+  <p>${t[a.id]}${t[a.id + 'Former'] ? html` <span class="muted">${t[a.id + 'Former']}</span>` : ''}</p>
   ${a.available ? downloadButtons(t, a, downloads[a.id]) : html`<span class="button disabled" aria-disabled="true">${t.soon}</span>`}
 </article>`,
 )}

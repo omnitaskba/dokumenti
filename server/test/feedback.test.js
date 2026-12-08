@@ -40,16 +40,20 @@ test('valid feedback creates the right GitHub issue', async () => {
   } finally { await s.close(); }
 });
 
-test('labels and display names for tekst/request, GITHUB_REPO override', async () => {
+test('labels and display names for tekst/request (shown as Slova, label stays tekst), GITHUB_REPO override', async () => {
   const gh = githubMock();
   const s = await start({ fetch: gh, env: { GITHUB_REPO: 'someone/else' } });
   try {
     const r = await s.post('/api/feedback', { ...valid(), app: 'tekst', type: 'request', locale: 'bs' });
     assert.equal(r.status, 200);
     assert.equal(gh.calls[0].url, 'https://api.github.com/repos/someone/else/issues');
-    assert.equal(gh.calls[0].body.title, '[Tekst] Crash on save');
+    assert.equal(gh.calls[0].body.title, '[Slova] Crash on save');
     assert.deepEqual(gh.calls[0].body.labels, ['request', 'tekst', 'from-app']);
     assert.match(gh.calls[0].body.body, /Bosanski/);
+    assert.match(gh.calls[0].body.body, /\*\*App:\*\* Slova {2}\n/);
+    assert.doesNotMatch(JSON.stringify(gh.calls[0].body), /Tekst/);
+    // "slova" is a display name, not an app key
+    assert.equal((await s.post('/api/feedback', { ...valid(), app: 'slova' })).status, 400);
   } finally { await s.close(); }
 });
 

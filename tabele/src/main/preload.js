@@ -13,4 +13,7 @@ contextBridge.exposeInMainWorld('tabele', {
   i18n: ipcRenderer.sendSync('i18n:sync'),
   // 'darwin' | 'win32' | 'linux': shortcut labels in tooltips (src/core/shortcuts.js)
   platform: process.platform,
+  // false only in a Microsoft Store copy, which the Store updates: the Help tab then has no "Check for updates…"
+  // (answered by the shared updater, update-main.js 'update:in-app'; the decision is update-core.js isStoreCopy)
+  updatesInApp: ipcRenderer.sendSync('update:in-app'),
 });

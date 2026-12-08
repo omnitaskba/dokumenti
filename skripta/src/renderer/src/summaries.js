@@ -200,4 +200,19 @@ function arrow(dir) {
   };
 }
 
-module.exports = { HIDDEN, hiddenRuns, arrow, guardPlugin, guardTransactions, backspace, deleteForward, summaryRanges, summariesPlugin, sceneSummaries, sceneBlockIndex, setSummaryTr };
+// Every key ProseMirror's baseKeymap binds to joinBackward / joinForward (prosemirror-commands pcBaseKeymap and,
+// on macOS, macBaseKeymap) gets the guard, not only plain Backspace / Delete: ⌥⌫, ⌘⌫, ⇧⌫ and ⌃H would otherwise
+// join the element after a scene heading into its hidden summary (the text vanished from the page), and ⌥⌦,
+// ⌘⌦, ⌃D, ⌥D, ⌃⌥⌫ would pull the hidden summary into the heading. Away from hidden elements both guards return
+// false and the default applies (word and line deletion stay native).
+function guardKeys(platform) {
+  const back = ['Backspace', 'Mod-Backspace', 'Shift-Backspace'];
+  const fwd = ['Delete', 'Mod-Delete'];
+  if (platform === 'darwin') { back.push('Alt-Backspace', 'Ctrl-h'); fwd.push('Alt-Delete', 'Ctrl-d', 'Alt-d', 'Ctrl-Alt-Backspace'); }
+  const keys = {};
+  for (const k of back) keys[k] = backspace;
+  for (const k of fwd) keys[k] = deleteForward;
+  return keys;
+}
+
+module.exports = { HIDDEN, guardKeys, hiddenRuns, arrow, guardPlugin, guardTransactions, backspace, deleteForward, summaryRanges, summariesPlugin, sceneSummaries, sceneBlockIndex, setSummaryTr };

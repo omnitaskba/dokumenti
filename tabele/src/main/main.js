@@ -20,7 +20,9 @@ t.lang = () => i18n.language();
 app.setName('Tabele');
 const IS_MAC = process.platform === 'darwin';
 // Windows: taskbar grouping / jump list identity; the installer's Start-menu shortcut uses the same id
-if (process.platform === 'win32') app.setAppUserModelId(require('../../package.json').bundleId);
+// Not in a Microsoft Store copy: there Windows gives the app its identity from the package (an own id would split it
+// from its Start-menu entry and taskbar pin).
+if (process.platform === 'win32' && !require('./generated/update-core').isStoreCopy()) app.setAppUserModelId(require('../../package.json').bundleId);
 
 const OPENABLE = ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'];
 const SMOKE = process.argv.includes('--smoke-test');

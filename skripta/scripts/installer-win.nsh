@@ -76,9 +76,19 @@
 ; If the app is still running after that, electron-builder's check takes over as usual: it asks to close the app
 ; (OK / Cancel), ends it, and if that fails asks to close it by hand (Retry / Cancel). Cancel leaves the old version
 ; installed; the app says so on its next start (update-core.js installOutcome). The installer has no Bosnian strings
-; (electron-builder's messages.yml has no bs), so the wait text is English. Shared by Tabele, Tekst and Skripta: keep
-; this block identical in their scripts/installer-win.nsh.
+; (electron-builder's messages.yml has no bs), so the wait text is English.
+; An app that was renamed (Slova, formerly Tekst) defines DOKUMENTI_LEGACY_EXE (the old exe name) before this block: the
+; old exe runs from the old folder under the old name, so electron-builder's check (processes under the new $INSTDIR,
+; or tasklist for the new exe name) cannot see it. The same wait then also counts the old exe as running (tasklist,
+; current user, exact name: works with and without PowerShell), and if it is still running after the wait the
+; installer asks to close it (Retry / Cancel; a silent install quits) instead of letting the old uninstaller end it
+; with unsaved work. Installer only: the uninstaller removes the new app and has nothing to do with the old exe.
+; Shared by Tabele, Slova (tekst/) and Skripta: keep this block identical in their scripts/installer-win.nsh.
 !include "getProcessInfo.nsh"
+!ifdef DOKUMENTI_LEGACY_EXE
+  !searchreplace DOKUMENTI_LEGACY_NAME "${DOKUMENTI_LEGACY_EXE}" ".exe" ""
+  !define DOKUMENTI_FIND_LEGACY `"$CmdPath" /C tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${DOKUMENTI_LEGACY_EXE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${DOKUMENTI_LEGACY_EXE}\""`
+!endif
 Var pid ; electron-builder declares it only without customCheckAppRunning; _CHECK_APP_RUNNING needs it
 !macro customCheckAppRunning
   Push $R7 ; elapsed ms
@@ -89,6 +99,14 @@ Var pid ; electron-builder declares it only without customCheckAppRunning; _CHEC
   !insertmacro IS_POWERSHELL_AVAILABLE
   dokumentiWaitForApp:
     !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+    !ifdef DOKUMENTI_LEGACY_EXE
+    !ifndef BUILD_UNINSTALLER
+      ${If} $R0 != 0
+        nsExec::Exec ${DOKUMENTI_FIND_LEGACY}
+        Pop $R0
+      ${EndIf}
+    !endif
+    !endif
     System::Call 'kernel32::GetTickCount() i .R7'
     IntOp $R7 $R7 - $R9
     ${If} $R0 == 0
@@ -117,6 +135,17 @@ Var pid ; electron-builder declares it only without customCheckAppRunning; _CHEC
     ${AndIf} $R8 != 0
       SendMessage $R8 ${WM_SETTEXT} 0 "STR:$(installing)"
     ${EndIf}
+  !endif
+  !endif
+  !ifdef DOKUMENTI_LEGACY_EXE
+  !ifndef BUILD_UNINSTALLER
+    dokumentiCheckLegacy:
+      nsExec::Exec ${DOKUMENTI_FIND_LEGACY}
+      Pop $R0
+      ${If} $R0 == 0
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION `${DOKUMENTI_LEGACY_NAME} is still running.$\r$\nSave your work and close ${DOKUMENTI_LEGACY_NAME}, then click Retry.` /SD IDCANCEL IDRETRY dokumentiCheckLegacy
+        Quit
+      ${EndIf}
   !endif
   !endif
   Pop $R9

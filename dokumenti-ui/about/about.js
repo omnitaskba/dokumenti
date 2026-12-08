@@ -18,7 +18,8 @@
     root.innerHTML = `<div class="about">
       <div class="about__mark" aria-hidden="true">${esc(i.name.slice(0, 1))}</div>
       <h1 id="about-name">${esc(i.name)}</h1>
-      <p id="about-version" class="muted">${esc(i.s.version)}</p>
+      <p id="about-version" class="muted">${esc(i.s.version)}</p>${i.s.installSource ? `
+      <p id="about-install-source" class="muted">${esc(i.s.installSource)}</p>` : ''}
       <div class="dk-panel about__card">
         <p id="about-copyright">${esc(i.copyright)}</p>
         <p id="about-licence">${esc(i.s.licence)}</p>

@@ -11,11 +11,11 @@ const pathFor = platform => (platform === 'win32' ? path.win32 : path.posix);
 const extOf = (file, platform = process.platform) => pathFor(platform).extname(String(file || '')).slice(1).toLowerCase();
 
 /**
- * Which formats Tekst opens on a platform.
+ * Which formats Slova opens on a platform.
  *   docx:      opened directly
  *   converted: .doc/.rtf/.odt, converted to .docx with macOS `textutil` on open (macOS only)
  *   refused:   recognised but not opened, with a clear message (Windows: there is no textutil; owner's decision
- *              "drop .doc": Tekst for Windows opens .docx files only)
+ *              "drop .doc": Slova for Windows opens .docx files only)
  */
 function formats(platform) {
   const mac = isMac(platform);
@@ -48,7 +48,7 @@ const VALUE_FLAGS = ['--result', '--smoke-out'];
  * Chromium's `--allow-file-access-from-files`, …), the values of `--result` / `--smoke-out`, anything that is not an
  * existing file (`.` of `electron .`, a folder) and files of other types are skipped. The refused formats (Windows:
  * .doc/.rtf/.odt) ARE returned, so the app can say why it does not open them. On Windows this is how a file reaches
- * the app at all: Explorer's "Open with" / a double-click starts `Tekst.exe "C:\path\file.docx"` (macOS uses the
+ * the app at all: Explorer's "Open with" / a double-click starts `Slova.exe "C:\path\file.docx"` (macOS uses the
  * open-file event instead), and a second start forwards its argv to the running instance (second-instance).
  *   isFile(absPath) -> boolean (fs.statSync(p).isFile() in the app; injected for tests)
  */
@@ -86,10 +86,10 @@ const menuLabel = (label, platform) => (isMac(platform) || typeof label !== 'str
 /**
  * The document window's native title. macOS: "Report.docx", "Report.docx — Edited" (the close button's dot and the
  * proxy icon come from setDocumentEdited / setRepresentedFilename). Windows/Linux convention (Notepad, Paint, the
- * sibling app Tabele): "Report.docx - Tekst", "*Report.docx - Tekst" with unsaved changes.
+ * sibling app Tabele): "Report.docx - Slova", "*Report.docx - Slova" with unsaved changes.
  *   { name (the file name or "Untitled 2"), dirty, editedLabel (t('doc.edited')), appName, platform }
  */
-function windowTitle({ name, dirty, editedLabel, appName = 'Tekst', platform = process.platform }) {
+function windowTitle({ name, dirty, editedLabel, appName = 'Slova', platform = process.platform }) {
   if (isMac(platform)) return name + (dirty ? ' — ' + editedLabel : '');
   return (dirty ? '*' : '') + name + ' - ' + appName;
 }
@@ -122,7 +122,7 @@ function spellCheckerLanguages({ ui, system = [], available = [] }) {
 }
 
 /**
- * Electron's default dictionary download location is Google's CDN. Tekst never contacts the network, so on
+ * Electron's default dictionary download location is Google's CDN. Slova never contacts the network, so on
  * Windows/Linux the download URL points at a closed loopback port: a missing dictionary fails to download at once
  * (nothing leaves the machine; the request, if Electron's webRequest sees it, is also cancelled by blockNetwork) and
  * spelling then simply marks nothing. A dictionary already present in <userData>\Dictionaries is used.

@@ -5,10 +5,12 @@ Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo.
 | App | What it does | Status |
 | --- | --- | --- |
 | **Tabele** | Opens, edits and saves Excel spreadsheets (`.xlsx`; imports `.xls`, `.csv`, `.tsv`) | Available |
-| **Tekst** | Opens, edits and saves Word documents (`.docx`; imports `.doc`) | Available |
+| **Slova** (formerly Tekst) | Opens, edits and saves Word documents (`.docx`; imports `.doc`) | Available |
 | **Skripta** | Writes screenplays in the standard layout; opens and saves Fountain files, imports and exports Final Draft (`.fdx`), exports PDF | Available |
 
 The apps are in English and Bosnian.
+
+Slova was called **Tekst** up to version 1.0.6. Installed copies of Tekst are offered Slova as a normal update.
 
 ## Download and install
 
@@ -18,7 +20,10 @@ Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 
 1. Download the app you want:
    - [Tabele 1.0.6](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.6/Tabele-1.0.6-universal.dmg)
-   - [Tekst 1.0.6](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.6/Tekst-1.0.6-universal.dmg)
+   <!-- RELEASE slova-v1.1.0: replace the next line with
+   - [Slova 1.1.0](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.0/Slova-1.1.0-universal.dmg)
+   -->
+   - [Tekst 1.0.6](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.6/Tekst-1.0.6-universal.dmg) (Slova's previous name)
    - [Skripta 1.0.3](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.3/Skripta-1.0.3-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
@@ -29,7 +34,7 @@ The apps are signed by OMNITASK d.o.o. Sarajevo and notarised by Apple, so macOS
 warning.
 
 To open files with these apps by default: select an `.xlsx` (or `.docx`) file in Finder, press ⌘I, choose Tabele
-(or Tekst) under "Open with" and click "Change All…".
+(or Slova) under "Open with" and click "Change All…".
 
 ### Windows
 
@@ -37,7 +42,10 @@ Requirements: Windows 10 or 11, 64-bit.
 
 1. Download the installer of the app you want:
    - [Tabele 1.0.6](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.6/Tabele-1.0.6-win-x64-setup.exe)
-   - [Tekst 1.0.6](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.6/Tekst-1.0.6-win-x64-setup.exe)
+   <!-- RELEASE slova-v1.1.0: replace the next line with
+   - [Slova 1.1.0](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.0/Slova-1.1.0-win-x64-setup.exe)
+   -->
+   - [Tekst 1.0.6](https://github.com/omnitaskba/dokumenti/releases/download/tekst-v1.0.6/Tekst-1.0.6-win-x64-setup.exe) (Slova's previous name)
    - [Skripta 1.0.3](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.0.3/Skripta-1.0.3-win-x64-setup.exe)
 
    Each release on the [releases page](https://github.com/omnitaskba/dokumenti/releases) also has a portable
@@ -59,8 +67,8 @@ installing. Both warnings are expected. Only continue if you downloaded the file
 Good to know:
 
 - The apps do not make themselves the default app for any file type. To open a file with one, right-click the file
-  and choose **Open with → Tabele** (or Tekst, Skripta).
-- Tekst for Windows opens and saves `.docx` only; it cannot open `.doc` files.
+  and choose **Open with → Tabele** (or Slova, Skripta).
+- Slova for Windows opens and saves `.docx` only; it cannot open `.doc` files.
 - To remove an app: **Settings → Apps → Installed apps → (the app) → Uninstall**. Your settings are kept.
 - If there is no *More info* link or no *Run anyway* button, your organisation's security policy blocks unsigned
   apps; ask your administrator, or wait for the signed version.
@@ -73,9 +81,9 @@ Good to know:
 - Tabele saves `.xlsx`. Files opened from `.xls`, `.csv` or `.tsv` are saved as a new `.xlsx` (a sheet can also be
   saved as `.csv`).
 
-### Tekst: what to know before relying on it
+### Slova: what to know before relying on it
 
-- Tekst saves `.docx`. On macOS a `.doc` file is converted when opened and saved as a new `.docx`.
+- Slova saves `.docx`. On macOS a `.doc` file is converted when opened and saved as a new `.docx`.
 - Complex documents (text boxes, embedded charts, unusual layouts) may look different than in Word. Keep a copy of
   important files until you have checked the result.
 - Page numbers cannot be inserted yet, and dates are inserted as plain text.
@@ -83,7 +91,7 @@ Good to know:
 ## What is in this repository
 
 - `tabele/` — the Tabele app (Electron).
-- `tekst/` — the Tekst app (Electron).
+- `tekst/` — the Slova app, formerly Tekst (Electron; the folder keeps its old name).
 - `skripta/` — the Skripta app (Electron).
 - `server/` — the companion service behind https://dokumenti.omnitask.ba (feedback, opt-in diagnostics, update check).
 - `dokumenti-ui/` — the look shared by all Dokumenti apps: colours and sizes (`tokens.json`), components, the icon
@@ -108,7 +116,7 @@ Signed, notarised release builds are described in `dokumenti-ui/docs/RELEASING.m
 ## Licence
 
 Tabele, Skripta and the shared `dokumenti-ui` package are free software under the
-[GNU General Public License, version 3](LICENSE). Tekst is free software under the
+[GNU General Public License, version 3](LICENSE). Slova is free software under the
 [GNU Affero General Public License, version 3](tekst/LICENSE), because it is built on the AGPL-licensed
 [SuperDoc](https://github.com/superdoc-dev/superdoc) editor (version 1.47.2). Tabele includes HyperFormula (GPL-3.0), ExcelJS (MIT) and
 other open-source components; the full list with licence texts ships inside each app (About ▸ Third-party notices). The icon pack is based on [Lucide](https://lucide.dev) (ISC).

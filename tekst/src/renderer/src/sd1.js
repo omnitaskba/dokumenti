@@ -8,6 +8,8 @@ import { createSuperDocUI } from 'superdoc/ui';
 import JSZip from 'jszip';
 import { BlankDOCX } from 'superdoc';
 import paperLib from '../../shared/paper.js';
+import sectPr from '../../shared/sect-pr.js';
+import textbox from '../../shared/textbox.js';
 
 const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const failed = r => !r || r === false || r.success === false || r.ok === false;
@@ -192,6 +194,39 @@ export async function ensureStylesPart(bytes) {
   }
   return zip.generateAsync({ type: 'uint8array' });
 }
+
+// The saved package with the children of every <w:sectPr> in word/document.xml in the schema's order
+// (../../shared/sect-pr.js: SuperDoc 1.x appends section children it adds at the end). Unchanged bytes when nothing moves.
+export async function orderSectionProperties(bytes) {
+  let zip;
+  try { zip = await JSZip.loadAsync(bytes); } catch (e) { return bytes; }
+  const f = zip.file('word/document.xml');
+  if (!f) return bytes;
+  const xml = await f.async('string');
+  const fixed = sectPr.orderSectPr(xml);
+  if (fixed === xml) return bytes;
+  zip.file('word/document.xml', fixed);
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+// Text boxes (../../shared/textbox.js): SuperDoc 1.x keeps a floating text box as a block of its own, so on open it cuts
+// the paragraph the box is anchored in into two around it, and on save writes the box into a paragraph of its own
+// (an extra empty line in Word). On open, a box's run is moved to its paragraph's start (the paragraph then stays
+// whole); on save, the box's paragraph goes back into the paragraph after it. Unchanged bytes without text boxes.
+async function fixDocumentXml(bytes, fn, compression) {
+  let zip;
+  try { zip = await JSZip.loadAsync(bytes); } catch (e) { return bytes; }
+  const f = zip.file('word/document.xml');
+  if (!f) return bytes;
+  const xml = await f.async('string');
+  if (!xml.includes('txBox="1"')) return bytes;
+  const fixed = fn(xml);
+  if (fixed === xml) return bytes;
+  zip.file('word/document.xml', fixed);
+  return zip.generateAsync({ type: 'uint8array', ...(compression ? { compression: 'DEFLATE' } : {}) });
+}
+export const textBoxesOnOpen = bytes => fixDocumentXml(bytes, textbox.boxRunsFirst, false);
+export const textBoxesOnSave = bytes => fixDocumentXml(bytes, textbox.mergeBoxParagraphs, true);
 
 // A new blank document: SuperDoc's own blank template (its public BlankDOCX export, what it would load
 // with no document) with the page size set to `paper` ('a4' | 'letter', chosen by the main process from

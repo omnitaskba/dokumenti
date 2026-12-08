@@ -32,6 +32,13 @@
 // DOKUMENTI_SERVER points at a local stub. macOS installs through Electron's autoUpdater (Squirrel.Mac), which only works
 // in a packaged app signed with a Developer ID; anything else gets "Download…" only. Windows downloads the setup .exe
 // (sha256 required) and runs it after saving and quitting.
+//
+// Microsoft Store copies (update-core isStoreCopy: process.windowsStore, set by Electron in an MSIX/AppX package) get
+// their updates from the Store, so there the updater is off entirely: menuItem() is null, afterLaunch() starts nothing
+// (no automatic checks, no "update was not installed" message, no cleanup of installer downloads), checkNow() /
+// autoCheck() / install() never send a request or open a window, no count flags are sent or stored, Settings gets
+// { store: true } (update-settings.js then shows no Updates block) and the renderer's synchronous 'update:in-app'
+// answers false (the Help tab then has no "Check for updates…"). opts.proc (tests only) replaces `process` there.
 const electron = require('electron');
 const { app: electronApp, autoUpdater, BrowserWindow, ipcMain, shell } = electron;
 const path = require('path');
@@ -57,6 +64,7 @@ module.exports = function createUpdater(opts) {
   const name = pkg.productName || electronApp.getName();
   const t = (key, vars) => translate(lang(), key, { app: name, ...(vars || {}) });
   const platform = opts.platform || process.platform;
+  const store = core.isStoreCopy(opts.proc || process); // Microsoft Store copy: no in-app updater (see above)
   const current = () => electronApp.getVersion();
   const allowNet = () => server.networkAllowed({ testMode, env });
   const clock = () => (typeof opts.clock === 'function' ? opts.clock() : Date.now()); // injectable for tests
@@ -102,7 +110,7 @@ module.exports = function createUpdater(opts) {
   // ---- the check (automatic or manual). The count flags go only on this request (never on the Squirrel feed) and are
   // marked as sent only after a valid answer; a failed check sends them again next time.
   async function fetchCheck(now = clock()) {
-    if (!allowNet()) return { ok: false, reason: 'unavailable' };
+    if (store || !allowNet()) return { ok: false, reason: 'unavailable' };
     const count = core.countFlags(getState(), now);
     let url;
     try { url = core.checkUrl({ app: appId, version: current(), platform, arch: process.arch, count, lang: lang() }, env); } catch (e) { return { ok: false, reason: 'invalid' }; }
@@ -148,6 +156,7 @@ module.exports = function createUpdater(opts) {
 
   let manualSeq = 0;
   async function checkNow(anchor) {
+    if (store) return state;
     const at = anchorFor(anchor);
     if (busy) { openWindow(true, at); return state; }
     const seq = ++manualSeq;
@@ -163,6 +172,7 @@ module.exports = function createUpdater(opts) {
   // An automatic check: silent unless there is an update the user has not skipped or seen today.
   let autoRunning = false;
   async function autoCheck({ now = clock() } = {}) {
+    if (store) return { shown: false, reason: 'store' };
     if (!getState().auto || !allowNet() || autoRunning || busy) return { shown: false, reason: 'off' };
     autoRunning = true;
     try {
@@ -181,7 +191,7 @@ module.exports = function createUpdater(opts) {
 
   // ---- install
   async function install() {
-    if (busy || state.view !== 'available' || !state.canAuto) return false;
+    if (store || busy || state.view !== 'available' || !state.canAuto) return false;
     if (testMode) { opened.push('install:' + state.latest); return true; } // never installs in a test run
     const st = state;
     dispatch({ type: 'install' });
@@ -327,20 +337,25 @@ module.exports = function createUpdater(opts) {
   ipcMain.handle('update:action', guard((_e, a) => action(String(a))));
   // from the app's Settings window
   ipcMain.handle('update:settings:get', () => settingsInfo());
-  ipcMain.handle('update:settings:set', (_e, on) => { setState({ auto: !!on }); return settingsInfo(); });
+  ipcMain.handle('update:settings:set', (_e, on) => { if (!store) setState({ auto: !!on }); return settingsInfo(); });
   // over the Settings window that asked (or its parent document window)
   ipcMain.handle('update:check-now', e => {
+    if (store) return false;
     const w = BrowserWindow.fromWebContents(e.sender);
     checkNow(usable(w) ? w : (w && w.getParentWindow && w.getParentWindow()) || null);
     return true;
   });
 
+  // the app's preloads ask this synchronously, so the first paint of the Help tab is already right: false in a Store copy
+  ipcMain.on('update:in-app', e => { e.returnValue = !store; });
+
   function settingsInfo() {
-    return { lang: lang(), s: strings(['settings.']), auto: getState().auto, version: current(), name };
+    return { lang: lang(), s: strings(['settings.']), auto: getState().auto, version: current(), name, store };
   }
 
   // ---- after an attempted install (Windows): the installer was started last time; is this the new version?
   function reportInstallOutcome({ now = clock(), anchor } = {}) {
+    if (store) return 'none';
     let st;
     try { st = getState(); } catch (e) { return 'none'; }
     const outcome = core.installOutcome(st, current(), now);
@@ -356,16 +371,16 @@ module.exports = function createUpdater(opts) {
 
   // ---- old installer downloads in the temp folder (all platforms; only Windows makes them)
   function cleanupDownloads(o) {
-    if (busy || ['downloading', 'ready', 'installing'].includes(state.view)) return [];
+    if (store || busy || ['downloading', 'ready', 'installing'].includes(state.view)) return [];
     try { return winInstaller.cleanupDownloads(o); } catch (e) { return []; }
   }
 
   // ---- schedule
-  const scheduler = core.createScheduler({ check: () => autoCheck(), enabled: () => getState().auto && allowNet() });
+  const scheduler = core.createScheduler({ check: () => autoCheck(), enabled: () => !store && getState().auto && allowNet() });
   let launched = false;
   function afterLaunch(getWindow) {
     if (typeof getWindow === 'function') getDocWindow = getWindow;
-    if (launched || testMode) return; // test and smoke runs never check by themselves
+    if (launched || testMode || store) return; // test and smoke runs never check by themselves; Store copies never
     launched = true;
     reportInstallOutcome();
     const timer = setTimeout(() => cleanupDownloads(), CLEANUP_AFTER_MS);
@@ -381,7 +396,9 @@ module.exports = function createUpdater(opts) {
   return {
     t,
     // Electron passes the focused BrowserWindow as the click's second argument
-    menuItem: () => ({ id: 'checkForUpdates', label: t('menu.check'), click: (_item, focused) => { checkNow(focused || null); } }),
+    // null in a Store copy (the menus leave the item out)
+    menuItem: () => (store ? null : { id: 'checkForUpdates', label: t('menu.check'), click: (_item, focused) => { checkNow(focused || null); } }),
+    store,
     afterLaunch, checkNow, autoCheck, refresh, install, reportInstallOutcome, cleanupDownloads,
     state: () => state, settingsState: getState, setSettings: setState, settingsInfo,
     windows, opened, requests, scheduler, signature,

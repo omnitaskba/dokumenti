@@ -1,15 +1,20 @@
 'use strict';
-// Bundles the renderer, packages Tekst.app for darwin-arm64 and ad-hoc signs it.
-// Usage: node scripts/build.js [--install]   (--install copies to /Applications/Tekst.app)
+// Slova (called Tekst up to 1.0.6; the repo folder, package name and bundle id keep that name).
+// Bundles the renderer, packages Slova.app for darwin-arm64 and ad-hoc signs it.
+// Usage: node scripts/build.js [--install]   (--install copies to /Applications/Slova.app, replacing an old Tekst.app)
 //        node scripts/build.js --win [--installer]   (npm run build:win / npm run installer:win): UNSIGNED Windows x64
-//        build, cross-packaged from macOS (or built on Windows): dist/Tekst-win32-x64/ and the portable
-//        dist/Tekst-<version>-win-x64.zip; --installer also the per-user NSIS installer
-//        dist/Tekst-<version>-win-x64-setup.exe (scripts/installer-win.js). Nothing macOS-specific runs for --win.
+//        build, cross-packaged from macOS (or built on Windows): dist/Slova-win32-x64/ and the portable
+//        dist/Slova-<version>-win-x64.zip; --installer also the per-user NSIS installer
+//        dist/Slova-<version>-win-x64-setup.exe (scripts/installer-win.js). Nothing macOS-specific runs for --win.
+//        node scripts/build.js --win --store [--dry-run]   (npm run store:win): the Microsoft Store package
+//        dist/Slova-<version>-win-x64-store.appx (UNSIGNED, the Store signs it; Windows only; --dry-run checks the
+//        identity values on any OS), via ../dokumenti-ui/scripts/store-win.js (RELEASING.md "Microsoft Store").
 //        node scripts/build.js --release [--skip-notarize] [--dry-run] [--universal]   (npm run release): Developer ID
 //        signature + hardened runtime, signed DMG, notarised and stapled, via ../dokumenti-ui/scripts/release.js
 //        (see the README). No ad-hoc signature, never installs.
-// --install: if the installed Tekst is running, it is asked to save all unsaved documents and quit
-// (`Tekst --save-all-and-quit`), the copy is replaced, and Tekst is reopened with those documents.
+// --install: if the installed app (Slova.app, or the old Tekst.app) is running, it is asked to save all unsaved
+// documents and quit (`--save-all-and-quit`), the copy is replaced (an old Tekst.app is removed), and the app is
+// reopened with those documents.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -32,8 +37,10 @@ const docTypes = [
 ];
 
 const pkg = require('../package.json');
+const NAME = pkg.productName; // "Slova": bundle, executable, folder and artifact names
 const release = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'));
 const notices = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'notices.js'));
+const storeWin = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-win.js'));
 
 // arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release,
 // which refuses licences that block one (scripts/licence-review.json).
@@ -46,7 +53,7 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
   const meta = release().bundleMetadata(pkg, root); // bundle id, versions, copyright, LSMinimumSystemVersion (package.json)
   const [outDir] = await packager({
     dir: root,
-    name: 'Tekst',
+    name: NAME,
     platform: 'darwin',
     arch,
     out: path.join(root, 'dist'),
@@ -61,7 +68,7 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
       /^\/build\/icon\.ico$/, /^\/docs($|\/)/, /^\/sample\.docx$/, /^\/README\.md$/, /^\/\.DS_Store$/,
     ],
   });
-  const app = path.join(outDir, 'Tekst.app');
+  const app = path.join(outDir, `${NAME}.app`);
   // LICENSE, THIRD-PARTY-NOTICES.txt, SOURCE.txt, Electron's LICENSE + LICENSES.chromium.html -> Contents/Resources
   notices().installLegal(app, { root, noticesText: legal.text, sourceText: legal.source });
   const v = notices().verifyPackaged(app, legal.entries, root); // any package inside app.asar must be in the notices
@@ -72,11 +79,11 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
 // ---------------------------------------------------------------- Windows (x64, unsigned)
 
 const WIN_ARCH = 'x64';
-const winDir = () => path.join(root, 'dist', `Tekst-win32-${WIN_ARCH}`);
-const winZip = () => path.join(root, 'dist', `Tekst-${pkg.version}-win-${WIN_ARCH}.zip`);
+const winDir = () => path.join(root, 'dist', `${NAME}-win32-${WIN_ARCH}`);
+const winZip = () => path.join(root, 'dist', `${NAME}-${pkg.version}-win-${WIN_ARCH}.zip`);
 
 /**
- * dist/Tekst-win32-x64/Tekst.exe + resources/app.asar, then the portable zip. @electron/packager 20 writes the exe's
+ * dist/Slova-win32-x64/Slova.exe + resources/app.asar, then the portable zip. @electron/packager 20 writes the exe's
  * icon and version resource itself with `resedit` (pure JS: no wine, works from macOS); the Windows Electron is
  * downloaded by @electron/get (cached). Legal files go into resources/ (where the About window reads them, as
  * Contents/Resources on the Mac); Electron's own LICENSE + LICENSES.chromium.html, which packager leaves next to the
@@ -91,8 +98,8 @@ async function packageWin() {
   const buildNumber = release().buildNumber(root); // YYYYMMDDHHmm, shown in About
   const [outDir] = await packager({
     dir: root,
-    name: 'Tekst',
-    executableName: 'Tekst',
+    name: NAME,
+    executableName: NAME,
     platform: 'win32',
     arch: WIN_ARCH,
     out: path.join(root, 'dist'),
@@ -108,7 +115,7 @@ async function packageWin() {
       ProductName: pkg.productName,
       FileDescription: pkg.productName,
       InternalName: pkg.productName,
-      OriginalFilename: 'Tekst.exe',
+      OriginalFilename: `${NAME}.exe`,
     },
     ignore: [
       /^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/docs($|\/)/, /^\/src\/renderer\/src($|\/)/,
@@ -128,7 +135,7 @@ async function packageWin() {
   return outDir;
 }
 
-/** Zips dist/Tekst-win32-x64 as Tekst/… (unzip anywhere and run Tekst\Tekst.exe), with jszip (devDependency). */
+/** Zips dist/Slova-win32-x64 as Slova/… (unzip anywhere and run Slova\Slova.exe), with jszip (devDependency). */
 async function zipDir(dir, zipFile, top) {
   const JSZip = require('jszip');
   const zip = new JSZip();
@@ -150,15 +157,20 @@ async function zipDir(dir, zipFile, top) {
 
 (async () => {
   if (process.argv.includes('--win')) {
+    // --store (npm run store:win): the identity values and version are checked before anything is packaged
+    const store = process.argv.includes('--store') ? storeWin().preflight({ root, pkg }) : null;
+    if (store && process.argv.includes('--dry-run')) { storeWin().dryRun({ root, pkg, pre: store }); return; }
+    if (store && process.platform !== 'win32') throw new Error('the Store package (AppX) can only be built on Windows 10 or 11; here use npm run store:win -- --dry-run');
     const dir = await packageWin();
-    const zip = await zipDir(dir, winZip(), 'Tekst');
-    console.log(`portable zip ${zip} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB): unzip, run Tekst\\Tekst.exe`);
+    if (store) { await storeWin().build({ root, pkg, appDir: dir, pre: store }); return; }
+    const zip = await zipDir(dir, winZip(), NAME);
+    console.log(`portable zip ${zip} (${(fs.statSync(zip).size / 1048576).toFixed(1)} MB): unzip, run ${NAME}\\${NAME}.exe`);
     if (process.argv.includes('--installer')) await require('./installer-win').build({ root, pkg, appDir: dir });
     return;
   }
   if (process.argv.includes('--release')) {
     process.exitCode = await release().run({
-      appName: 'Tekst', version: pkg.version, root,
+      appName: NAME, version: pkg.version, root,
       entitlements: path.join(root, 'build', 'entitlements.mac.plist'), packageApp,
     });
     return;
@@ -170,12 +182,21 @@ async function zipDir(dir, zipFile, top) {
   if (process.argv.includes('--install')) install(app);
 })().catch(e => { console.error(e); process.exit(1); });
 
-const DEST = '/Applications/Tekst.app';
-const DEST_BIN = path.join(DEST, 'Contents', 'MacOS', 'Tekst');
+const DEST = `/Applications/${NAME}.app`;
+// the app as installed up to 1.0.6 (or updated in place from it by Squirrel: Tekst.app/Contents/MacOS/Slova)
+const LEGACY_DEST = '/Applications/Tekst.app';
+// the installed copy's executable: Slova.app/…/Slova, or the old Tekst.app with …/Tekst or (updated) …/Slova
+function installedBin() {
+  for (const dir of [DEST, LEGACY_DEST]) for (const exe of [NAME, 'Tekst']) {
+    const bin = path.join(dir, 'Contents', 'MacOS', exe);
+    if (fs.existsSync(bin)) return { dir, bin };
+  }
+  return null;
+}
 
 function runningPids() {
   try {
-    return execFileSync('pgrep', ['-f', '^/Applications/Tekst\\.app/Contents/MacOS/Tekst( |$)'], { encoding: 'utf8' })
+    return execFileSync('pgrep', ['-f', '^/Applications/(Slova|Tekst)\\.app/Contents/MacOS/(Slova|Tekst)( |$)'], { encoding: 'utf8' })
       .split('\n').filter(Boolean).map(Number);
   } catch (e) { return []; } // pgrep exits 1 when nothing matches
 }
@@ -183,7 +204,7 @@ function runningPids() {
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return false; } };
 
 function abort(msg, app) {
-  console.error(`\nINSTALL ABORTED: ${msg}\nThe running Tekst was left as it is; the new build is at ${app}`);
+  console.error(`\nINSTALL ABORTED: ${msg}\nThe running app was left as it is; the new build is at ${app}`);
   process.exit(1);
 }
 
@@ -191,13 +212,14 @@ function install(app) {
   const pids = runningPids();
   let reopen = null;
   if (pids.length) {
-    const asar = path.join(DEST, 'Contents', 'Resources', 'app.asar');
-    if (!fs.existsSync(asar) || !fs.readFileSync(asar).includes('--save-all-and-quit')) {
-      abort('Tekst is running and the installed build does not support --save-all-and-quit. Quit Tekst yourself (saving your work) and run the install again.', app);
+    const installed = installedBin();
+    const asar = installed && path.join(installed.dir, 'Contents', 'Resources', 'app.asar');
+    if (!asar || !fs.existsSync(asar) || !fs.readFileSync(asar).includes('--save-all-and-quit')) {
+      abort(`${NAME} is running and the installed build does not support --save-all-and-quit. Quit it yourself (saving your work) and run the install again.`, app);
     }
-    console.log(`Tekst is running (pid ${pids.join(', ')}): asking it to save all documents and quit…`);
+    console.log(`${NAME} is running (pid ${pids.join(', ')}): asking it to save all documents and quit…`);
     const resultPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tekst-install-')), 'save-all.json');
-    const r = spawnSync(DEST_BIN, ['--save-all-and-quit', '--result', resultPath], { encoding: 'utf8', timeout: 130000 }); // it gives up itself after 120 s
+    const r = spawnSync(installed.bin, ['--save-all-and-quit', '--result', resultPath], { encoding: 'utf8', timeout: 130000 }); // it gives up itself after 120 s
     let result = null;
     try { result = JSON.parse(fs.readFileSync(resultPath, 'utf8')); } catch (e) { /* handled below */ }
     if (!result) abort(`no result from --save-all-and-quit (exit ${r.status}${r.error ? ', ' + r.error.message : ''}).`, app);
@@ -206,13 +228,13 @@ function install(app) {
     if (result.errors.length || r.status !== 0) {
       // builds before the background-save fix stall while their windows are hidden, minimised or covered
       const hint = result.errors.some(e => /timed out/.test(e))
-        ? '\nIf this keeps happening: bring the Tekst window to the front (not minimised or covered) and run the install again, or save in Tekst yourself and quit it.'
+        ? '\nIf this keeps happening: bring its window to the front (not minimised or covered) and run the install again, or save in it yourself and quit it.'
         : '';
-      abort('Tekst reported errors and stays open:\n  ' + result.errors.join('\n  ') + hint, app);
+      abort('The app reported errors and stays open:\n  ' + result.errors.join('\n  ') + hint, app);
     }
     const deadline = Date.now() + 30000;
     while (pids.some(alive) && Date.now() < deadline) spawnSync('sleep', ['0.2']);
-    if (pids.some(alive)) abort('Tekst saved its documents but did not exit within 30 s.', app);
+    if (pids.some(alive)) abort('The app saved its documents but did not exit within 30 s.', app);
     reopen = result.open;
   }
   const staging = DEST + '.installing';
@@ -220,10 +242,11 @@ function install(app) {
   execFileSync('ditto', [app, staging], { stdio: 'inherit' });
   fs.rmSync(DEST, { recursive: true, force: true });
   fs.renameSync(staging, DEST);
+  if (fs.existsSync(LEGACY_DEST)) { fs.rmSync(LEGACY_DEST, { recursive: true, force: true }); console.log('removed the old', LEGACY_DEST); }
   execFileSync('codesign', ['-v', '--deep', '--strict', DEST], { stdio: 'inherit' });
   console.log('installed and verified', DEST);
   if (reopen) {
     execFileSync('open', ['-a', DEST, ...reopen], { stdio: 'inherit' });
-    console.log('relaunched Tekst' + (reopen.length ? ' with:\n  ' + reopen.join('\n  ') : ''));
+    console.log(`relaunched ${NAME}` + (reopen.length ? ' with:\n  ' + reopen.join('\n  ') : ''));
   }
 }

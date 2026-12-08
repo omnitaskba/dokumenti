@@ -25,6 +25,7 @@ function accelerators(platform) {
   return {
     redo: mac ? 'Shift+CmdOrCtrl+Z' : 'Ctrl+Y',
     findReplace: mac ? 'Alt+CmdOrCtrl+F' : 'Ctrl+H', // never Ctrl+Alt on Windows: that is AltGr
+    pastePlain: mac ? 'Alt+Shift+CmdOrCtrl+V' : 'Ctrl+Shift+V', // macOS also takes ⇧⌘V (src/shared/shortcuts.js)
   };
 }
 
@@ -34,7 +35,7 @@ function menuTemplate({ platform, t, actions, recent = [], spelling = true, repo
   const acc = accelerators(platform);
   const editorItem = (label, accelerator, cmd) => ({ label, accelerator, registerAccelerator: false, click: send(cmd) });
   const appMenu = {
-    label: 'Tekst',
+    label: t('app.name'), // "Slova" (macOS shows CFBundleName here anyway)
     submenu: [
       { id: 'about', label: t('menu.app.about'), click: () => actions.about() },
       ...(updates ? [updates] : []),
@@ -84,6 +85,7 @@ function menuTemplate({ platform, t, actions, recent = [], spelling = true, repo
         { role: 'cut', label: t('menu.edit.cut') },
         { role: 'copy', label: t('menu.edit.copy') },
         { role: 'paste', label: t('menu.edit.paste') },
+        { id: 'pastePlain', ...editorItem(t(mac ? 'menu.edit.pasteMatchStyle' : 'menu.edit.pastePlain'), acc.pastePlain, 'pastePlain') },
         { role: 'selectAll', label: t('menu.edit.selectAll') },
         { type: 'separator' },
         { id: 'find', ...editorItem(t('menu.edit.find'), 'CmdOrCtrl+F', 'find') },
@@ -101,6 +103,8 @@ function menuTemplate({ platform, t, actions, recent = [], spelling = true, repo
       submenu: [
         { id: 'pageBreak', ...editorItem(t('menu.insert.pageBreak'), 'CmdOrCtrl+Enter', 'pageBreak') },
         { id: 'link', ...editorItem(t('menu.insert.link'), 'CmdOrCtrl+K', 'link') },
+        { id: 'pageNumber', label: t('menu.insert.pageNumber'), click: send('pageNumber') },
+        { id: 'textBox', label: t('menu.insert.textBox'), click: send('textBox') },
       ],
     },
     {

@@ -8,7 +8,9 @@ import { dayOf } from './db.js';
 export const FEEDBACK_MAX_BYTES = 16 * 1024;
 const USER_AGENT = 'dokumenti-feedback';
 
-export const APPS = { tabele: 'Tabele', tekst: 'Tekst', prezentacije: 'Prezentacije', skripta: 'Skripta' };
+// Key → display name. The key is the machine identifier (issue label, DB rows, API paths) and never changes;
+// Tekst was renamed Slova in 1.1.0, so its key stays "tekst" while issues and the dashboard say "Slova".
+export const APPS = { tabele: 'Tabele', tekst: 'Slova', prezentacije: 'Prezentacije', skripta: 'Skripta' };
 const TYPES = ['problem', 'request'];
 const LOCALES = { en: 'English', bs: 'Bosanski' };
 const ZWSP = '\u200B';

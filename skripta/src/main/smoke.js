@@ -3,6 +3,7 @@
 // Everything goes into the app's own window (webContents.sendInputEvent / executeJavaScript), never to the
 // OS: the window is transparent, ignores the mouse and is never focused (main.js). Steps:
 //  1. open the sample, wait for the paper pages; check the Dokumenti look, the font and the page shapes;
+//     then the editing group (smoke-editing.js: caret, selection, deletion, Enter, paste, composition; undone);
 //  2. type a short scene with real key events, checking the Tab/Enter flow and the autocomplete popup;
 //  3. dual dialogue (⌘D) side by side; navigator scene move + undo; find; statistics; rename character;
 //  4. Save As to <out>.fountain, Export as PDF to <out>.pdf, Save As <out>.fdx, then open that .fdx again;
@@ -140,6 +141,14 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     notes.readyMs = Date.now() - t0;
     if (!ready || !ready.focused) return fail('editor not focused when ready: ' + JSON.stringify(ready));
 
+    // SKRIPTA_SMOKE_ONLY=editing: only the editing group (caret, selection, deletion, Enter/Tab, paste, composition)
+    if (process.env.SKRIPTA_SMOKE_ONLY === 'editing') {
+      if (!(await until('window.__skripta.pagination() && document.querySelectorAll(".pg-gap").length > 0'))) return fail('no pagination');
+      const r = await require('./smoke-editing').editingChecks({ wc, js, fence });
+      notes.editing = r.notes;
+      return finish(r.ok && errors.length === 0, `editing: ${Object.keys(r.notes).length} checks, ${r.failures.length} failed ${JSON.stringify(r.failures)}; renderer errors ${errors.length} ${JSON.stringify(errors)}`);
+    }
+
     // 1. pages, look, font
     if (!(await until('window.__skripta.pagination() && document.querySelectorAll(".pg-gap").length > 0'))) return fail('no pagination');
 
@@ -227,6 +236,11 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const shapeOk = shapes.heights.every((h, i) => (shapes.withNotes[i] ? h >= 1054 : Math.abs(h - 1056) <= 2));
     if (shapes.gaps !== pag.pageCount - 1 || !shapeOk || shapes.withNotes.filter(x => !x).length < 2 || shapes.numbers[0] !== '2.') return fail('page shapes: ' + JSON.stringify(shapes));
     await shot('1-sample');
+
+    // 1b. caret, selection, deletion, Enter, paste and composition (smoke-editing.js); every edit is undone
+    const editing = await require('./smoke-editing').editingChecks({ wc, js, fence });
+    notes.editing = `${Object.keys(editing.notes).length} checks, ${editing.failures.length} failed`;
+    if (!editing.ok) return fail('editing: ' + editing.failures.join(' | '));
 
     // 2. type a short scene with real key events
     const key = async (keyCode, modifiers = []) => {

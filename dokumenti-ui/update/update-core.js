@@ -3,8 +3,8 @@
 // by its scripts/sync-ui.js): the server answer (dokumenti/server/API.md §4) parsed and validated, URL rules, semver
 // comparison, the check schedule, the prompt policy (skipped version, once per version per day), the settings state,
 // the macOS signature check, the state machine of the update window, the save-before-restart sequence, and window
-// placement (also used by support-main.js), and whether an attempted Windows install happened (installOutcome).
-// Unit-tested by update/test.js.
+// placement (also used by support-main.js), whether an attempted Windows install happened (installOutcome), and whether
+// this copy came from the Microsoft Store (isStoreCopy). Unit-tested by update/test.js.
 // support-server.js sits next to this file in the apps' generated/ folders, and in ../support/ in dokumenti-ui
 const server = (() => { try { return require('./support-server'); } catch (e) { return require('../support/support-server'); } })();
 
@@ -15,6 +15,18 @@ const PROMPT_AGAIN_MS = 24 * 60 * 60 * 1000;
 const NOTES_MAX = 4000;
 const PENDING_MAX_MS = 7 * 24 * 60 * 60 * 1000; // an attempted install older than this is forgotten
 const SEMVER_RE = /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+// ---------------------------------------------------------------- Microsoft Store copies
+
+// True only in a copy installed from the Microsoft Store: an MSIX/AppX package, where Electron sets
+// process.windowsStore = true (Windows only; undefined in the Mac app, the setup.exe install, the portable zip and
+// `npm start`). The Store delivers its updates, so such a copy has no in-app updater at all (update-main.js: no
+// checks, no count flags, no update window, no "not installed" message, no installer cleanup; Help tab and Settings
+// without the updater's items) and About names the Store as the install source. The one place this is decided;
+// `proc` is injectable for tests.
+function isStoreCopy(proc = process) {
+  return !!proc && proc.platform === 'win32' && proc.windowsStore === true;
+}
 
 // ---------------------------------------------------------------- versions
 
@@ -370,7 +382,7 @@ function resizeKeepingCentre(win, before, screen) {
 }
 
 module.exports = {
-  APPS, FIRST_CHECK_MS, CHECK_EVERY_MS, PROMPT_AGAIN_MS, NOTES_MAX, PENDING_MAX_MS,
+  APPS, FIRST_CHECK_MS, CHECK_EVERY_MS, PROMPT_AGAIN_MS, NOTES_MAX, PENDING_MAX_MS, isStoreCopy,
   parseSemver, compareSemver, checkUrl, isAllowedFeed, cleanNotes, parseResponse, sanitizeState, shouldPrompt, installOutcome,
   utcDay, countFlags, countedAfter,
   createScheduler, signatureKind, transition, buttons, saveForRestart,

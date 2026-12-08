@@ -17,10 +17,16 @@ const HELP_CLUSTERS = [
   ],
 ];
 
+// The clusters to show: without "Check for updates…" in a Microsoft Store copy (the Store updates it;
+// updatesInApp = the preload's updatesInApp, false only there), as in Tabele's and Tekst's Help tab.
+function helpClusters({ updatesInApp = true } = {}) {
+  return HELP_CLUSTERS.map(items => items.filter(i => updatesInApp || i.command !== 'checkUpdates'));
+}
+
 // the IPC call for an action: [channel, ...args]
 function helpInvoke(action) {
   if (action.kind === 'feedback') return ['support:open-feedback', action.type];
   return [action.channel];
 }
 
-module.exports = { HELP_CLUSTERS, helpInvoke };
+module.exports = { HELP_CLUSTERS, helpClusters, helpInvoke };

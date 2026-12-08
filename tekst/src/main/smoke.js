@@ -12,7 +12,10 @@ const path = require('path');
 const settings = require('./settings');
 
 const MARKER = 'Tekst smoke marker čćžšđ ČĆŽŠĐ.';
-const { featureChecks, paintedTextPoint, focusPage } = require('./smoke-features');
+const { featureChecks, paintedTextPoint, focusPage, makeDriver } = require('./smoke-features');
+const { editingChecks } = require('./smoke-editing');
+const { pageNumberChecks } = require('./smoke-pagenumbers');
+const { textboxChecks } = require('./smoke-textbox');
 const EXPECT = ['Tekst Sample Document', 'Introduction', 'čćžšđ', 'Sarajevo', 'First bullet point', 'Step two', 'header text', 'Footer text'];
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -401,13 +404,15 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
 
     // 1. key text visible in the rendered pages
     let text = '';
-    for (let i = 0; i < 100; i++) {
+    // a renderer probe (TEKST_PROBE) and the text box group open other documents: no sample text to wait for
+    const otherInput = !!process.env.TEKST_PROBE || process.env.TEKST_SMOKE_ONLY === 'textbox';
+    for (let i = 0; i < 100 && !otherInput; i++) {
       text = await editorText();
       if (EXPECT.every(s => text.includes(s))) break;
       await wait(150);
     }
     const missing = EXPECT.filter(s => !text.includes(s));
-    if (missing.length) return fail('text not rendered: ' + JSON.stringify(missing));
+    if (missing.length && !otherInput) return fail('text not rendered: ' + JSON.stringify(missing));
     for (let i = 0; i < 30; i++) { // images decode asynchronously
       if (await js("[...document.querySelectorAll('#editor .superdoc-page img')].some(i => i.complete && i.naturalWidth > 0)")) break;
       await wait(100);
@@ -429,6 +434,24 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       if (process.env.TEKST_PROBE_SHOT) { const img = await wc.capturePage(); fs.writeFileSync(process.env.TEKST_PROBE_SHOT, img.toPNG()); }
       console.log('PROBE ERRORS: ' + JSON.stringify(errors));
       return finish(true, 'probe done');
+    }
+    // TEKST_SMOKE_ONLY=pagenumbers: only the page-number group (smoke-pagenumbers.js), on the fixtures in TEKST_PAGENUM_DIR
+    if (process.env.TEKST_SMOKE_ONLY === 'pagenumbers') {
+      const r = await pageNumberGroup({ openPath, applySettings, shot });
+      return finish(r.ok && errors.length === 0, `pagenumbers: ${pageNumberSummary(r)}; renderer errors ${errors.length} ${JSON.stringify(errors)}`);
+    }
+    // TEKST_SMOKE_ONLY=textbox: only the text box group (smoke-textbox.js), on the fixtures in TEKST_TEXTBOX_DIR
+    if (process.env.TEKST_SMOKE_ONLY === 'textbox') {
+      const r = await textboxGroup({ openPath, applySettings, shot });
+      return finish(r.ok && errors.length === 0, `textbox: ${pageNumberSummary(r)}; renderer errors ${errors.length} ${JSON.stringify(errors)}`);
+    }
+    // TEKST_SMOKE_ONLY=editing: only the editing group (caret, selection, deletion, paste), on this document
+    if (process.env.TEKST_SMOKE_ONLY === 'editing') {
+      doc.win.setContentSize(1300, 860);
+      await wait(500);
+      focusPage(wc);
+      const r = await editingChecks({ wc, js, doc, driver: makeDriver(wc, js, name => shot(wc, name)) });
+      return finish(r.ok && errors.length === 0, `editing: ${Object.keys(r.notes).length} checks, ${r.failures.length} failed ${JSON.stringify(r.failures)}; renderer errors ${errors.length} ${JSON.stringify(errors)}`);
     }
 
     // 1b. the Dokumenti look: root, accent, the primary menu (File button, tabs, no quick access, one strip per tab)
@@ -492,6 +515,26 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     const features = await featureChecks({ doc, wc, js, shot: name => shot(wc, name), marker: MARKER,
       expectWords: Number(process.env.TEKST_SMOKE_EXPECT_WORDS || 0), pdfOut, countWords: stats.countWords });
     console.log('FEATURES: ' + JSON.stringify(features.notes));
+    // 2c. caret, selection, deletion and paste (smoke-editing.js), in a second window on a copy of the input
+    const editing = await editingGroup({ openPath, input, shot });
+    if (!editing.ok) features.failures.push('editing: ' + editing.failures.join(' | '));
+    features.ok = features.ok && editing.ok;
+    features.notes.editing = `${Object.keys(editing.notes).length} checks, ${editing.failures.length} failed`;
+    // 2d. Insert ▸ Page Number (smoke-pagenumbers.js), in windows of its own on the fixtures test/smoke.js made
+    if (process.env.TEKST_PAGENUM_DIR) {
+      const pagenum = await pageNumberGroup({ openPath, applySettings, shot });
+      if (!pagenum.ok) features.failures.push('pagenumbers: ' + pagenum.failures.join(' | '));
+      features.ok = features.ok && pagenum.ok;
+      features.notes.pagenumbers = pageNumberSummary(pagenum);
+    }
+    // 2e. Insert ▸ Text Box (smoke-textbox.js), in windows of its own on the fixtures test/smoke.js made
+    if (process.env.TEKST_TEXTBOX_DIR) {
+      const textbox = await textboxGroup({ openPath, applySettings, shot });
+      if (!textbox.ok) features.failures.push('textbox: ' + textbox.failures.join(' | '));
+      features.ok = features.ok && textbox.ok;
+      features.notes.textbox = pageNumberSummary(textbox);
+    }
+    focusPage(wc);
     // a failed feature check is reported at the end; the run goes on, so one run checks everything else too
     const featureFailure = features.ok ? '' : 'feature checks failed: ' + features.failures.join(' | ') + '; ';
     if (process.env.TEKST_SMOKE_FEATURES_ONLY) return finish(errors.length === 0 && features.ok, featureFailure + 'features only; renderer errors ' + errors.length + ' ' + JSON.stringify(errors));
@@ -577,6 +620,11 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     const { Menu } = require('electron');
     const aboutRes = await about.smokeCheck({ viaMenu: () => Menu.getApplicationMenu().getMenuItemById('about').click() });
     if (!aboutRes.ok) return fail('about: ' + aboutRes.report);
+    // the app's name is Slova (formerly Tekst): process name, About (checked above against productName) and its menu item
+    const aboutLabel = Menu.getApplicationMenu().getMenuItemById('about').label;
+    if (app.getName() !== 'Slova' || !/^About Slova$|^O aplikaciji Slova$/.test(aboutLabel) || !/^About "(About|O aplikaciji) Slova"/.test(aboutRes.report)) {
+      return fail(`app name: ${app.getName()}, About item "${aboutLabel}", about: ${aboutRes.report.slice(0, 80)}`);
+    }
     // Report form + opt-in diagnostics (shared support module) against a local stub server: the form in en/bs
     // (inline validation, 503 -> open in browser, 429, draft kept, success with the issue link), the first-run
     // prompt in en/bs and "Send diagnostics", one batch to the stub; then Settings ▸ Diagnostics in bs/en.
@@ -627,6 +675,67 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     finish(ok, featureFailure + summary + interactive + (errors.length ? ' ' + JSON.stringify(errors) : '') + (doc.blocked.length ? ' ' + JSON.stringify(doc.blocked) : ''));
   } catch (e) {
     finish(false, 'exception: ' + (e && e.stack || e) + '; errors: ' + JSON.stringify(errors));
+  }
+}
+
+// The page-number group (smoke-pagenumbers.js) on the fixtures in TEKST_PAGENUM_DIR (test/page-number-check.js); it
+// saves its files there and names them in a PAGENUM line for test/smoke.js. Its windows' renderer errors count as failures.
+async function pageNumberGroup({ openPath, applySettings, shot }) {
+  const dir = process.env.TEKST_PAGENUM_DIR;
+  if (!dir) return { ok: false, failures: ['TEKST_PAGENUM_DIR not set'], notes: {} };
+  const errs = [];
+  const watched = async p => {
+    const d = await openPath(p);
+    if (d) d.win.webContents.on('console-message', e => { if (e.level === 'error' || e.level === 3) errs.push(e.message); });
+    return d;
+  };
+  const fixtures = { plain: path.join(dir, 'plain.docx'), existing: path.join(dir, 'existing.docx'), outDir: dir };
+  const r = await pageNumberChecks({ openPath: watched, applySettings, fixtures, shot });
+  if (errs.length) { r.ok = false; r.failures.push('renderer errors: ' + JSON.stringify(errs)); }
+  console.log('PAGENUM: ' + JSON.stringify(r.files || {}));
+  return r;
+}
+// The text box group (smoke-textbox.js) on the fixtures in TEKST_TEXTBOX_DIR (test/textbox-check.js); its saved files
+// are named in a TEXTBOX line for test/smoke.js. Its windows' renderer errors count as failures.
+async function textboxGroup({ openPath, shot }) {
+  const dir = process.env.TEKST_TEXTBOX_DIR;
+  if (!dir) return { ok: false, failures: ['TEKST_TEXTBOX_DIR not set'], notes: {} };
+  const errs = [];
+  const watched = async p => {
+    const d = await openPath(p);
+    if (d) d.win.webContents.on('console-message', e => { if (e.level === 'error' || e.level === 3) errs.push(e.message); });
+    return d;
+  };
+  const fixtures = { plain: path.join(dir, 'textbox-plain.docx'), word: path.join(dir, 'textbox-word.docx'), outDir: dir };
+  const r = await textboxChecks({ openPath: watched, fixtures, shot });
+  if (errs.length) { r.ok = false; r.failures.push('renderer errors: ' + JSON.stringify(errs)); }
+  console.log('TEXTBOX: ' + JSON.stringify(r.files || {}));
+  if (process.env.TEKST_SMOKE_VERBOSE) console.log('TEXTBOX NOTES: ' + JSON.stringify(r.notes));
+  return r;
+}
+const pageNumberSummary = r => `${Object.keys(r.notes).length} checks, ${r.failures.length} failed${r.failures.length ? ' ' + JSON.stringify(r.failures) : ''}`;
+
+// The editing group (smoke-editing.js) in its own window on a temporary copy of the input, closed afterwards unsaved.
+async function editingGroup({ openPath, input, shot }) {
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tekst-editing-')), 'editing.docx');
+  fs.copyFileSync(input, copy);
+  const d = await openPath(copy);
+  if (!d) return { ok: false, failures: ['could not open ' + copy], notes: {} };
+  try {
+    await d.ready;
+    const ewc = d.win.webContents;
+    const ejs = code => ewc.executeJavaScript(code);
+    for (let i = 0; i < 100 && !(await ejs("window.__tekst.isReady() && document.getElementById('editor').innerText.includes('Step three')")); i++) await wait(100);
+    d.win.setContentSize(1300, 860);
+    await wait(500);
+    focusPage(ewc);
+    return await editingChecks({ wc: ewc, js: ejs, doc: d, driver: makeDriver(ewc, ejs, name => shot(ewc, 'editing-' + name)) });
+  } catch (e) {
+    return { ok: false, failures: ['exception: ' + (e && e.stack || e)], notes: {} };
+  } finally {
+    d.forceClose = true;
+    if (!d.win.isDestroyed()) d.win.close();
+    await wait(500);
   }
 }
 
