@@ -122,12 +122,49 @@ decide the names:
       ```
 
       Without it the Windows app offers only "Download…" (it never runs an installer it cannot verify).
+- [ ] **Windows installer check passed** for the exact `setup.exe` you upload (built on the Mac): see "Windows
+      installer check" below. Never publish a setup.exe that has not run on Windows.
 - [ ] **Release notes**: follow "Release notes" below (a Markdown list of changes, in English and in Bosnian). Keep
       the `sha256(...)` lines at the end.
 - [ ] After publishing: the update server reloads the releases list from GitHub every 10 minutes
       (`UPDATES_CACHE_SECONDS`, default 600), and its answers may be cached for another 5 minutes
       (`Cache-Control: public, max-age=300`, e.g. by Cloudflare). So within about 10 minutes, at most 15, an older
       version shows the new one under Check for Updates… (macOS app menu, Windows Help menu / Help tab).
+
+## Windows installer check (mandatory before publishing a setup.exe)
+
+The setup.exe is cross-built on the Mac, and nothing on the Mac runs it. Slova 1.1.0 was published without ever
+running on Windows, and every run of it failed: the installer waited 30 s and quit with exit code 2. Its wait loop ran
+`nsExec::Exec ${DOKUMENTI_FIND_LEGACY}` without the backticks that `!define` had removed, so nsExec started a bare
+`cmd.exe` (exit 0 = "Tekst.exe is running"). Fixed in 1.1.1; `update/test.js` and `tekst/test/run.js` now require
+every `nsExec::Exec` to be quoted as one parameter. So, before uploading a setup.exe, run it **silently on the Windows PC** from
+the Mac with `dokumenti-ui/scripts/win-installer-check.js` (ssh, key auth; the PC needs nothing installed; name the PC
+with `--host <ssh host>` or `DOKUMENTI_WIN_HOST`):
+
+```sh
+# from the repository root; <app> = tabele | tekst (Slova) | skripta; S = the file you will upload
+S=tekst/dist/Slova-1.1.1-win-x64-setup.exe
+node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode fresh     --setup $S
+node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode upgrade   --setup $S --uninstall-first --baseline-release tekst-v1.0.6
+node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode reinstall --setup $S --restore-release tekst-v1.0.6
+# Tabele / Skripta: the same three, with --baseline-release / --restore-release <app>-v<previous version>
+```
+
+- **fresh**: uninstalls what is registered (app data kept), then installs; **upgrade**: from the previous *published*
+  version (`--baseline-release` downloads it on the PC and checks it against its release notes' sha256 line);
+  **reinstall**: the same version over itself. `--restore-release` puts the previous published version back afterwards
+  (so the in-app update can still be tried at the desktop).
+- Each run: refuses while the app (or Tekst.exe) is running; backs up `%APPDATA%\<settings folder>` beside it
+  (`…-backup-<time>`, kept) with a sha256 of every file; runs the setup with `/S`; prints `CHECK PASS|FAIL` per item
+  (exit code 0; folder and exe version; exactly one uninstall entry under the app GUID with this name and version;
+  `Software\<GUID>`; ProgIDs, `OpenWithProgids`, `Applications\<App>.exe`, RegisteredApplications, Capabilities;
+  Start-menu shortcut; desktop shortcut only if there was one (always after a fresh install); pre-rename folder,
+  exe, shortcuts and `Applications\Tekst.exe` gone; settings byte-identical, restored from the backup if not; nothing
+  left running) and ends with `… setup exit code 0, N checks passed, 0 failed`. **Publish only if all three runs end
+  with exit code 0 and 0 failed.**
+- Silent runs cannot see the desktop (banner text, prompts, taskbar pins, default apps, starting the app): those stay
+  in the app's `docs/WINDOWS-TESTING.md` for a person at the PC.
+- Files on the PC: `%USERPROFILE%\dokumenti-installer-check\` (setups, the script, the run's config).
 
 ## Slova (formerly Tekst)
 
@@ -244,6 +281,7 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 - [ ] Licences: nothing in `scripts/licence-review.json` with `blocksPublicRelease: true` (currently none in any app;
       Slova pins SuperDoc to a version without the proprietary `@superdoc/docx-engine`, so it has no exceptions).
       `DOKUMENTI_ALLOW_BLOCKED_LICENCES=1` lets a notarised build through for testing only; never distribute it.
+- [ ] Windows: `win-installer-check.js` fresh / upgrade / reinstall all exit code 0 and 0 failed (above).
 - [ ] Windows: from the previous version installed with its setup.exe, Help → Check for Updates… → Install and Restart
       ends in the new version; `%TEMP%\dokumenti-update-*` folders older than an hour disappear about a minute after
       a later start.
@@ -334,7 +372,10 @@ setup.exe / zip copies are unchanged.
 
 ### Building the package (on the Windows PC)
 
-Prerequisites: Windows 10 or 11 x64; Node.js 22 or later; a checkout of this repository (the app folder with
+Prerequisites: Windows 10 or 11 x64; Node.js 22 or later **with npm 11** (the lockfiles are written by npm 11; Node 22
+ships npm 10, whose `npm ci` refuses Slova's lockfile with "Missing: @napi-rs/canvas@1.2.1 from lock file", an
+optional peer of konva inside superdoc; run `npx -y npm@11 ci` instead of `npm ci`, nothing is installed globally; do
+not run `npm install` with npm 10 either, it rewrites the lockfile); a checkout of this repository (the app folder with
 `../dokumenti-ui` next to it); `dokumenti-ui/store-identity.json` filled in (above). Network access on the first run:
 the Windows Electron (@electron/get) and electron-builder's Windows SDK tools (`makeappx.exe`, `makepri.exe`, in its
 winCodeSign bundle) are downloaded into the user's caches (`%LOCALAPPDATA%\electron\Cache`,
@@ -342,7 +383,7 @@ winCodeSign bundle) are downloaded into the user's caches (`%LOCALAPPDATA%\elect
 
 ```powershell
 cd tabele            # or tekst (Slova), skripta
-npm install
+npx -y npm@11 ci     # npm 11: see Prerequisites (plain `npm ci` if `npm -v` already says 11)
 npm test
 npm run store:win -- --dry-run   # optional: identity, version, file types, tile images, electron-builder config; no packaging (works on any OS)
 npm run store:win                # dist\Tabele-<version>-win-x64-store.appx

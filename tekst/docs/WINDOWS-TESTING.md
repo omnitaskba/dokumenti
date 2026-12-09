@@ -1,9 +1,9 @@
 # Slova (formerly Tekst) for Windows: test checklist
 
-Build under test: **Slova 1.1.0, Windows x64, UNSIGNED** (built on a Mac with `npm run installer:win`).
+Build under test: **Slova 1.1.1, Windows x64, UNSIGNED** (built on a Mac with `npm run installer:win`).
 
-- Installer: `dist/Slova-1.1.0-win-x64-setup.exe` (per user, no admin rights)
-- Portable: `dist/Slova-1.1.0-win-x64.zip` (unzip, run `Slova\Slova.exe`)
+- Installer: `dist/Slova-1.1.1-win-x64-setup.exe` (per user, no admin rights)
+- Portable: `dist/Slova-1.1.1-win-x64.zip` (unzip, run `Slova\Slova.exe`)
 
 Nothing here was run on Windows before this test. Tick each item, and for each failure note what you saw,
 a screenshot, and the main-process output (`[tekst] …` lines; with Playwright: `electronApp.process().stdout/stderr`).
@@ -58,13 +58,13 @@ Useful hooks (all already in the app):
 - [ ] No admin prompt. Slova installs to `%LOCALAPPDATA%\Programs\Slova` (folder name **Slova**, capital S) and starts.
 - [ ] Start menu and desktop shortcut "Slova" with the blue page icon; the taskbar groups Slova windows under that icon
       (pin it, then open a second window: same taskbar button).
-- [ ] Settings ▸ Apps ▸ Installed apps lists **Slova 1.1.0**, publisher OMNITASK d.o.o. Sarajevo. Registry
+- [ ] Settings ▸ Apps ▸ Installed apps lists **Slova 1.1.1**, publisher OMNITASK d.o.o. Sarajevo. Registry
       `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<guid>` has `InstallLocation` = the install folder.
 - [ ] Right-click a .docx ▸ Open with: Slova is offered. Word (or the previous default) is **still the default**:
       a double-click on a .docx still opens it as before.
 - [ ] Right-click a .doc / .rtf / .odt ▸ Open with: Slova is **not** in the list (Windows may still show it under
       "Choose another app", which is expected).
-- [ ] `Slova.exe` ▸ Properties ▸ Details: product Slova, version 1.1.0.0, copyright OMNITASK d.o.o. Sarajevo.
+- [ ] `Slova.exe` ▸ Properties ▸ Details: product Slova, version 1.1.1.0, copyright OMNITASK d.o.o. Sarajevo.
 
 ## 2. First window
 
@@ -141,7 +141,7 @@ Useful hooks (all already in the app):
 
 ## 9. Settings: Diagnostics and Updates blocks
 
-- [ ] Settings shows the language, spelling, **Updates** block (version 1.1.0, automatic checks switch,
+- [ ] Settings shows the language, spelling, **Updates** block (version 1.1.1, automatic checks switch,
       "Check Now") and **Diagnostics** block (switch, what is sent, delete data). Both localised.
 - [ ] Switching diagnostics/updates off and on is kept after a restart.
 - [ ] Help ▸ Check for Updates… opens the update window. (Against the real server only if the tester is allowed to;
@@ -155,7 +155,7 @@ Useful hooks (all already in the app):
 
 ## 11. About
 
-- [ ] Help ▸ About Slova: version 1.1.0 and a build number (12 digits), copyright, AGPL licence line, source line;
+- [ ] Help ▸ About Slova: version 1.1.1 and a build number (12 digits), copyright, AGPL licence line, source line;
       "Licence" and "Third-party notices" open readable text (from `resources\`). The window has no menu bar.
 
 ## 12. .doc / .rtf / .odt refusal
@@ -208,18 +208,33 @@ contacts the network, so the download is pointed at a closed local port and fail
 Machines: one with PowerShell and one with PowerShell blocked. Settings stay in `%APPDATA%\Tekst` (the folder keeps
 the old name on purpose); the appId `app.omnitask.Tekst` is unchanged, so the new setup replaces the old install.
 
+**First, automated (mandatory before publishing, see RELEASING.md "Windows installer check"):** from the Mac, with the
+setup.exe built there, the three silent runs below must each end in `setup exit code 0` and `0 failed`. They check over
+ssh everything in this section that needs no desktop (folders, uninstall entry, ProgID, "Open with", RegisteredApplications,
+shortcuts, Tekst leftovers, settings byte-identical, no `%APPDATA%\Slova`) and leave Tekst 1.0.6 installed again:
+
+```sh
+S=tekst/dist/Slova-1.1.1-win-x64-setup.exe
+node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode fresh   --setup $S
+node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode upgrade --setup $S --uninstall-first --baseline-release tekst-v1.0.6
+node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode reinstall --setup $S --restore-release tekst-v1.0.6
+```
+
+Slova 1.1.0's published setup.exe failed exactly here (exit code 2 after 30 s, nothing installed: it always saw
+Tekst.exe as running); it had never been run on Windows. The items below are the desktop part.
+
 - [ ] Install `Tekst-1.0.6-win-x64-setup.exe` and set up: language bs, an opted-in diagnostics choice, recent files,
       Tekst set as the .docx default in Settings ▸ Default apps, pinned to the taskbar and Start; on one machine delete
       the desktop shortcut.
-- [ ] Run `Slova-1.1.0-win-x64-setup.exe` by hand **while Tekst is open with an unsaved document**: the banner says it
+- [ ] Run `Slova-1.1.1-win-x64-setup.exe` by hand **while Tekst is open with an unsaved document**: the banner says it
       is waiting, then the usual prompt to close the app. Again after quitting Tekst.
-- [ ] Once end to end: Tekst 1.0.6's Help ▸ Check for Updates… against a stub (`DOKUMENTI_SERVER`) offering 1.1.0.
+- [ ] Once end to end: Tekst 1.0.6's Help ▸ Check for Updates… against a stub (`DOKUMENTI_SERVER`) offering 1.1.1.
 - [ ] Settings ▸ Apps lists one **Slova** and no Tekst. `%LOCALAPPDATA%\Programs\Tekst` is gone,
       `%LOCALAPPDATA%\Programs\Slova\Slova.exe` exists.
 - [ ] Start shows Slova; the desktop shortcut is there only if it was before. The taskbar pin starts Slova.
 - [ ] Double-clicking a .docx opens Slova (the default survived: ProgID `Tekst.docx` kept). "Open with" lists Slova
       once and no Tekst.
-- [ ] `%APPDATA%\Tekst\settings.json` unchanged: language, recent files, opt-ins intact; About says 1.1.0.
+- [ ] `%APPDATA%\Tekst\settings.json` unchanged: language, recent files, opt-ins intact; About says 1.1.1.
 - [ ] Rollback: installing Tekst 1.0.6 over Slova works and reads the same settings.
 
 ## Only checkable on the real screen

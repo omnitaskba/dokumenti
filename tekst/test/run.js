@@ -394,12 +394,12 @@ async function test(name, fn) {
 
   // ---------------------------------------------------------------- the rename Tekst -> Slova (src/main/legacy.js)
   const readSrc = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
-  await test('rename: user-visible name Slova, machine identifiers kept (bundle id, package name, update key), version 1.1.0', () => {
+  await test('rename: user-visible name Slova, machine identifiers kept (bundle id, package name, update key), version 1.1.1', () => {
     const pkg = require('../package.json');
     assert.strictEqual(pkg.productName, 'Slova');
     assert.strictEqual(pkg.name, 'tekst', 'Store identity key, electron-builder APP_FILENAME');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Tekst', 'Squirrel.Mac designated requirement, Windows uninstall GUID');
-    assert.strictEqual(pkg.version, '1.1.0');
+    assert.strictEqual(pkg.version, '1.1.1');
     const main = readSrc('src', 'main', 'main.js');
     assert.ok(!/setName\('Tekst'\)|title: 'Tekst'|appName: 'Tekst'|'Tekst';/.test(main), 'no hard-coded app name in main.js');
     assert.match(main, /const APP_NAME = require\('\.\.\/\.\.\/package\.json'\)\.productName;/);
@@ -1225,6 +1225,12 @@ async function test(name, fn) {
     // a running Tekst.exe (1.0.x, old folder) is waited for: electron-builder's own check looks for Slova.exe only
     assert.match(code, /!define DOKUMENTI_LEGACY_EXE "Tekst\.exe"/);
     assert.match(code, /!ifdef DOKUMENTI_LEGACY_EXE/);
+    // Slova 1.1.0's setup.exe always quit (exit code 2): `nsExec::Exec ${DOKUMENTI_FIND_LEGACY}` without backticks
+    // passes the command's words as separate parameters (!define drops the backticks), nsExec runs a bare cmd.exe
+    // (exit 0) and the installer counts Tekst.exe as running. Both uses must quote the define again.
+    const legacyUses = code.match(/^.*\$\{DOKUMENTI_FIND_LEGACY\}.*$/gm).filter(l => !/!define DOKUMENTI_FIND_LEGACY/.test(l));
+    assert.strictEqual(legacyUses.length, 2, 'the wait loop and the final check');
+    for (const l of legacyUses) assert.strictEqual(l.trim(), 'nsExec::Exec `${DOKUMENTI_FIND_LEGACY}`');
     assert.ok(!/WriteRegStr SHCTX "Software\\Classes\\\.\$\{EXT\}" ""/.test(code), 'never writes the .ext default value');
     assert.ok(!/DeleteRegKey[^\n]*Classes\\\.\$\{EXT\}/.test(code), 'never deletes a .ext key');
     assert.match(code, /WriteRegStr SHCTX "\$\{UNINSTALL_REGISTRY_KEY\}" "InstallLocation" "\$INSTDIR"/);

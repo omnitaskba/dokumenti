@@ -158,6 +158,8 @@ Var legacyPin     ; "1" if Tekst 1.0.x was pinned to the taskbar before the upgr
 !include "getProcessInfo.nsh"
 !ifdef DOKUMENTI_LEGACY_EXE
   !searchreplace DOKUMENTI_LEGACY_NAME "${DOKUMENTI_LEGACY_EXE}" ".exe" ""
+  ; !define drops the backticks: every nsExec::Exec of it must put them back around the define. Unquoted, nsExec
+  ; gets the words as separate parameters, runs a bare cmd.exe (exit 0) and the installer always sees the old exe running.
   !define DOKUMENTI_FIND_LEGACY `"$CmdPath" /C tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${DOKUMENTI_LEGACY_EXE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${DOKUMENTI_LEGACY_EXE}\""`
 !endif
 Var pid ; electron-builder declares it only without customCheckAppRunning; _CHECK_APP_RUNNING needs it
@@ -173,7 +175,7 @@ Var pid ; electron-builder declares it only without customCheckAppRunning; _CHEC
     !ifdef DOKUMENTI_LEGACY_EXE
     !ifndef BUILD_UNINSTALLER
       ${If} $R0 != 0
-        nsExec::Exec ${DOKUMENTI_FIND_LEGACY}
+        nsExec::Exec `${DOKUMENTI_FIND_LEGACY}`
         Pop $R0
       ${EndIf}
     !endif
@@ -211,7 +213,7 @@ Var pid ; electron-builder declares it only without customCheckAppRunning; _CHEC
   !ifdef DOKUMENTI_LEGACY_EXE
   !ifndef BUILD_UNINSTALLER
     dokumentiCheckLegacy:
-      nsExec::Exec ${DOKUMENTI_FIND_LEGACY}
+      nsExec::Exec `${DOKUMENTI_FIND_LEGACY}`
       Pop $R0
       ${If} $R0 == 0
         MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION `${DOKUMENTI_LEGACY_NAME} is still running.$\r$\nSave your work and close ${DOKUMENTI_LEGACY_NAME}, then click Retry.` /SD IDCANCEL IDRETRY dokumentiCheckLegacy

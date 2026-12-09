@@ -933,14 +933,21 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
       // wait also counts the old exe (tasklist, current user, exact name), and afterwards a still running old exe is
       // asked to be closed (Retry / Cancel) before electron-builder's check; installer only, not the uninstaller
       const legacy = block.slice(block.indexOf('    !ifdef DOKUMENTI_LEGACY_EXE\n'), block.indexOf('    System::Call \'kernel32::GetTickCount() i .R7\''));
-      assert.match(legacy, /^    !ifdef DOKUMENTI_LEGACY_EXE\n    !ifndef BUILD_UNINSTALLER\n      \$\{If\} \$R0 != 0\n        nsExec::Exec \$\{DOKUMENTI_FIND_LEGACY\}\n        Pop \$R0\n/, app + ': the wait loop checks the old exe');
-      assert.ok(block.indexOf('dokumentiWaitForApp:') < block.indexOf('nsExec::Exec ${DOKUMENTI_FIND_LEGACY}') &&
-        block.indexOf('nsExec::Exec ${DOKUMENTI_FIND_LEGACY}') < block.indexOf('Goto dokumentiWaitForApp'), app + ': inside the same wait loop');
+      assert.match(legacy, /^    !ifdef DOKUMENTI_LEGACY_EXE\n    !ifndef BUILD_UNINSTALLER\n      \$\{If\} \$R0 != 0\n        nsExec::Exec `\$\{DOKUMENTI_FIND_LEGACY\}`\n        Pop \$R0\n/, app + ': the wait loop checks the old exe');
+      assert.ok(block.indexOf('dokumentiWaitForApp:') < block.indexOf('nsExec::Exec `${DOKUMENTI_FIND_LEGACY}`') &&
+        block.indexOf('nsExec::Exec `${DOKUMENTI_FIND_LEGACY}`') < block.indexOf('Goto dokumentiWaitForApp'), app + ': inside the same wait loop');
+      // Regression (Slova 1.1.0 setup.exe): !define drops the backticks around its value, so a use without them hands
+      // nsExec the command's words as separate parameters; it then runs a bare cmd.exe (exit 0 = "running") and the
+      // installer always waits 30 s and quits (exit code 2). Every nsExec::Exec of a !define'd command is backtick-quoted.
+      const code = nsh.split('\n').filter(l => !l.trim().startsWith(';')).join('\n');
+      const execs = code.match(/nsExec::Exec(?:ToLog|ToStack)?\s+\S.*$/gm) || [];
+      for (const line of execs) assert.match(line, /nsExec::Exec(?:ToLog|ToStack)?\s+(`[^`]*`|"[^"]*"|'[^']*')\s*$/, app + ': nsExec command not quoted as one parameter: ' + line.trim());
+      if (app === 'tekst') assert.strictEqual(execs.filter(l => l.includes('`${DOKUMENTI_FIND_LEGACY}`')).length, 2, app + ': both legacy checks quoted');
       assert.ok(block.includes('!define DOKUMENTI_FIND_LEGACY `"$CmdPath" /C tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${DOKUMENTI_LEGACY_EXE}" /FO CSV /NH | "$SYSDIR\\findstr.exe" /B /I /C:"\\"${DOKUMENTI_LEGACY_EXE}\\""`'), app + ': tasklist like electron-builder\'s per-user FIND_PROCESS');
       assert.ok(block.includes('!searchreplace DOKUMENTI_LEGACY_NAME "${DOKUMENTI_LEGACY_EXE}" ".exe" ""'));
-      assert.match(block, /dokumentiCheckLegacy:\n      nsExec::Exec \$\{DOKUMENTI_FIND_LEGACY\}\n      Pop \$R0\n      \$\{If\} \$R0 == 0\n        MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION `\$\{DOKUMENTI_LEGACY_NAME\} is still running\.[^`]*` \/SD IDCANCEL IDRETRY dokumentiCheckLegacy\n        Quit\n/);
+      assert.match(block, /dokumentiCheckLegacy:\n      nsExec::Exec `\$\{DOKUMENTI_FIND_LEGACY\}`\n      Pop \$R0\n      \$\{If\} \$R0 == 0\n        MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION `\$\{DOKUMENTI_LEGACY_NAME\} is still running\.[^`]*` \/SD IDCANCEL IDRETRY dokumentiCheckLegacy\n        Quit\n/);
       assert.ok(block.indexOf('dokumentiCheckLegacy:') < block.indexOf('!insertmacro _CHECK_APP_RUNNING'));
-      for (const at of [block.indexOf('nsExec::Exec ${DOKUMENTI_FIND_LEGACY}'), block.indexOf('dokumentiCheckLegacy:')]) {
+      for (const at of [block.indexOf('nsExec::Exec `${DOKUMENTI_FIND_LEGACY}`'), block.indexOf('dokumentiCheckLegacy:')]) {
         const before = block.slice(0, at);
         assert.ok(before.lastIndexOf('!ifndef BUILD_UNINSTALLER') > before.lastIndexOf('!endif'), app + ': legacy check only in the installer');
       }

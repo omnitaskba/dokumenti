@@ -330,11 +330,16 @@ function electronDist(root) {
 }
 
 function electronExtra(root) {
-  const v = require(require.resolve('electron/package.json', { paths: [root] })).version;
+  const pkgFile = require.resolve('electron/package.json', { paths: [root] });
+  const v = require(pkgFile).version;
+  // dist/ only exists once the host Electron was downloaded (Electron 45's npm package has no postinstall: `npm test` / `npm
+  // start` fetch it, a fresh `npm ci` does not). The package itself ships the same LICENSE file.
+  const distLicence = path.join(electronDist(root), 'LICENSE');
+  const licence = fs.existsSync(distLicence) ? distLicence : path.join(path.dirname(pkgFile), 'LICENSE');
   return {
     name: 'Electron', version: v, licence: 'MIT', homepage: 'https://www.electronjs.org',
     note: 'The app runtime. Electron embeds Chromium and Node.js; their licences, and those of every library they include, are in LICENSES.chromium.html next to this file.',
-    text: fs.readFileSync(path.join(electronDist(root), 'LICENSE'), 'utf8'),
+    text: fs.readFileSync(licence, 'utf8'),
   };
 }
 
