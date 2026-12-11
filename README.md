@@ -37,6 +37,14 @@ To open files with these apps by default: select an `.xlsx` (or `.docx`) file in
 
 Requirements: Windows 10 or 11, 64-bit.
 
+**Easiest: install from the Microsoft Store.** No warnings, and Windows keeps the app up to date:
+
+- [Tabele in the Microsoft Store](https://apps.microsoft.com/detail/9N4XXQHW7JCB)
+- [Slova in the Microsoft Store](https://apps.microsoft.com/detail/9MZWB85HBBD1)
+- [Skripta in the Microsoft Store](https://apps.microsoft.com/detail/9P3V3X2WBDMK)
+
+Or install without the Store:
+
 1. Download the installer of the app you want:
    - [Tabele 1.0.7](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.7/Tabele-1.0.7-win-x64-setup.exe)
    - [Slova 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.1/Slova-1.1.1-win-x64-setup.exe)
@@ -45,8 +53,9 @@ Requirements: Windows 10 or 11, 64-bit.
    Each release on the [releases page](https://github.com/omnitaskba/dokumenti/releases) also has a portable
    `…-win-x64.zip` (unzip it anywhere and run the `.exe` inside).
 
-The Windows builds are **not yet signed**, so Windows warns you twice: once when downloading and once when
-installing. Both warnings are expected. Only continue if you downloaded the file from the links above.
+The installers downloaded from here are **not yet signed** (the Store versions are signed by Microsoft), so Windows
+warns you twice: once when downloading and once when installing. Both warnings are expected. Only continue if you
+downloaded the file from the links above.
 
 1. **Download** the `…-setup.exe` file. If the browser says the file "isn't commonly downloaded" or "could harm your
    device", open the downloads list, click the **…** next to the file and choose **Keep**, then **Keep anyway**

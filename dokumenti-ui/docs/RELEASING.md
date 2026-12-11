@@ -288,12 +288,21 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 
 ## Microsoft Store
 
-The three apps can also be distributed through the Microsoft Store, next to the direct downloads (setup.exe, zip,
-DMG). Publisher: OMNITASK d.o.o. Sarajevo (verified Partner Center developer account). Everything below is the same for
-Tabele, Slova and Skripta; the shared code is `dokumenti-ui/scripts/store-win.js`.
+The three apps are in the Microsoft Store, next to the direct downloads (setup.exe, zip, DMG). Publisher: OMNITASK
+d.o.o. Sarajevo (verified Partner Center developer account). Everything below is the same for Tabele, Slova and
+Skripta; the shared code is `dokumenti-ui/scripts/store-win.js`.
 
-Items marked *(unverified)* could not be checked when this was written: the package can only be built and installed
-on Windows, and Partner Center was not opened.
+| App | Store ID | Store page | First Store version (live 2026-12-11) |
+| --- | --- | --- | --- |
+| Tabele | `9N4XXQHW7JCB` | https://apps.microsoft.com/detail/9N4XXQHW7JCB | 1.0.7 |
+| Slova | `9MZWB85HBBD1` | https://apps.microsoft.com/detail/9MZWB85HBBD1 | 1.1.1 |
+| Skripta | `9P3V3X2WBDMK` | https://apps.microsoft.com/detail/9P3V3X2WBDMK | 1.0.4 |
+
+**The Store does not pick up a GitHub release by itself.** Every new version needs its own Store submission with the
+new `.appx` ("Submitting an update" below); until then Store users stay on the previous version.
+
+Items marked *(unverified)* could not be checked when this was written. The first submissions (December 2026) went
+through Partner Center in the browser; what that showed is written into "Submitting" below.
 
 ### What the Store package is
 
@@ -396,23 +405,59 @@ logs stay in `dist\store\out\`. On macOS (or without the identity values) it sto
 
 ### Submitting (Partner Center)
 
-For a new product, Partner Center asks for these sections; for an update, only Packages (and "What's new") change.
+Partner Center: `https://partner.microsoft.com/dashboard` → Apps and games → the app. A new product has six sections;
+all must show "Complete" before **Submit for certification** works. Order that works: Pricing, Properties, Age
+ratings, **Packages**, then Store listings (the listings page does not open until a package is uploaded, because the
+languages come from the package), then Submission options.
 
-- **Packages**: upload `dist\<App>-<version>-win-x64-store.appx` as built (unsigned). Device family: Windows 10/11
-  Desktop. Partner Center checks that Identity Name, Publisher, Publisher display name and the display name match
-  the product's reserved values *(unverified: the exact error texts)*.
-- **Pricing and availability**: free; markets as wanted.
-- **Properties**: category **Productivity**; privacy policy URL `https://dokumenti.omnitask.ba/privacy`; website /
-  support contact `https://dokumenti.omnitask.ba`. Product declarations as true for the app (it does not collect
-  personal information without consent: diagnostics are opt-in).
-- **Age ratings**: the IARC questionnaire (no violence, no user-to-user communication, no purchases; the "Report a
-  problem" form creates a public GitHub issue — answer the questions about user-generated content accordingly).
-- **Store listings**: English (en-US) and Bosnian (bs) — the manifest declares both, so both listings are required.
-  Texts: `dokumenti-ui/docs/STORE-LISTING.md`. Screenshots are required (at least one desktop screenshot; take them
-  from the Windows app). *(unverified: the current minimum size Partner Center accepts; check the upload page)*
-- **Submission options → Restricted capabilities**: `runFullTrust` needs a short justification; the text is in
-  `STORE-LISTING.md` ("runFullTrust justification").
+- **Pricing and availability**: free (base price: pick a currency, retail price 0); all markets.
+- **Properties**: category **Productivity**; "collects personal information": Yes, with privacy policy URL
+  `https://dokumenti.omnitask.ba/privacy` (the opt-in diagnostics and the problem report form); website / support
+  contact `https://dokumenti.omnitask.ba`.
+- **Age ratings**: the IARC questionnaire, app type "All Other App Types", every question answered "No". The last
+  step asks to accept the IARC terms before saving; answers are lost if the page is left before Save.
+- **Packages**: drag in `dist\<App>-<version>-win-x64-store.appx` as built (unsigned) and wait for "Validated".
+  Device family: Windows 10/11 Desktop (ticked automatically). Make sure you are on the right app's page: a package
+  dropped on another app's page fails validation there and has to be removed. The warning "restricted capabilities
+  require approval: runFullTrust" is expected; it is answered in Submission options.
+- **Store listings**: English (en-US) and Bosnian (bs); the manifest declares both, so both are required. Texts:
+  `dokumenti-ui/docs/STORE-LISTING.md` (description, up to 7 features, short description, keywords, copyright,
+  developed by). Keywords: at most 7, 21 words in all. Screenshots: PNG, 1920×1080 works (1366×768 or larger); four
+  per language were used. Upload them one at a time and wait for each thumbnail; several at once were only partly
+  accepted. Leave "What's new" empty on a first submission.
+- **Submission options**: publish as soon as it passes certification. **Restricted capabilities**: the `runFullTrust`
+  justification from `STORE-LISTING.md`. The field keeps only the first 500 characters; use the short version.
 - Notes for certification: the app needs no account or sign-in; it works offline.
+
+Certification of the first submissions took under two days (submitted 2026-12-09, live 2026-12-11). Microsoft mails
+the result to the account's address.
+
+### Submitting an update
+
+For every new version, after `npm run store:win` on the Windows PC:
+
+1. Partner Center → the app → **Update** (starts a new submission that copies everything from the last one).
+2. **Packages**: upload the new `.appx` and remove the old one. The package version must be higher than the
+   published one.
+3. **Store listings**: fill "What's new in this version" in both languages; change other texts or screenshots only
+   if the app changed (keep `STORE-LISTING.md` in step).
+4. **Submit for certification.**
+
+The same can be done without the browser through the Microsoft Store submission API (create a submission, upload
+the package, commit). That is not scripted yet; only the status check below is.
+
+### Checking the status (Store API)
+
+```
+MSSTORE_ENV_FILE=<file with the credentials> dokumenti-ui/scripts/store-status.sh
+```
+
+Read-only. It prints, per app, the pending submission and its status (`PreProcessing`, `Certification`, `Release`,
+`CertificationFailed`, … with errors and certification reports); "pending=none" with a published submission id means
+the last submission is live. The credentials file is a plain `KEY=value` file outside the repository with
+`MSSTORE_TENANT_ID`, `MSSTORE_CLIENT_ID` and `MSSTORE_CLIENT_SECRET`: a Microsoft Entra application that Partner
+Center → Account settings → User management → Microsoft Entra applications lists with the Manager role. Never commit
+it. The API works on an app only after its first submission was made in Partner Center.
 
 ### Pre-submission checklist
 

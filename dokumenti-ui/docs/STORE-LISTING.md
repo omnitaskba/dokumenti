@@ -3,7 +3,7 @@
 Texts for Partner Center → (app) → Store listings, in English (en-US) and Bosnian (bs); the packages declare both
 languages, so both listings are needed. Everything here describes what the Windows apps do today (top-level README,
 the apps' READMEs); keep it in step with them. Limits checked: short description at most 200 characters, at most 7
-search terms of at most 30 characters each. How to build and submit: `RELEASING.md` → "Microsoft Store".
+search terms of at most 30 characters each (21 words in all). How to build and submit: `RELEASING.md` → "Microsoft Store".
 
 Common to all three:
 
@@ -136,13 +136,13 @@ Before you rely on it:
 - Slova for Windows opens and saves .docx only; it cannot open .doc files.
 - Complex documents (text boxes, embedded charts, unusual layouts) may look different than in Word. Keep a copy of
   important files until you have checked the result.
-- Page numbers cannot be inserted yet, and dates are inserted as plain text.
+- Dates are inserted as plain text.
 - Spell checking does not mark anything in the Windows version yet.
 
 **Features:**
 - Open, edit and save Word documents (.docx)
 - Styles, fonts, sizes, bold, italic, underline, colours, alignment, line and paragraph spacing, lists
-- Tables, images, links, page breaks, horizontal lines and symbols
+- Tables, images, text boxes, page numbers, links, page breaks and symbols
 - Paper size (A4, Letter), orientation and margins
 - Comments and track changes: accept or reject one change or all
 - Find and replace, word count and zoom
@@ -176,13 +176,13 @@ Prije nego što se oslonite na nju:
 - Aplikacija Slova za Windows otvara i sprema samo .docx; ne može otvoriti .doc datoteke.
 - Složeni dokumenti (okviri s tekstom, ugrađeni grafikoni, neobičan raspored) mogu izgledati drugačije nego u Wordu.
   Sačuvajte kopiju važnih datoteka dok ne provjerite rezultat.
-- Brojevi stranica se još ne mogu umetnuti, a datumi se umeću kao običan tekst.
+- Datumi se umeću kao običan tekst.
 - Provjera pravopisa u verziji za Windows još ništa ne označava.
 
 **Funkcije:**
 - Otvaranje, uređivanje i spremanje Word dokumenata (.docx)
 - Stilovi, fontovi, veličine, podebljano, kurziv, podvučeno, boje, poravnanje, prored i razmak pasusa, liste
-- Tabele, slike, linkovi, prijelomi stranice, horizontalne linije i simboli
+- Tabele, slike, okviri s tekstom, brojevi stranica, linkovi, prijelomi stranice i simboli
 - Veličina papira (A4, Letter), orijentacija i margine
 - Komentari i praćenje izmjena: prihvatanje ili odbijanje jedne ili svih izmjena
 - Pronalaženje i zamjena, broj riječi i zumiranje
@@ -286,7 +286,16 @@ Skripta je sada u Microsoft Storeu. Ažuriranja stižu preko Storea.
 ## runFullTrust justification
 
 Partner Center asks why the package declares the restricted capability `runFullTrust` (Submission options →
-Restricted capabilities). The same text serves all three apps; replace the name.
+Restricted capabilities). The same text serves all three apps; replace the name. The field keeps only the first 500
+characters, so use the short version:
+
+> Tabele is an Electron desktop app packaged as MSIX (Desktop Bridge). Like every packaged Win32 app it needs
+> runFullTrust: its executable is a normal Win32 process that opens and saves the documents the user picks in the
+> standard file dialogs or via "Open with", and prints through the Windows print dialog. Nothing more: no drivers, no
+> services, no autostart, no admin rights, no changes to file type defaults. It works offline. Updates come through
+> the Microsoft Store.
+
+Longer background, for reference only:
 
 > Tabele is a Windows desktop application built with Electron and packaged as MSIX with the Desktop Bridge. Every
 > packaged Win32 desktop app needs runFullTrust: the app's executable is a regular Win32 process (Electron/Chromium
