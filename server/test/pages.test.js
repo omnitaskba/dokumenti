@@ -73,6 +73,20 @@ test('privacy describes Skripta AI suggestions in both languages', async () => {
   } finally { await s.close(); }
 });
 
+test('privacy says the website is served through Cloudflare, which sees visitors\' IP addresses', async () => {
+  const s = await start();
+  try {
+    const en = await (await s.req('/privacy')).text();
+    const bs = await (await s.req('/privacy?lang=bs')).text();
+    const site = (body, heading) => body.slice(body.indexOf(heading), body.indexOf('<h2>', body.indexOf(heading) + 1));
+    const enSite = site(en, '<h2>This website</h2>');
+    const bsSite = site(bs, '<h2>Ova stranica</h2>');
+    assert.match(enSite, /dokumenti\.omnitask\.ba is served through Cloudflare, which, as the hosting and proxy provider, sees visitors’ IP addresses/);
+    assert.match(bsSite, /dokumenti\.omnitask\.ba poslužuje se preko Cloudflarea, koji kao pružalac hostinga i proxyja vidi IP adrese posjetilaca/);
+    for (const part of [enSite, bsSite]) assert.match(part, /href="https:\/\/www\.cloudflare\.com\/privacypolicy\/"/);
+  } finally { await s.close(); }
+});
+
 test('security headers on pages, API and errors; no CORS; no inline script', async () => {
   const s = await start();
   try {

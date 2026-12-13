@@ -193,7 +193,7 @@ function privacyBody(lang, days) {
 <p>Ono što pošaljete kroz obrazac „Prijavi problem“ u aplikaciji postaje <strong>javni issue na GitHubu</strong> u repozitoriju <a href="${ISSUES}">omnitaskba/dokumenti</a>: naslov, opis, verzija aplikacije, operativni sistem i jezik. Ne upisujte lične podatke. Naš server ne čuva tekst prijave, samo broj issuea. Ako želite da se prijava ukloni, pišite nam.</p>
 
 <h2>Ova stranica</h2>
-<p>Ova web stranica ne koristi kolačiće (osim prijave za administratora), analitiku ni vanjske fontove i skripte.</p>
+<p>Ova web stranica ne koristi kolačiće (osim prijave za administratora), analitiku ni vanjske fontove i skripte. Web stranica dokumenti.omnitask.ba poslužuje se preko Cloudflarea, koji kao pružalac hostinga i proxyja vidi IP adrese posjetilaca (<a href="${CLOUDFLARE_PRIVACY}">Cloudflareova politika privatnosti</a>).</p>
 
 <h2>Kontakt</h2>
 <p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
@@ -242,7 +242,7 @@ function privacyBody(lang, days) {
 <p>What you send through “Report a problem” in the app becomes a <strong>public GitHub issue</strong> in <a href="${ISSUES}">omnitaskba/dokumenti</a>: the title, description, app version, operating system and language. Do not include personal details. Our server does not keep the text, only the issue number. If you want a report removed, write to us.</p>
 
 <h2>This website</h2>
-<p>This website uses no cookies (except the administrator’s login), no analytics and no external fonts or scripts.</p>
+<p>This website uses no cookies (except the administrator’s login), no analytics and no external fonts or scripts. The website dokumenti.omnitask.ba is served through Cloudflare, which, as the hosting and proxy provider, sees visitors’ IP addresses (<a href="${CLOUDFLARE_PRIVACY}">Cloudflare’s privacy policy</a>).</p>
 
 <h2>Contact</h2>
 <p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
