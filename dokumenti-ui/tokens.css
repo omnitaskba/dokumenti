@@ -25,6 +25,9 @@
   --skripta: #a4461a;
   --skripta-strong: #7c3311;
   --skripta-tint: #fbe6d8;
+  --xmlviewer: #0369a1;
+  --xmlviewer-strong: #075985;
+  --xmlviewer-tint: #e0f2fe;
   --accent: var(--tabele);
   --accent-strong: var(--tabele-strong);
   --accent-tint: var(--tabele-tint);
@@ -59,6 +62,9 @@
   --skripta: #f4a77a;
   --skripta-strong: #f8c6a6;
   --skripta-tint: #45261a;
+  --xmlviewer: #7dd3fc;
+  --xmlviewer-strong: #bae6fd;
+  --xmlviewer-tint: #0c2f44;
   --accent: var(--tabele);
   --accent-strong: var(--tabele-strong);
   --accent-tint: var(--tabele-tint);

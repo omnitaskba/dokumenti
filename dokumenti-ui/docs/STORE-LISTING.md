@@ -1,11 +1,11 @@
-# Microsoft Store listings: Tabele, Slova, Skripta
+# Microsoft Store listings: Tabele, Slova, Skripta, XML Prikaz
 
 Texts for Partner Center → (app) → Store listings, in English (en-US) and Bosnian (bs); the packages declare both
 languages, so both listings are needed. Everything here describes what the Windows apps do today (top-level README,
 the apps' READMEs); keep it in step with them. Limits checked: short description at most 200 characters, at most 7
 search terms of at most 30 characters each (21 words in all). How to build and submit: `RELEASING.md` → "Microsoft Store".
 
-Common to all three:
+Common to all four:
 
 | Field | Value |
 | --- | --- |
@@ -283,10 +283,117 @@ Skripta je sada u Microsoft Storeu. Ažuriranja stižu preko Storea.
 
 ---
 
+## XML Prikaz
+
+Internal key `xmlviewer` (folder, tag `xmlviewer-v…`); the Store name is XML Prikaz ("XML Viewer" was taken). Store ID
+`9PDWGCZ4VXXW`. "Prikaz" is a name and is not translated. Screenshots (1920×1080, made-up sample data):
+`xmlviewer/docs/store/en/` and `xmlviewer/docs/store/bs/`.
+
+| Field | Value |
+| --- | --- |
+| Category | Developer tools (alternative: Productivity) |
+| Copyright and trademark info | Copyright © 2026 OMNITASK d.o.o. Sarajevo |
+| Developed by | OMNITASK d.o.o. Sarajevo |
+
+### English
+
+**Product name:** XML Prikaz
+
+**Short description** (≤ 200):
+A fast, free XML viewer: opens large XML files in seconds as a tree of elements, values and attributes, with search and copying. View only.
+
+**Description:**
+
+XML Prikaz is an XML viewer for large, deeply nested files. It opens a file of several megabytes in about a second and
+shows it as a tree with three columns: Element, Value and Attributes (the Attributes column appears when the file has
+attributes). Only the rows on screen are drawn, so expanding everything stays quick even with a hundred thousand
+elements.
+
+Open the tree one level at a time, to a chosen depth (1 to 4) or all at once. Search looks through element names,
+attributes and values, shows only the matches with the elements around them, highlights them and counts them ("3 of
+42"). The status bar shows the path of the selected element, such as /catalog/product[3]/price. Copy a value, an
+element as formatted XML, its path or its attributes.
+
+XML Prikaz only shows files; it never changes or saves them. A file that is not well-formed opens with the reason and
+the line where it went wrong. It works without an internet connection and needs no account. It is free and open
+source (GNU GPL v3), made by OMNITASK d.o.o. Sarajevo. Light and dark appearance; the interface is in English and
+Bosnian.
+
+**Features:**
+- Opens large XML files quickly (several MB in about a second); view only, the file is never changed
+- Tree with three columns: Element, Value and Attributes, with resizable columns
+- Expand and collapse one level, to depth 1–4, or everything at once
+- Search in names, attributes and values, with highlights, "N of M" and next / previous
+- Copy a value, an element as formatted XML, its path or its attributes
+- Not well-formed files show the reason and the line; UTF-8, UTF-16 and other declared encodings
+- Light and dark appearance; English and Bosnian interface; free, offline, no account
+
+**Search terms:** xml viewer, xml, xml reader, xml tree, xml file, xsd, open xml
+
+**What's new in this version** (first submission):
+First release of XML Prikaz. Updates come through the Store.
+
+### Bosanski
+
+**Naziv proizvoda:** XML Prikaz
+
+**Kratki opis** (≤ 200):
+Brz, besplatan preglednik XML datoteka: velike XML datoteke otvara za tren kao stablo elemenata, vrijednosti i atributa, s pretragom i kopiranjem. Samo pregled.
+
+**Opis:**
+
+XML Prikaz je preglednik velikih XML datoteka s dubokom strukturom. Datoteku od nekoliko megabajta otvara za oko
+jednu sekundu i prikazuje je kao stablo s tri kolone: Element, Vrijednost i Atributi (kolona Atributi se pojavljuje
+kada datoteka ima atribute). Crtaju se samo redovi koji su na ekranu, pa je i otvaranje svega brzo, čak i sa sto
+hiljada elemenata.
+
+Stablo otvarate nivo po nivo, do odabrane dubine (1 do 4) ili sve odjednom. Pretraga traži u nazivima elemenata,
+atributima i vrijednostima, prikazuje samo pronađeno s elementima oko njega, označava pogotke i broji ih ("3 od 42").
+Statusna traka prikazuje putanju odabranog elementa, npr. /catalog/product[3]/price. Kopirajte vrijednost, element
+kao formatiran XML, njegovu putanju ili atribute.
+
+XML Prikaz datoteke samo prikazuje; nikada ih ne mijenja niti sprema. Datoteka koja nije ispravan XML otvara se s
+razlogom i redom u kojem je greška. Radi bez interneta i ne traži nalog. Besplatan je i otvorenog koda (GNU GPL v3),
+a napravio ga je OMNITASK d.o.o. Sarajevo. Svijetli i tamni izgled; interfejs je na bosanskom i engleskom jeziku.
+
+**Funkcije:**
+- Brzo otvara velike XML datoteke (nekoliko MB za oko sekundu); samo pregled, datoteka se nikad ne mijenja
+- Stablo s tri kolone: Element, Vrijednost i Atributi, s promjenjivom širinom kolona
+- Otvaranje i zatvaranje po nivoima, do dubine 1–4, ili svega odjednom
+- Pretraga naziva, atributa i vrijednosti, s označavanjem, "N od M" i sljedećim / prethodnim pogotkom
+- Kopiranje vrijednosti, elementa kao formatiranog XML-a, putanje ili atributa
+- Za neispravan XML prikazuje razlog i red; UTF-8, UTF-16 i druga deklarisana kodiranja
+- Svijetli i tamni izgled; interfejs na bosanskom i engleskom; besplatno, bez interneta, bez naloga
+
+**Pojmovi za pretragu:** xml, xml preglednik, pregled xml, xml datoteka, xml stablo, xsd, xml viewer
+
+**Šta je novo u ovoj verziji** (prva prijava):
+Prvo izdanje aplikacije XML Prikaz. Ažuriranja stižu preko Storea.
+
+### runFullTrust (XML Prikaz)
+
+XML Prikaz does not print and never writes the files it opens, so its text differs from the one below (450
+characters; Partner Center takes the English one):
+
+> XML Prikaz is an Electron desktop app packaged as MSIX (Desktop Bridge). Like every packaged Win32 app it needs
+> runFullTrust: its executable is a normal Win32 process that reads the XML files the user picks in the standard file
+> dialog or via "Open with". It only displays them and never changes them. No drivers, no services, no autostart, no
+> admin rights, no changes to file type defaults. It works offline. Updates come through the Microsoft Store.
+
+Bosanski, za referencu:
+
+> XML Prikaz je Electron desktop aplikacija upakovana kao MSIX (Desktop Bridge). Kao svaka upakovana Win32 aplikacija
+> treba runFullTrust: njen izvršni program je običan Win32 proces koji čita XML datoteke koje korisnik odabere u
+> standardnom dijalogu ili preko "Otvori pomoću". Samo ih prikazuje i nikad ih ne mijenja. Bez drajvera, servisa,
+> automatskog pokretanja, administratorskih prava i promjena zadanih aplikacija. Radi bez interneta. Ažuriranja stižu
+> preko Microsoft Storea.
+
+---
+
 ## runFullTrust justification
 
 Partner Center asks why the package declares the restricted capability `runFullTrust` (Submission options →
-Restricted capabilities). The same text serves all three apps; replace the name. The field keeps only the first 500
+Restricted capabilities). The same text serves Tabele, Slova and Skripta; replace the name (XML Prikaz: its own text above). The field keeps only the first 500
 characters, so use the short version:
 
 > Tabele is an Electron desktop app packaged as MSIX (Desktop Bridge). Like every packaged Win32 app it needs

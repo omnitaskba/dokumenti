@@ -8,7 +8,7 @@
 //   stub.requests -> [{ method, path, body }]               await stub.close()
 const http = require('http');
 
-const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta'];
+const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta', 'xmlviewer'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const VERSION_RE = /^[0-9A-Za-z.+_-]{1,40}$/;
 const cpLen = s => [...s].length;

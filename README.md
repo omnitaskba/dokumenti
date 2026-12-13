@@ -7,6 +7,7 @@ Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo.
 | **Tabele** | Opens, edits and saves Excel spreadsheets (`.xlsx`; imports `.xls`, `.csv`, `.tsv`) | Available |
 | **Slova** (formerly Tekst) | Opens, edits and saves Word documents (`.docx`; imports `.doc`) | Available |
 | **Skripta** | Writes screenplays in the standard layout; opens and saves Fountain files, imports and exports Final Draft (`.fdx`), exports PDF | Available |
+| **XML Prikaz** | Views large XML files as a tree of elements, values and attributes, with search and copying (view only) | Windows: Microsoft Store, in certification; no direct downloads yet. macOS: not released yet |
 
 The apps are in English and Bosnian.
 
@@ -42,6 +43,7 @@ Requirements: Windows 10 or 11, 64-bit.
 - [Tabele in the Microsoft Store](https://apps.microsoft.com/detail/9N4XXQHW7JCB)
 - [Slova in the Microsoft Store](https://apps.microsoft.com/detail/9MZWB85HBBD1)
 - [Skripta in the Microsoft Store](https://apps.microsoft.com/detail/9P3V3X2WBDMK)
+- [XML Prikaz in the Microsoft Store](https://apps.microsoft.com/detail/9PDWGCZ4VXXW) (available once Microsoft's certification is complete)
 
 Or install without the Store:
 
@@ -96,6 +98,7 @@ Good to know:
 - `tabele/` — the Tabele app (Electron).
 - `tekst/` — the Slova app, formerly Tekst (Electron; the folder keeps its old name).
 - `skripta/` — the Skripta app (Electron).
+- `xmlviewer/` — the XML Prikaz app, an XML viewer (Electron; the folder keeps its working name `xmlviewer`).
 - `server/` — the companion service behind https://dokumenti.omnitask.ba (feedback, opt-in diagnostics, update check).
 - `dokumenti-ui/` — the look shared by all Dokumenti apps: colours and sizes (`tokens.json`), components, the icon
   pack, the toolbar layout script and the release scripts. Each app copies what it needs from here when it builds.
@@ -107,7 +110,7 @@ You do not need any of this to use the apps: the downloads above are complete an
 You need Node.js 22 or later and macOS.
 
 ```
-cd tabele          # or: cd tekst, cd skripta
+cd tabele          # or: cd tekst, cd skripta, cd xmlviewer
 npm install
 npm test          # unit tests
 npm start         # run in development
@@ -118,10 +121,10 @@ Signed, notarised release builds are described in `dokumenti-ui/docs/RELEASING.m
 
 ## Licence
 
-Tabele, Skripta and the shared `dokumenti-ui` package are free software under the
+Tabele, Skripta, XML Prikaz and the shared `dokumenti-ui` package are free software under the
 [GNU General Public License, version 3](LICENSE). Slova is free software under the
 [GNU Affero General Public License, version 3](tekst/LICENSE), because it is built on the AGPL-licensed
 [SuperDoc](https://github.com/superdoc-dev/superdoc) editor (version 1.47.2). Tabele includes HyperFormula (GPL-3.0), ExcelJS (MIT) and
-other open-source components; the full list with licence texts ships inside each app (About ▸ Third-party notices). The icon pack is based on [Lucide](https://lucide.dev) (ISC).
+other open-source components; the full list with licence texts ships inside each app (About ▸ Third-party notices). XML Prikaz ships no third-party runtime packages besides Electron and the Lucide-based icons. The icon pack is based on [Lucide](https://lucide.dev) (ISC).
 
 Copyright © 2026 OMNITASK d.o.o. Sarajevo.

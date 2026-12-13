@@ -8,7 +8,7 @@
 // support-server.js sits next to this file in the apps' generated/ folders, and in ../support/ in dokumenti-ui
 const server = (() => { try { return require('./support-server'); } catch (e) { return require('../support/support-server'); } })();
 
-const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta'];
+const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta', 'xmlviewer'];
 const FIRST_CHECK_MS = 20 * 1000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const PROMPT_AGAIN_MS = 24 * 60 * 60 * 1000;

@@ -4,7 +4,7 @@
 // Plain Node (no Electron), shared; copied into each app's src/main/generated/. Contract: dokumenti/server/API.md.
 const { REPO_NEW_ISSUE } = require('./support-server');
 
-const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta'];
+const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta', 'xmlviewer'];
 const TYPES = ['problem', 'request'];
 const LIMITS = { title: [3, 120], description: [10, 5000], appVersion: 40, os: 80 };
 const FALLBACK_MAX = 6000; // characters of the whole pre-filled URL (browsers and GitHub cope with this)

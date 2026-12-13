@@ -30,10 +30,12 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
-const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta'];
+const APPS = ['tabele', 'tekst', 'prezentacije', 'skripta', 'xmlviewer'];
 const SEMVER = /^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 const REL = 'https://github.com/omnitaskba/dokumenti/releases';
 const cap = s => s[0].toUpperCase() + s.slice(1);
+// the release asset names where they are not the capitalised key (XML Prikaz: XMLPrikaz-<v>-…, no space)
+const ASSET_BASE = { xmlviewer: 'XMLPrikaz' };
 
 // -> null when valid, else the first bad field (API.md §4: app, version, platform, arch). Stricter than the server
 // (which ignores anything else) so that tests notice a client sending more: the check may carry the anonymous count
@@ -95,7 +97,7 @@ function start({ port = 0, host = '127.0.0.1', latest = null, notes = 'Faster op
     const version = url.searchParams.get('version');
     const arch = url.searchParams.get('arch');
     const L = stub.latest;
-    const asset = stub.assetBase || cap(app), tagName = `${stub.tag || `${app}-v`}${L}`;
+    const asset = stub.assetBase || ASSET_BASE[app] || cap(app), tagName = `${stub.tag || `${app}-v`}${L}`;
     if (squirrel) {
       if (!L || !newer(L, version)) { res.writeHead(204); return res.end(); }
       return send(200, { url: stub.zipUrl || `${REL}/download/${tagName}/${asset}-${L}-universal.zip`, name: L, notes: stub.notes, pub_date: stub.published });

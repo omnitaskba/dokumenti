@@ -142,12 +142,14 @@ the Mac with `dokumenti-ui/scripts/win-installer-check.js` (ssh, key auth; the P
 with `--host <ssh host>` or `DOKUMENTI_WIN_HOST`):
 
 ```sh
-# from the repository root; <app> = tabele | tekst (Slova) | skripta; S = the file you will upload
+# from the repository root; <app> = tabele | tekst (Slova) | skripta | xmlviewer (XML Prikaz); S = the file you will upload
 S=tekst/dist/Slova-1.1.1-win-x64-setup.exe
 node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode fresh     --setup $S
 node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode upgrade   --setup $S --uninstall-first --baseline-release tekst-v1.0.6
 node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode reinstall --setup $S --restore-release tekst-v1.0.6
 # Tabele / Skripta: the same three, with --baseline-release / --restore-release <app>-v<previous version>
+# XML Prikaz (no published version yet: fresh only; download names have no space):
+node dokumenti-ui/scripts/win-installer-check.js --app xmlviewer --mode fresh --setup xmlviewer/dist/XMLPrikaz-1.0.0-win-x64-setup.exe
 ```
 
 - **fresh**: uninstalls what is registered (app data kept), then installs; **upgrade**: from the previous *published*
@@ -288,15 +290,16 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 
 ## Microsoft Store
 
-The three apps are in the Microsoft Store, next to the direct downloads (setup.exe, zip, DMG). Publisher: OMNITASK
-d.o.o. Sarajevo (verified Partner Center developer account). Everything below is the same for Tabele, Slova and
-Skripta; the shared code is `dokumenti-ui/scripts/store-win.js`.
+Tabele, Slova and Skripta are in the Microsoft Store, next to the direct downloads (setup.exe, zip, DMG); XML Prikaz
+(key `xmlviewer`) has its product reserved. Publisher: OMNITASK d.o.o. Sarajevo (verified Partner Center developer
+account). Everything below is the same for all four apps; the shared code is `dokumenti-ui/scripts/store-win.js`.
 
 | App | Store ID | Store page | First Store version (live 2026-12-11) |
 | --- | --- | --- | --- |
 | Tabele | `9N4XXQHW7JCB` | https://apps.microsoft.com/detail/9N4XXQHW7JCB | 1.0.7 |
 | Slova | `9MZWB85HBBD1` | https://apps.microsoft.com/detail/9MZWB85HBBD1 | 1.1.1 |
 | Skripta | `9P3V3X2WBDMK` | https://apps.microsoft.com/detail/9P3V3X2WBDMK | 1.0.4 |
+| XML Prikaz | `9PDWGCZ4VXXW` | https://apps.microsoft.com/detail/9PDWGCZ4VXXW | 1.0.0 (submitted 2026-12-13, in certification) |
 
 **The Store does not pick up a GitHub release by itself.** Every new version needs its own Store submission with the
 new `.appx` ("Submitting an update" below); until then Store users stay on the previous version.
@@ -312,7 +315,8 @@ through Partner Center in the browser; what that showed is written into "Submitt
 - **Unsigned.** Packages submitted to the Store are signed by Microsoft; no certificate is needed or used
   (`CSC_LINK`, `WIN_CSC_LINK` and similar variables are ignored for this build).
 - Manifest: Identity Name / Publisher / Publisher display name from Partner Center (below); Application Id = the
-  product name (`Tabele`, `Slova`, `Skripta`); DisplayName = the product name unless overridden; languages `en-US`
+  product name without spaces (`Tabele`, `Slova`, `Skripta`, `XMLPrikaz`; also the `.appx` file name:
+  `XMLPrikaz-<version>-win-x64-store.appx`); DisplayName = the product name unless overridden; languages `en-US`
   and `bs`; capability `runFullTrust` (an Electron app packaged with the desktop bridge); `MinVersion` 10.0.17763.0
   (Windows 10 1809), `MaxVersionTested` 10.0.26100.0 (Windows 11 24H2); tile background transparent.
 - **Version**: package.json `x.y.z` becomes `x.y.z.0` (electron-builder's `getVersionInWeirdWindowsForm` with
@@ -321,7 +325,7 @@ through Partner Center in the browser; what that showed is written into "Submitt
   package.json before each submission, as for any release. Pre-release versions (`1.0.7-beta.1`) are refused by the
   build, because they would become `1.0.7.0`, the same as `1.0.7`.
 - **File types**: exactly the ones the setup.exe registers in the app's `scripts/installer-win.nsh` (Tabele `.xlsx`
-  `.xlsm` `.xls` `.csv` `.tsv`; Slova `.docx`; Skripta `.fountain` `.fdx`), as `uap:FileTypeAssociation` entries. A
+  `.xlsm` `.xls` `.csv` `.tsv`; Slova `.docx`; Skripta `.fountain` `.fdx`; XML Prikaz `.xml`), as `uap:FileTypeAssociation` entries. A
   packaged app is only offered under "Open with"; Windows never makes it the default by itself.
 - **Tiles and logos**: drawn on every build from the app's `build/icon.png` into `dist/store/resources/appx/` (nothing
   to commit): `StoreLogo` (50×50), `Square44x44Logo` (44×44, plus `targetsize-16/24/32/48/256` plated and
@@ -340,7 +344,7 @@ When the app runs from a Store package, Electron sets `process.windowsStore` to 
 - the updater is off entirely (`update-main.js`): no update check requests, no `first` / `daily` count flags, no
   automatic checks, no update window, no "The update was not installed" message, no cleanup of installer downloads,
   no "Check for Updates…" in the Windows Help menu;
-- the Help tab has no "Check for updates…" (all three apps; the preload asks `update:in-app` synchronously);
+- the Help tab has no "Check for updates…" (all four apps; the preload asks `update:in-app` synchronously);
 - Settings has no Updates block (`update-settings.js`);
 - About shows "Installed from the Microsoft Store" / "Instalirano iz trgovine Microsoft Store" under the version;
 - `app.setAppUserModelId()` is not called (the package gives the app its identity; a different one would split its
@@ -352,12 +356,12 @@ setup.exe / zip copies are unchanged.
 ### One-time: the identity values from Partner Center
 
 1. Partner Center → Apps and games → **New product** → MSIX or PWA app, and reserve the name (one product per app:
-   Tabele, Slova, Skripta). If a name is taken and you reserve another one (e.g. "Tabele – Excel files"), that exact
+   Tabele, Slova, Skripta, XML Prikaz). If a name is taken and you reserve another one (e.g. "Tabele – Excel files"), that exact
    reserved name must become the package's DisplayName (`displayName` below).
 2. For each app: **(app) → Product management → Product identity**. Copy:
    - `Package/Identity/Name` → `identityName` (different per app, e.g. `12345OMNITASKdoo.Tabele`)
-   - `Package/Identity/Publisher` → `publisher` (`CN=…`, the same for all three)
-   - `Package/Properties/PublisherDisplayName` → `publisherDisplayName` (the same for all three)
+   - `Package/Identity/Publisher` → `publisher` (`CN=…`, the same for all apps)
+   - `Package/Properties/PublisherDisplayName` → `publisherDisplayName` (the same for all apps)
    The page also shows the Package Family Name (PFN), the Package SID and the Store ID; the build does not need them.
 3. Put them in **`dokumenti-ui/store-identity.json`** (git-ignored; never commit it — the values are not secret, but
    they are account-specific): copy `dokumenti-ui/store-identity.example.json` and replace every `PASTE…` value.

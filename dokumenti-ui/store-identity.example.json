@@ -5,6 +5,7 @@
   "apps": {
     "tabele": { "identityName": "PASTE.TabelePackageIdentityName", "displayName": "Tabele" },
     "tekst": { "identityName": "PASTE.SlovaPackageIdentityName", "displayName": "Slova" },
-    "skripta": { "identityName": "PASTE.SkriptaPackageIdentityName", "displayName": "Skripta" }
+    "skripta": { "identityName": "PASTE.SkriptaPackageIdentityName", "displayName": "Skripta" },
+    "xmlviewer": { "identityName": "PASTE.XMLPrikazPackageIdentityName", "displayName": "XML Prikaz" }
   }
 }

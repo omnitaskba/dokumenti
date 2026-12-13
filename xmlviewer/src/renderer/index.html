@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" class="dk-root dk-window" data-app="xmlviewer">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self' blob: data:; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self'">
+  <title>XML Prikaz</title>
+  <!-- shared Dokumenti look, copied from ../dokumenti-ui by scripts/sync-ui.js (generated, do not edit) -->
+  <link rel="stylesheet" href="generated/tokens.css">
+  <link rel="stylesheet" href="generated/components.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Primary menu (shared dokumenti-ui: components.css .dk-toolbar / .dk-tabrow, generated/toolbar.js, generated/filemenu.js),
+       as in Skripta: the tab row (filled File button = the file menu, the tabs) above the menu strip. -->
+  <header id="bar" class="dk-toolbar">
+    <div id="tabrow" class="dk-tabrow">
+      <button type="button" id="filebtn" class="dk-filebtn"><span data-dk-icon="file"></span><span data-i18n="menu.file">File</span><span class="dk-filebtn__chev" data-dk-icon="chevron-down"></span></button>
+      <div id="grouptabs" class="dk-tabs" role="tablist" data-i18n-label="group.label">
+        <button type="button" class="dk-tab" role="tab" id="tab-home" data-group="home" aria-controls="options" aria-selected="true" data-i18n="group.home">Home</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-help" data-group="help" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.help">Help</button>
+      </div>
+    </div>
+    <div id="options" class="dk-panel dk-toolbar__options" role="toolbar" aria-labelledby="tab-home"></div>
+  </header>
+  <div id="strip-store" hidden></div>
+  <main id="viewer" class="dk-panel">
+    <div id="tree-head" class="tree-head" role="presentation">
+      <div class="col col-name" data-i18n="col.element">Element</div>
+      <div id="col-resize" class="col-resize" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-label="col.resize"></div>
+      <div class="col col-value" data-i18n="col.value">Value</div>
+      <div id="col-resize-attr" class="col-resize col-resize-attr" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-label="col.resizeAttributes"></div>
+      <div class="col col-attr" data-i18n="col.attributes">Attributes</div>
+    </div>
+    <div id="tree" class="tree" role="tree" tabindex="0" aria-multiselectable="false">
+      <div id="tree-spacer" class="tree-spacer"></div>
+      <div id="tree-rows" class="tree-rows"></div>
+    </div>
+    <div id="empty" class="state" hidden>
+      <div class="state-box">
+        <h2 data-i18n="empty.title">Open an XML file</h2>
+        <p data-i18n="empty.hint"></p>
+        <button type="button" class="dk-btn dk-btn--primary" id="empty-open" data-i18n="empty.open">Open…</button>
+      </div>
+    </div>
+    <div id="error" class="state" hidden>
+      <div class="state-box">
+        <h2 id="error-title"></h2>
+        <p id="error-what" data-i18n="error.malformed"></p>
+        <p id="error-where" class="where"></p>
+        <button type="button" class="dk-btn" id="error-open" data-i18n="error.open">Open another file…</button>
+      </div>
+    </div>
+  </main>
+  <footer id="status">
+    <span id="status-path" class="path" title=""></span>
+    <span class="spacer"></span>
+    <span id="status-info" class="info" aria-live="polite"></span>
+  </footer>
+  <div id="loading" data-i18n="status.loading">Opening…</div>
+  <div id="settings" class="modal" hidden>
+    <div class="dk-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <h2 id="settings-title" data-i18n="settings.title">Settings</h2>
+      <div class="dk-field">
+        <label for="set-language" data-i18n="settings.language">Language</label>
+        <select id="set-language" class="dk-input"></select>
+      </div>
+      <p class="hint" data-i18n="settings.languageHint"></p>
+      <!-- Updates block: shared, rendered by generated/update-settings.js -->
+      <div id="settings-updates"></div>
+      <!-- Diagnostics section: shared, rendered by generated/support-settings.js -->
+      <div id="settings-diagnostics"></div>
+      <div class="actions"><button type="button" class="dk-btn dk-btn--primary done" data-i18n="settings.done">Done</button></div>
+    </div>
+  </div>
+  <script src="generated/icons.js"></script>
+  <script src="generated/toolbar.js"></script>
+  <script src="generated/filemenu.js"></script>
+  <script src="generated/support-settings.js"></script>
+  <script src="generated/update-settings.js"></script>
+  <script src="build/app.js"></script>
+</body>
+</html>

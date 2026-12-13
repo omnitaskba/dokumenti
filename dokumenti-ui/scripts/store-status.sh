@@ -9,7 +9,7 @@ TOKEN=$(curl -s -X POST "https://login.microsoftonline.com/$TENANT/oauth2/token"
   --data-urlencode "client_secret=$SEC" --data-urlencode "resource=https://manage.devcenter.microsoft.com" \
   | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("access_token") or ("ERR "+d.get("error","")+" "+d.get("error_description","")[:200]))')
 case "$TOKEN" in ERR*) echo "token: $TOKEN"; exit 1;; esac
-for pair in Tabele:9N4XXQHW7JCB Slova:9MZWB85HBBD1 Skripta:9P3V3X2WBDMK; do
+for pair in Tabele:9N4XXQHW7JCB Slova:9MZWB85HBBD1 Skripta:9P3V3X2WBDMK XMLPrikaz:9PDWGCZ4VXXW; do
   name=${pair%%:*}; id=${pair##*:}
   app=$(curl -s -H "Authorization: Bearer $TOKEN" "https://manage.devcenter.microsoft.com/v1.0/my/applications/$id")
   sub=$(print -r -- "$app" | python3 -c 'import sys,json

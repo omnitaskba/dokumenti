@@ -1,0 +1,36 @@
+{
+  "name": "xmlviewer",
+  "productName": "XML Prikaz",
+  "version": "1.0.0",
+  "description": "A fast XML viewer for large, deeply nested files: a tree of elements, values and attributes, with search, depth control and copying. View only.",
+  "main": "src/main/main.js",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "author": "OMNITASK d.o.o. Sarajevo",
+  "copyright": "Copyright © 2026 OMNITASK d.o.o. Sarajevo",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/omnitaskba/dokumenti"
+  },
+  "bundleId": "app.omnitask.XMLPrikaz",
+  "devDependencies": {
+    "@electron/asar": "4.3.4",
+    "@electron/packager": "20.3.1",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.1",
+    "esbuild": "0.28.2"
+  },
+  "scripts": {
+    "start": "node scripts/bundle.js && electron .",
+    "test": "node scripts/sync-ui.js && node node_modules/electron/install.js && node test/run.js",
+    "sample": "node scripts/make-big-sample.js",
+    "icon": "node scripts/make-icon.js",
+    "bundle": "node scripts/bundle.js",
+    "build": "node scripts/build.js",
+    "smoke": "node test/smoke.js",
+    "build:win": "node scripts/build.js --win",
+    "installer:win": "node scripts/build.js --win --installer",
+    "store:win": "node scripts/build.js --win --store",
+    "icon:win": "node scripts/make-icon.js --ico"
+  }
+}

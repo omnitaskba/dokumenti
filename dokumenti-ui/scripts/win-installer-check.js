@@ -9,7 +9,7 @@
 //   node dokumenti-ui/scripts/win-installer-check.js --app tekst --mode upgrade \
 //     --setup tekst/dist/Slova-1.1.1-win-x64-setup.exe --baseline-release tekst-v1.0.6 --restore-release tekst-v1.0.6
 //
-//   --app tabele|tekst|skripta   which app (tekst = Slova)
+//   --app tabele|tekst|skripta|xmlviewer   which app (tekst = Slova, xmlviewer = XML Prikaz)
 //   --mode fresh|upgrade|reinstall
 //        fresh: the registered copy is uninstalled first (app data kept), then the setup must install from scratch;
 //        upgrade: an older version must be registered (install one with --baseline-…); reinstall: the same version.
@@ -43,7 +43,7 @@ function args(argv) {
     if (k === 'uninstall-first') { o.uninstallFirst = true; continue; }
     o[k.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = argv[++i];
   }
-  if (!['tabele', 'tekst', 'skripta'].includes(o.app)) throw new Error('--app tabele|tekst|skripta');
+  if (!['tabele', 'tekst', 'skripta', 'xmlviewer'].includes(o.app)) throw new Error('--app tabele|tekst|skripta|xmlviewer');
   if (!['fresh', 'upgrade', 'reinstall'].includes(o.mode)) throw new Error('--mode fresh|upgrade|reinstall');
   if (!o.setup && !o.setupRelease) throw new Error('--setup <file> or --setup-release <tag>');
   if (!o.host) throw new Error('--host <ssh host> (or set DOKUMENTI_WIN_HOST)');
@@ -65,8 +65,10 @@ function appFacts(app) {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const nshFile = path.join(root, 'scripts', 'installer-win.nsh');
   const nsh = fs.readFileSync(nshFile, 'utf8');
-  const fileTypes = require('./store-win').fileTypesFromNsh(nshFile, pkg.productName);
-  const progIdPrefix = (new RegExp(`!macro ${pkg.productName}Type EXT DESC\\s*\\n\\s*WriteRegStr SHCTX "Software\\\\Classes\\\\([A-Za-z]+)\\.\\$\\{EXT\\}"`).exec(nsh) || [])[1];
+  // the NSIS macros are named after the product name without spaces (XML Prikaz: XMLPrikazType); the other apps' names have none
+  const macroName = pkg.productName.replace(/\s+/g, '');
+  const fileTypes = require('./store-win').fileTypesFromNsh(nshFile, macroName);
+  const progIdPrefix = (new RegExp(`!macro ${macroName}Type EXT DESC\\s*\\n\\s*WriteRegStr SHCTX "Software\\\\Classes\\\\([A-Za-z]+)\\.\\$\\{EXT\\}"`).exec(nsh) || [])[1];
   const registeredName = (/WriteRegStr SHCTX "Software\\RegisteredApplications" "([^"]+)"/.exec(nsh) || [])[1];
   if (!progIdPrefix || !registeredName) throw new Error(`cannot read the ProgID / RegisteredApplications name from ${nshFile}`);
   const legacyExe = (/^!define DOKUMENTI_LEGACY_EXE "([^"]+)"/m.exec(nsh) || [])[1];
@@ -118,7 +120,8 @@ function main() {
     setup: pick(o.setup, o.setupRelease), baseline: pick(o.baseline, o.baselineRelease), restore: pick(o.restore, o.restoreRelease),
   };
   // the setup under test must be this version of this app
-  const want = `${facts.productName}-${facts.version}-win-x64-setup.exe`;
+  // (download file names use the product name without spaces: XMLPrikaz-…; Tabele, Slova, Skripta unchanged)
+  const want = `${facts.productName.replace(/\s+/g, '')}-${facts.version}-win-x64-setup.exe`;
   if (o.setup && path.basename(o.setup) !== want) throw new Error(`--setup is ${path.basename(o.setup)}, but ${o.app}/package.json says ${want}`);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'win-installer-check-'));
   const cfgFile = path.join(tmp, `check-${o.app}-${o.mode}.json`);

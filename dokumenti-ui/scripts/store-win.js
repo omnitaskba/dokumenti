@@ -1,5 +1,5 @@
 'use strict';
-// Microsoft Store package of a Dokumenti app (Tabele, Slova, Skripta): dist/<App>-<version>-win-x64-store.appx, built
+// Microsoft Store package of a Dokumenti app (Tabele, Slova, Skripta, XML Prikaz): dist/<App>-<version>-win-x64-store.appx, built
 // with electron-builder's AppX target from the folder the app's `node scripts/build.js --win` packaged
 // (dist/<App>-win32-x64, `prepackaged`: Tabele.exe and app.asar are not rebuilt or edited). Shared; used by each app's
 // scripts/build.js as `node scripts/build.js --win --store` (npm run store:win). See docs/RELEASING.md "Microsoft Store".
@@ -40,6 +40,13 @@ const MIN_VERSION = '10.0.17763.0'; // Windows 10 1809
 const MAX_VERSION_TESTED = '10.0.26100.0'; // Windows 11 24H2
 const SIGNING_ENV = ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD', 'CSC_NAME'];
 
+/**
+ * The product name without spaces ("XML Prikaz" -> "XMLPrikaz"; Tabele, Slova, Skripta unchanged): the installer-win.nsh
+ * macro prefix (<Name>Type), the package's Application Id (letters, digits and dots only) and the .appx file name
+ * (GitHub turns spaces in release asset names into dots). The exe keeps the product name (<productName>.exe).
+ */
+const compactName = productName => String(productName).replace(/\s+/g, '');
+
 // ---------------------------------------------------------------- version
 
 /** package.json version -> the package version the Store sees (a.b.c.0). Throws for anything else. */
@@ -59,7 +66,7 @@ function storeVersion(version) {
 const PLACEHOLDER = /PASTE|XXXX|<|>/;
 
 /**
- * The package identity for `app` (package.json name: 'tabele' | 'tekst' (Slova) | 'skripta'): { identityName, publisher, publisherDisplayName,
+ * The package identity for `app` (package.json name: 'tabele' | 'tekst' (Slova) | 'skripta' | 'xmlviewer'): { identityName, publisher, publisherDisplayName,
  * displayName, source }. Environment first, then the JSON file ({ publisher, publisherDisplayName,
  * apps: { <app>: { identityName, displayName?, publisher?, publisherDisplayName? } } }). Throws with every problem
  * and where the values come from.
@@ -109,9 +116,10 @@ function identity({ app, productName, env = process.env, file } = {}) {
 /** [{ ext, name }] from the setup.exe's "Open with" registration (installer-win.nsh `!insertmacro <App>Type "ext" "desc"`). */
 function fileTypesFromNsh(nshFile, productName) {
   const nsh = fs.readFileSync(nshFile, 'utf8');
-  const re = new RegExp(`^\\s*!insertmacro ${productName}Type "([a-z0-9]+)" "([^"]+)"\\s*$`, 'gm');
+  const macro = compactName(productName);
+  const re = new RegExp(`^\\s*!insertmacro ${macro}Type "([a-z0-9]+)" "([^"]+)"\\s*$`, 'gm');
   const types = [...nsh.matchAll(re)].map(m => ({ ext: m[1], name: m[2] }));
-  if (!types.length) throw new Error(`no "!insertmacro ${productName}Type" lines in ${nshFile}`);
+  if (!types.length) throw new Error(`no "!insertmacro ${macro}Type" lines in ${nshFile}`);
   return types;
 }
 
@@ -282,7 +290,7 @@ function config({ root, pkg, outDir, buildResources, id, fileTypes }) {
       publisher: id.publisher,
       publisherDisplayName: id.publisherDisplayName,
       displayName: id.displayName,
-      applicationId: pkg.productName, // Application Id inside the package (fixed; not derived from identityName)
+      applicationId: compactName(pkg.productName), // Application Id inside the package (fixed; not derived from identityName)
       languages: LANGUAGES,
       backgroundColor: 'transparent',
       showNameOnTiles: false,
@@ -291,7 +299,7 @@ function config({ root, pkg, outDir, buildResources, id, fileTypes }) {
       setBuildNumber: false, // Version = x.y.z.0
       minVersion: MIN_VERSION,
       maxVersionTested: MAX_VERSION_TESTED,
-      artifactName: `${pkg.productName}-${pkg.version}-win-x64-store.\${ext}`,
+      artifactName: `${compactName(pkg.productName)}-${pkg.version}-win-x64-store.\${ext}`,
     },
     // "Open with" candidates exactly as the setup.exe registers them (uap:FileTypeAssociation; never the default)
     fileAssociations: fileTypes.map(t => ({ ext: t.ext, name: t.name })),
@@ -319,7 +327,7 @@ function describe({ pkg, pre }) {
     `  Publisher display name  ${pre.id.publisherDisplayName}   (${src.publisherDisplayName})`,
     `  Display name            ${pre.id.displayName}   (${src.displayName})`,
     `  Version                 ${pre.version}`,
-    `  Application Id          ${pkg.productName}; x64; languages ${LANGUAGES.join(', ')}; capability runFullTrust`,
+    `  Application Id          ${compactName(pkg.productName)}; x64; languages ${LANGUAGES.join(', ')}; capability runFullTrust`,
     `  File types ("Open with") ${pre.fileTypes.map(t => '.' + t.ext).join(' ')}`,
   ].join('\n');
 }
@@ -359,7 +367,7 @@ async function build({ root, pkg, appDir, pre }) {
     config: config({ root, pkg, outDir, buildResources, id: pre.id, fileTypes: pre.fileTypes }),
     publish: 'never',
   });
-  const name = `${pkg.productName}-${pkg.version}-win-x64-store.appx`;
+  const name = `${compactName(pkg.productName)}-${pkg.version}-win-x64-store.appx`;
   const file = path.join(root, 'dist', name);
   fs.rmSync(file, { force: true });
   fs.renameSync(path.join(outDir, name), file); // dist/store/out keeps electron-builder's logs
@@ -370,7 +378,7 @@ async function build({ root, pkg, appDir, pre }) {
 
 module.exports = {
   IDENTITY_FILE, ENV, LANGUAGES, MIN_VERSION, MAX_VERSION_TESTED, ASSETS, SCALES,
-  storeVersion, identity, fileTypesFromNsh, decodePNG, encodePNG, opaqueBox, resample, compose, assetList, storeAssets,
+  compactName, storeVersion, identity, fileTypesFromNsh, decodePNG, encodePNG, opaqueBox, resample, compose, assetList, storeAssets,
   config, preflight, describe, dryRun, build,
 };
 
@@ -411,7 +419,7 @@ if (require.main === module && process.argv[2] === '--self-test') {
         e => /identityName is missing/.test(e.message) && /publisher is missing/.test(e.message) && /publisherDisplayName is missing/.test(e.message) &&
           /Product management > Product identity/.test(e.message) && /DOKUMENTI_STORE_IDENTITY_NAME/.test(e.message) && /store-identity\.json/.test(e.message));
       const example = path.join(__dirname, '..', 'store-identity.example.json');
-      for (const app of ['tabele', 'tekst', 'skripta']) {
+      for (const app of ['tabele', 'tekst', 'skripta', 'xmlviewer']) {
         assert.throws(() => identity({ app, productName: app, env: {}, file: example }), e => /placeholder/.test(e.message), 'the example file is never accepted');
       }
       assert.throws(() => identity({ app: 'skripta', productName: 'Skripta', env: {}, file: write('id2.json', GOOD) }), /identityName is missing/);
@@ -420,7 +428,7 @@ if (require.main === module && process.argv[2] === '--self-test') {
       assert.throws(() => identity({ app: 'tabele', productName: 'Tabele', env: {}, file: write('id5.json', '{ nope') }), /not valid JSON/);
     });
     t('file types: read from every app\'s installer-win.nsh (the setup.exe\'s "Open with" list), macro named after productName', () => {
-      const want = { tabele: ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'], tekst: ['docx'], skripta: ['fountain', 'fdx'] };
+      const want = { tabele: ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'], tekst: ['docx'], skripta: ['fountain', 'fdx'], xmlviewer: ['xml'] };
       for (const [dir, exts] of Object.entries(want)) {
         const root = path.join(__dirname, '..', '..', dir);
         const nsh = path.join(root, 'scripts', 'installer-win.nsh');
@@ -466,6 +474,20 @@ if (require.main === module && process.argv[2] === '--self-test') {
       const plain = storeAssets(iconFile, path.join(tmp, 'plain'), { plain: true }).map(a => a.file).sort();
       assert.deepStrictEqual(plain, ['LargeTile.png', 'SmallTile.png', 'Square150x150Logo.png', 'Square44x44Logo.png', 'StoreLogo.png', 'Wide310x150Logo.png']);
     });
+    t('a product name with a space (XML Prikaz): Application Id, file name and nsh macro without it; display name from the identity', () => {
+      assert.deepStrictEqual(['Tabele', 'Slova', 'Skripta', 'XML Prikaz'].map(compactName), ['Tabele', 'Slova', 'Skripta', 'XMLPrikaz']);
+      const pkg = { name: 'xmlviewer', productName: 'XML Prikaz', version: '1.0.0', bundleId: 'app.omnitask.XMLPrikaz', copyright: 'c' };
+      const file = write('id-xv.json', { ...GOOD, apps: { xmlviewer: { identityName: 'OMNITASKdoo.XMLPrikaz', displayName: 'XML Prikaz – tree and search' } } });
+      const id = identity({ app: 'xmlviewer', productName: 'XML Prikaz', env: {}, file });
+      assert.strictEqual(id.displayName, 'XML Prikaz – tree and search', 'the reserved name, when it differs from productName');
+      assert.strictEqual(identity({ app: 'xmlviewer', productName: 'XML Prikaz', env: { DOKUMENTI_STORE_DISPLAY_NAME: 'XML Reader' }, file }).displayName, 'XML Reader');
+      assert.strictEqual(identity({ app: 'xmlviewer', productName: 'XML Prikaz', env: {}, file: write('id-xv2.json', { ...GOOD, apps: { xmlviewer: { identityName: 'OMNITASKdoo.XMLPrikaz' } } }) }).displayName, 'XML Prikaz');
+      const c = config({ root: '/r', pkg, outDir: '/o', buildResources: '/b', id, fileTypes: [{ ext: 'xml', name: 'XML Document' }] });
+      assert.deepStrictEqual([c.appx.applicationId, c.appx.displayName, c.appx.artifactName, c.productName], ['XMLPrikaz', 'XML Prikaz – tree and search', 'XMLPrikaz-1.0.0-win-x64-store.${ext}', 'XML Prikaz']);
+      assert.ok(/^[A-Za-z][A-Za-z0-9.]*$/.test(c.appx.applicationId), 'a valid AppX Application Id');
+      assert.deepStrictEqual(fileTypesFromNsh(write('xv.nsh', '!insertmacro XMLPrikazType "xml" "XML Document"\n'), 'XML Prikaz'), [{ ext: 'xml', name: 'XML Document' }]);
+      assert.ok(/Application Id {10}XMLPrikaz;/.test(describe({ pkg, pre: { id, version: '1.0.0.0', fileTypes: [{ ext: 'xml' }] } })));
+    });
     t('config: appx x64, identity, languages en + bs, runFullTrust, x.y.z.0, file types, never signed or published', () => {
       const pkg = { name: 'tabele', productName: 'Tabele', version: '1.0.6', bundleId: 'app.omnitask.Tabele', copyright: 'c' };
       const id = identity({ app: 'tabele', productName: 'Tabele', env: {}, file: write('id6.json', GOOD) });
@@ -484,7 +506,7 @@ if (require.main === module && process.argv[2] === '--self-test') {
       assert.strictEqual(c.directories.buildResources, '/b');
     });
     t('electron-builder (when installed next to an app): the AppX behaviour this relies on', () => {
-      for (const app of ['tabele', 'tekst', 'skripta']) {
+      for (const app of ['tabele', 'tekst', 'skripta', 'xmlviewer']) {
         const lib = path.join(__dirname, '..', '..', app, 'node_modules', 'app-builder-lib');
         if (!fs.existsSync(lib)) continue;
         const src = fs.readFileSync(path.join(lib, 'out', 'targets', 'AppxTarget.js'), 'utf8');

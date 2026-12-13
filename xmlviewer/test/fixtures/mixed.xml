@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- a comment before the root is not shown -->
+<?xml-stylesheet type="text/xsl" href="x.xsl"?>
+<ga:report xmlns:ga="urn:example:report" xmlns="urn:default" ga:version="5" id='r&amp;1'>
+  <title>Q&amp;A &#x10D;&#269; &lt;ok&gt;</title>
+  <note><![CDATA[a <b> & c]]></note>
+  <empty/>
+  <flag on="yes"/>
+  <multi>line one
+	line two</multi>
+  <para>Text before <b>bold</b> and after<!-- inside --><?pi data?></para>
+  <item n="1">first</item>
+  <item n="2">second</item>
+  <item n="3"><!-- only a comment -->third</item>
+  <ws>   </ws>
+</ga:report>

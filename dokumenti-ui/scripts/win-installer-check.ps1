@@ -1,4 +1,4 @@
-# Windows installer check for a Dokumenti app (Tabele, Slova, Skripta), run on the Windows PC by
+# Windows installer check for a Dokumenti app (Tabele, Slova, Skripta, XML Prikaz), run on the Windows PC by
 # win-installer-check.js (on the Mac, over ssh). Per user, no admin rights needed. Touches only the app under test:
 #   1. refuses to run while the app (or its pre-rename exe) is running;
 #   2. backs up the app's settings folder (%APPDATA%\<dataDir>) beside it and records a sha256 of every file;

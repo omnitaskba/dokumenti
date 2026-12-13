@@ -1,0 +1,198 @@
+/* XML Prikaz's own styles. Loaded after the shared Dokumenti files (generated/tokens.css, generated/components.css).
+   Chrome colours, radii, shadows and control sizes come only from the Dokumenti token variables; dark mode is the
+   tokens' [data-theme="dark"] set (app.js follows the system's appearance). */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  background: transparent; /* the window ground is <html class="dk-window"> */
+}
+
+/* ------------------------------------------------------------------ top: primary menu (as Skripta) */
+#bar {
+  flex: none;
+  position: relative;
+  z-index: 20; /* tooltips above the tree */
+  padding: 8px 12px 12px;
+}
+#options { position: relative; }
+#options .dk-option { padding: 0 8px; }
+#options > .dk-cluster:last-child > .dk-tip:last-child > .dk-tooltip,
+#options > .dk-cluster:last-child > :last-child > .dk-tip:last-child > .dk-tooltip { left: auto; right: 0; transform: none; }
+/* the depth buttons: digits only, the cluster's label in front */
+#options .depth-label { padding: 0 2px 0 6px; color: var(--ink-muted); font-size: 12px; }
+#options .depth-btn { min-width: 30px; justify-content: center; padding: 0 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#options .depth-btn[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent-strong); }
+/* the search field with its previous / next buttons */
+#options .search { display: inline-flex; align-items: center; gap: 2px; }
+#options .search .dk-input { width: min(300px, 34vw); padding-left: 30px; }
+#options .search .lens { position: relative; display: inline-flex; align-items: center; }
+#options .search .lens > .dk-icon, #options .search .lens > svg { position: absolute; left: 8px; width: 16px; height: 16px; color: var(--ink-muted); pointer-events: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#options .search .dk-input::-webkit-search-cancel-button { cursor: pointer; }
+
+/* ------------------------------------------------------------------ the tree */
+#viewer {
+  flex: 1;
+  min-height: 0;
+  margin: 0 12px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  --row-h: 22px;
+  --indent: 14px;
+  --col-name: 420px;
+  --zebra: color-mix(in srgb, var(--surface-header) 70%, var(--surface-chrome));
+  --sel: var(--accent);
+  --on-sel: var(--on-accent);
+  --sel-blur: var(--accent-tint);
+  --mark: #ffd84d;
+  --on-mark: #141c2b;
+}
+.tree-head {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 26px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-header);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  user-select: none;
+}
+.tree-head .col { display: flex; align-items: center; padding: 0 10px; overflow: hidden; white-space: nowrap; }
+.tree-head .col-name { width: var(--col-name); flex: none; box-sizing: border-box; }
+.tree-head .col-value { flex: 1; min-width: 0; }
+/* the Attributes column: only for a document with attributes (#viewer.with-attrs, decided once at parse time) */
+.tree-head { padding-right: var(--sbw, 0px); } /* a classic scroll bar (Windows) narrows the rows: keep the header in line */
+.tree-head .col-attr, .col-resize-attr, .row .c-attr { display: none; }
+.with-attrs .tree-head .col-attr { display: flex; width: var(--col-attr); flex: none; box-sizing: border-box; }
+.with-attrs .col-resize-attr { display: block; }
+.col-resize { flex: none; width: 9px; margin: 0 -4px; position: relative; z-index: 1; cursor: col-resize; }
+.col-resize::after { content: ""; position: absolute; left: 4px; top: 5px; bottom: 5px; width: 1px; background: var(--line-strong); }
+.col-resize:hover::after, .col-resize:focus-visible::after, .col-resize.dragging::after { background: var(--accent); width: 2px; left: 3px; }
+.col-resize:focus-visible { outline: none; }
+
+.tree {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow-y: auto;
+  overflow-x: hidden;
+  outline: none;
+  background: var(--surface-content);
+  contain: strict;
+}
+.tree-spacer { width: 1px; }
+.tree-rows { position: absolute; left: 0; right: 0; top: 0; }
+.row {
+  position: absolute; /* each row placed by its own translateY (row index × row height), see render() */
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  height: var(--row-h);
+  line-height: var(--row-h);
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.row.odd { background: var(--zebra); }
+.row[hidden] { display: none; } /* pooled rows past the end of a shorter list (display: flex above would show them) */
+.row .c-name { width: var(--col-name); flex: none; box-sizing: border-box; display: flex; align-items: center; overflow: hidden; padding-right: 8px; }
+.row .c-val { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 10px; font-family: var(--font-mono); font-size: 12px; }
+.row .tw { flex: none; width: 16px; height: var(--row-h); display: inline-flex; align-items: center; justify-content: center; color: var(--ink-muted); }
+.row .tw.open svg { transform: rotate(90deg); }
+.row .tw svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform .08s ease; }
+.row .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.row .nm { color: var(--ink); }
+.row.nonel .nm { color: var(--ink-muted); font-style: italic; }
+.with-attrs .row .c-attr { display: block; width: var(--col-attr); flex: none; box-sizing: border-box; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 10px; font-family: var(--font-mono); font-size: 12px; }
+.row .c-attr .ad { color: var(--ink-muted); }
+.row mark { background: var(--mark); color: var(--on-mark); border-radius: 2px; }
+.row.sel { background: var(--sel-blur); }
+.tree:focus .row.sel { background: var(--sel); color: var(--on-sel); }
+.tree:focus .row.sel .nm, .tree:focus .row.sel .tw { color: var(--on-sel); }
+.tree:focus .row.sel .ad, .tree:focus .row.sel.nonel .nm { color: color-mix(in srgb, var(--on-sel) 78%, transparent); }
+.tree:focus .row.sel mark { background: var(--mark); color: var(--on-mark); }
+.row.current .c-name .nm { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+
+/* empty and error states (inside the tree's panel) */
+.state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--surface-content); padding: 24px; box-sizing: border-box; }
+.state[hidden] { display: none; }
+.state-box { max-width: 560px; text-align: center; }
+.state-box h2 { margin: 0 0 var(--space-3); font-size: 17px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.state-box p { margin: 0 0 var(--space-4); color: var(--ink-muted); }
+.state-box .where { font-family: var(--font-mono); font-size: 12px; color: var(--danger); overflow-wrap: anywhere; user-select: text; }
+
+/* ------------------------------------------------------------------ status bar */
+#status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 28px;
+  padding: 0 var(--space-4);
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+#status .spacer { flex: 1; }
+#status .path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  direction: rtl; /* long paths lose their start, not the selected node's name */
+  text-align: left;
+  user-select: text;
+}
+#status .path.placeholder { font-family: var(--font-ui); font-size: 12px; direction: ltr; }
+#status .info { flex: none; }
+#loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+body.ready #loading { display: none; }
+
+/* ------------------------------------------------------------------ settings (as Skripta) */
+.modal {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--ink) 25%, transparent);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  --modal-top: clamp(12px, calc(100vh - 560px), 90px);
+  padding: var(--modal-top) 16px 0;
+  box-sizing: border-box;
+  z-index: 1000;
+}
+.modal[hidden] { display: none; }
+.modal [role=dialog] {
+  width: 420px;
+  max-width: 100%;
+  max-height: calc(100vh - var(--modal-top) - 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: var(--space-5) var(--space-5) var(--space-4);
+  box-shadow: var(--shadow-pop);
+}
+.modal h2 { margin: 0 0 var(--space-4); font-size: 15px; line-height: 20px; font-weight: 600; }
+.modal .hint { color: var(--ink-muted); font-size: 12px; line-height: 16px; margin: var(--space-3) 0 var(--space-5); }
+.modal .actions { display: flex; justify-content: flex-end; gap: var(--space-3); }

@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A made-up schema for an example product catalogue (test fixture: attributes such as name, type, minOccurs). -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:cat="urn:example:catalog" targetNamespace="urn:example:catalog" elementFormDefault="qualified" cat:schemaVersion="2.1">
+  <xs:element name="catalog">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="supplier" type="cat:supplier_type" />
+        <xs:element name="categories" type="cat:categories_type" />
+        <xs:element name="products" type="cat:products_type" />
+        <xs:element name="promotions" type="cat:promotions_type" minOccurs="0" cat:since="2.0" />
+        <xs:element name="notes" minOccurs="0">
+          <xs:simpleType>
+            <xs:restriction base="xs:string">
+              <xs:maxLength value="4000" />
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:element>
+      </xs:sequence>
+      <xs:attribute name="generated" type="xs:dateTime" use="required" />
+      <xs:attribute name="currency" type="cat:currency_code" use="required" />
+    </xs:complexType>
+  </xs:element>
+  <xs:complexType name="supplier_type">
+    <xs:sequence>
+      <xs:element name="name" type="xs:string" />
+      <xs:element name="contact" type="cat:contact_type" minOccurs="0" />
+      <xs:element name="website" type="xs:anyURI" minOccurs="0" />
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:string" use="required" />
+    <xs:attribute name="country" type="cat:country_code" />
+  </xs:complexType>
+  <xs:complexType name="contact_type">
+    <xs:attribute name="email" type="xs:string" />
+    <xs:attribute name="phone" type="xs:string" />
+  </xs:complexType>
+  <xs:complexType name="categories_type">
+    <xs:sequence>
+      <xs:element name="category" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:simpleContent>
+            <xs:extension base="xs:string">
+              <xs:attribute name="id" type="xs:NCName" use="required" />
+            </xs:extension>
+          </xs:simpleContent>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="products_type">
+    <xs:sequence>
+      <xs:element name="product" type="cat:product_type" maxOccurs="unbounded" />
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="product_type">
+    <xs:sequence>
+      <xs:element name="name" type="xs:string" />
+      <xs:element name="price" type="cat:money_type" />
+      <xs:element name="stock" type="cat:quantity_type" minOccurs="0" />
+      <xs:element name="colour" type="xs:string" minOccurs="0" />
+      <xs:element name="dimensions" type="cat:dimensions_type" minOccurs="0" />
+      <xs:element name="weight" type="cat:quantity_type" minOccurs="0" />
+      <xs:element name="description" type="xs:string" minOccurs="0" />
+      <xs:element name="tags" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="tag" type="xs:NCName" minOccurs="0" maxOccurs="10" />
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="rating" type="cat:rating_type" minOccurs="0" cat:since="2.1" />
+    </xs:sequence>
+    <xs:attribute name="sku" type="cat:sku_type" use="required" />
+    <xs:attribute name="category" type="xs:NCName" use="required" />
+    <xs:attribute name="status" type="cat:status_type" default="available" />
+  </xs:complexType>
+  <xs:complexType name="money_type">
+    <xs:simpleContent>
+      <xs:extension base="xs:decimal">
+        <xs:attribute name="currency" type="cat:currency_code" use="required" />
+        <xs:attribute name="vat" type="xs:decimal" />
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+  <xs:complexType name="quantity_type">
+    <xs:simpleContent>
+      <xs:extension base="xs:decimal">
+        <xs:attribute name="unit" type="xs:string" use="required" />
+        <xs:attribute name="warehouse" type="xs:string" />
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+  <xs:complexType name="dimensions_type">
+    <xs:attribute name="unit" type="xs:string" fixed="cm" />
+    <xs:attribute name="width" type="xs:decimal" />
+    <xs:attribute name="height" type="xs:decimal" />
+    <xs:attribute name="depth" type="xs:decimal" />
+  </xs:complexType>
+  <xs:complexType name="rating_type">
+    <xs:simpleContent>
+      <xs:extension base="xs:decimal">
+        <xs:attribute name="votes" type="xs:nonNegativeInteger" />
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+  <xs:complexType name="promotions_type">
+    <xs:sequence>
+      <xs:element name="promotion" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="title" type="xs:string" />
+            <xs:element name="discount" type="xs:decimal" />
+            <xs:element name="valid_until" type="xs:date" minOccurs="0" />
+          </xs:sequence>
+          <xs:attribute name="code" type="xs:string" use="required" />
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:simpleType name="sku_type">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="P-[0-9]{4}" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="status_type">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="available" />
+      <xs:enumeration value="low" />
+      <xs:enumeration value="out-of-stock" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="currency_code">
+    <xs:restriction base="xs:string">
+      <xs:length value="3" />
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="country_code">
+    <xs:restriction base="xs:string">
+      <xs:length value="2" />
+    </xs:restriction>
+  </xs:simpleType>
+</xs:schema>
