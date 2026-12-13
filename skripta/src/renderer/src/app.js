@@ -521,9 +521,9 @@ function buildGroups() {
       makeButton({ id: 'btn-navigator', iconName: 'sidebar', label: 'page.navigator', tip: 'page.navigatorTip', option: true, pressed: ui.navigator, onClick: () => setNavigator(!ui.navigator) }),
     ),
   ];
-  // Treatment: the tab is the view switch (selectGroup / setMode). Export, then the AI suggestions; while a run is on,
-  // its progress and Cancel (#tr-ai-run) take the place of "Suggest scene summaries" (kept invisible, so the group's
-  // width stays) and the room right of it, outside the measured layout (fitAiStatus): the strip's rows never change.
+  // Treatment: the tab is the view switch (selectGroup / setMode). "Suggest scene summaries" (every scene without one),
+  // then Export; while a run is on, its progress and Cancel (#tr-ai-run) take exactly the place of the suggest button
+  // (kept invisible, so its width stays), outside the measured layout (fitAiStatus): nothing in the strip moves.
   const aiStatus = document.createElement('span');
   aiStatus.id = 'tr-ai-run';
   aiStatus.hidden = true;
@@ -540,14 +540,13 @@ function buildGroups() {
   cancel.addEventListener('click', () => aiSuggest.cancel());
   aiStatus.append(progress, cancel);
   const aiGroup = cluster(
-    makeButton({ id: 'btn-tr-suggest', iconName: 'ai', label: 'ai.suggest', tip: 'ai.suggestCurrentTip', option: true, onClick: () => runAi(() => command('aiSuggestSummary')) }),
     makeButton({ id: 'btn-tr-suggest-all', iconName: 'ai', label: 'ai.suggestAll', tip: 'ai.suggestAllTip', option: true, onClick: () => runAi(() => command('aiSuggestAllSummaries')) }),
     aiStatus,
   );
   aiGroup.classList.add('tr-ai-group');
   GROUPS.treatment = [
-    cluster(makeButton({ id: 'btn-tr-export', iconName: 'export-pdf', label: 'tr.export', option: true, onClick: () => command('exportTreatment') })),
     aiGroup,
+    cluster(makeButton({ id: 'btn-tr-export', iconName: 'export-pdf', label: 'tr.export', option: true, onClick: () => command('exportTreatment') })),
   ];
   GROUPS.review = [
     cluster(makeButton({ id: 'btn-spelling', iconName: 'spelling', label: 'review.spelling', tip: 'review.spellingTip', option: true, pressed: settings.spelling, onClick: () => api.invoke('settings:set', { spelling: !settings.spelling }) })),
@@ -767,34 +766,31 @@ function renderAiBar() {
   const all = $('btn-tr-suggest-all');
   if (!all) return;
   all.disabled = p.busy;
-  for (const id of ['btn-tr-suggest', 'btn-tr-suggest-all']) {
-    const tip = $('tip-' + id);
-    let extra = tip.querySelector('.tip-extra');
-    if (!extra) { extra = document.createElement('span'); extra.className = 'tip-extra'; tip.querySelector('[data-i18n]').after(extra); }
-    extra.textContent = p.limit != null && p.remaining != null ? t('ai.remaining', { n: p.remaining, m: p.limit }) : '';
-  }
+  const tip = $('tip-btn-tr-suggest-all');
+  let extra = tip.querySelector('.tip-extra');
+  if (!extra) { extra = document.createElement('span'); extra.className = 'tip-extra'; tip.querySelector('[data-i18n]').after(extra); }
+  extra.textContent = p.limit != null && p.remaining != null ? t('ai.remaining', { n: p.remaining, m: p.limit }) : '';
   const parts = [];
   if (p.busy) parts.push(p.total > 1 ? t('ai.progress', { n: p.done, m: p.total }) : t('ai.status.pending'));
   if (p.busy && p.limit != null && p.remaining != null) parts.push(t('ai.remaining', { n: p.remaining, m: p.limit }));
-  const text = aiPreview !== null ? aiPreview : parts.join(' · ');
+  // The line shows only the count (it has just the button's width); the daily allowance is in its tooltip.
+  const text = aiPreview !== null ? aiPreview : (parts[0] || '');
   const out = $('tr-ai-progress');
   if (out.textContent !== text) out.textContent = text;
-  out.title = text; // the whole line, when it is cut short
+  out.title = aiPreview !== null ? aiPreview : parts.join(' · ');
   $('tr-ai-run').hidden = !busy;
   all.parentElement.style.visibility = busy ? 'hidden' : ''; // its place stays (the layout measures it)
   fitAiStatus();
 }
 
-// The run line takes no room in the strip's layout (absolutely placed, see style.css): it starts where "Suggest scene
-// summaries" is and gets the room up to the strip's right edge; the text ends in an ellipsis when that is too short.
+// The run line takes no room in the strip's layout (absolutely placed, see style.css): exactly the box of "Suggest
+// scene summaries" (Export follows right after it); the text ends in an ellipsis when it is longer, Cancel always shows.
 function fitAiStatus() {
   const st = $('tr-ai-run');
   if (!st || st.hidden || !st.isConnected || !strip.contains(st)) return;
   const place = $('btn-tr-suggest-all').parentElement;
   st.style.left = place.offsetLeft + 'px';
-  const sr = strip.getBoundingClientRect();
-  const room = Math.max(0, Math.floor(sr.right - parseFloat(getComputedStyle(strip).borderRightWidth || 0) - 8 - place.getBoundingClientRect().left));
-  st.style.maxWidth = room + 'px';
+  st.style.width = place.offsetWidth + 'px';
 }
 new ResizeObserver(() => fitAiStatus()).observe(strip);
 window.addEventListener('resize', () => fitAiStatus());

@@ -751,7 +751,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(app, /case 'aiSuggestAllSummaries': return aiCommand\('all'\);/);
     const html = read('src/renderer/index.html');
     for (const idAttr of ['id="ai-consent"', 'id="settings-ai"']) assert.ok(html.includes(idAttr), idAttr);
-    for (const id of ['btn-tr-suggest', 'btn-tr-suggest-all', 'tr-ai-run', 'tr-ai-progress', 'tr-ai-cancel']) assert.ok(app.includes(`'${id}'`), id);
+    for (const id of ['btn-tr-suggest-all', 'tr-ai-run', 'tr-ai-progress', 'tr-ai-cancel']) assert.ok(app.includes(`'${id}'`), id);
     const src = read('src/renderer/src/ai-suggest.js') + read('src/renderer/src/treatment-view.js') + app;
     const keys = new Set([...src.matchAll(/\bt\('(ai\.[\w.]+)'/g)].map(m => m[1]).concat(['ai.status.pending', 'ai.status.empty', 'ai.status.long', 'ai.status.failed', 'menu.insert.aiSuggestSummary', 'menu.insert.aiSuggestAllSummaries']));
     assert.ok(keys.size >= 20, 'found ' + keys.size);
@@ -775,12 +775,16 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(app, /syn\.className = sum \? 'syn' : 'syn add';\s*syn\.textContent = sum \|\| t\('nav\.addSummary'\);/);
   });
 
-  await test('Bosnian: a scene\'s summary is its "tretman" (no "sažetak" left in the UI); English keeps "summary"', () => {
+  await test('Bosnian: a scene\'s summary is its "Treatment" (always a capital T, Bosnian endings; no "sažetak", no "tretman"); English keeps "summary"', () => {
     const bs = i18n.DICTIONARIES.bs, en = i18n.DICTIONARIES.en;
     assert.deepStrictEqual(Object.entries(bs).filter(([, v]) => /sažet/i.test(String(v))).map(([k]) => k), []);
-    assert.deepStrictEqual(['menu.insert.summary', 'menu.insert.aiSuggestSummary', 'menu.insert.aiSuggestAllSummaries', 'ai.suggestAll', 'ai.settings.switch', 'tr.summary', 'st.withSummary'].map(k => bs[k]),
-      ['Uredi tretman scene', 'Predloži tretman scene (AI)', 'Predloži tretmane scena (AI)', 'Predloži tretmane scena', 'Predlaži tretmane scena pomoću AI', 'Tretman scene', 'Scene s tretmanom']);
-    assert.match(bs['ai.consent.body'], /^Da bi napisala tretman scene, Skripta šalje tekst scene /);
+    assert.deepStrictEqual(Object.entries(bs).filter(([, v]) => /tretman/i.test(String(v))).map(([k]) => k), [], 'no "tretman"');
+    assert.deepStrictEqual(Object.entries(bs).filter(([, v]) => /treatment/.test(String(v))).map(([k]) => k), [], 'no lowercase "treatment"');
+    assert.deepStrictEqual(['menu.insert.summary', 'menu.insert.aiSuggestSummary', 'menu.insert.aiSuggestAllSummaries', 'ai.suggest', 'ai.suggestAll', 'tr.export', 'ai.settings.switch', 'tr.summary', 'st.withSummary', 'nav.addSummary'].map(k => bs[k]),
+      ['Uredi Treatment scene', 'Predloži Treatment scene (AI)', 'Predloži Treatment za sve scene (AI)', 'Predloži Treatment', 'Predloži Treatment za sve scene', 'Izvezi Treatment', 'Predlaži Treatmente scena pomoću AI', 'Treatment scene', 'Scene s Treatmentom', 'Dodaj Treatment']);
+    assert.deepStrictEqual(['ai.status.pending', 'ai.status.empty', 'ai.status.long', 'ai.status.failed'].map(k => bs[k]), ['Pisanje Treatmenta…', 'Nema teksta za Treatment', 'Scena je preduga za Treatment', 'Treatment ove scene nije uspio']);
+    assert.deepStrictEqual(['group.treatment', 'menu.treatment', 'tr.printTitle', 'tr.fileSuffix'].map(k => bs[k]), ['Treatment', 'Treatment', 'Treatment', 'Treatment']);
+    assert.match(bs['ai.consent.body'], /^Da bi napisala Treatment scene, Skripta šalje tekst scene /);
     assert.deepStrictEqual(['menu.insert.summary', 'ai.suggest', 'nav.addSummary'].map(k => en[k]), ['Edit Scene Summary', 'Suggest summary', 'Add summary']);
     assert.ok(!/sažet/i.test(read('src/renderer/index.html')), 'index.html');
   });
@@ -797,10 +801,13 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const ids = name => [...new RegExp(`GROUPS\\.${name} = \\[([\\s\\S]*?)\\n {2}\\];`).exec(app)[1].matchAll(/id: '(btn-[\w-]+)'/g)].map(m => m[1]);
     assert.deepStrictEqual(ids('home'), ['btn-undo', 'btn-redo', 'btn-element', 'btn-bold', 'btn-italic', 'btn-underline', 'btn-dual', 'btn-centered']);
     assert.deepStrictEqual(ids('page'), ['btn-paper', 'btn-navigator']);
-    assert.match(app, /GROUPS\.treatment = \[\n {4}cluster\(makeButton\(\{ id: 'btn-tr-export'[^\n]*\n {4}aiGroup,\n {2}\];/);
+    // exactly two actions: suggest for every scene without one, then Export (the per-scene suggest is on the cards)
+    assert.match(app, /GROUPS\.treatment = \[\n {4}aiGroup,\n {4}cluster\(makeButton\(\{ id: 'btn-tr-export'[^\n]*\n {2}\];/);
     const ai = /const aiGroup = cluster\(([\s\S]*?)\n {2}\);/.exec(app)[1];
-    assert.deepStrictEqual([...ai.matchAll(/id: '(btn-[\w-]+)'/g)].map(m => m[1]), ['btn-tr-suggest', 'btn-tr-suggest-all']);
-    assert.match(ai, /onClick: \(\) => runAi\(\(\) => command\('aiSuggestSummary'\)\)/);
+    assert.deepStrictEqual([...ai.matchAll(/id: '(btn-[\w-]+)'/g)].map(m => m[1]), ['btn-tr-suggest-all']);
+    assert.ok(!/'btn-tr-suggest'|ai\.suggestCurrentTip/.test(app), 'no current-scene button in the tab');
+    assert.ok(!('ai.suggestCurrentTip' in i18n.DICTIONARIES.en) && !('ai.suggestCurrentTip' in i18n.DICTIONARIES.bs), 'unused string left');
+    assert.match(read('src/renderer/src/treatment-view.js'), /suggest\.append\(el\('span', 'label', t\('ai\.suggest'\)\)\);/);
     assert.match(ai, /onClick: \(\) => runAi\(\(\) => command\('aiSuggestAllSummaries'\)\)/);
     assert.match(ai, /aiStatus,\s*$/);
     // the tab is the view: selecting it shows the Treatment view, any other the script; setMode selects the tab (and back)
@@ -815,10 +822,11 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(css, /#tr-ai-run \{ position: absolute;[^}]*white-space: nowrap; overflow: hidden; \}/);
     assert.match(css, /#tr-ai-progress \{[^}]*overflow: hidden; text-overflow: ellipsis;/);
     assert.match(app, /all\.parentElement\.style\.visibility = busy \? 'hidden' : '';/);
-    assert.match(app, /out\.title = text;/);
-    assert.match(app, /st\.style\.maxWidth = room \+ 'px';/);
+    assert.match(app, /out\.title = aiPreview !== null \? aiPreview : parts\.join/);
+    // the run line takes exactly the suggest button's box (Export follows it)
+    assert.match(app, /st\.style\.left = place\.offsetLeft \+ 'px';\s*st\.style\.width = place\.offsetWidth \+ 'px';/);
     // strings
-    const want = { en: ['Treatment', 'Treatment', 'Treatment View', 'Suggest summary', 'Suggest scene summaries', 'Export treatment'], bs: ['Tretman', 'Tretman', 'Prikaz tretmana', 'Predloži tretman', 'Predloži tretmane scena', 'Izvezi tretman'] };
+    const want = { en: ['Treatment', 'Treatment', 'Treatment View', 'Suggest summary', 'Suggest scene summaries', 'Export treatment'], bs: ['Treatment', 'Treatment', 'Prikaz Treatmenta', 'Predloži Treatment', 'Predloži Treatment za sve scene', 'Izvezi Treatment'] };
     for (const l of ['en', 'bs']) assert.deepStrictEqual(['group.treatment', 'menu.treatment', 'menu.treatment.view', 'ai.suggest', 'ai.suggestAll', 'tr.export'].map(k => i18n.DICTIONARIES[l][k]), want[l], l);
     for (const k of ['mode.script', 'mode.scriptTip', 'mode.treatmentTip']) assert.ok(!(k in i18n.DICTIONARIES.en) && !(k in i18n.DICTIONARIES.bs), 'unused string left: ' + k);
     // the menu bar: Treatment after View (as the tab after Page); View ▸ Treatment stays; Insert without the AI items
@@ -841,7 +849,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
       const file = tpl.find(m => m.id === 'file').submenu.map(i => i.id);
       assert.ok(file.includes('printTreatment') && file.includes('export'), 'File keeps export / print');
     }
-    assert.strictEqual(menuTemplate({ platform: 'darwin', t: k => i18n.translate('bs', k), actions }).find(m => m.id === 'treatmentMenu').label, 'Tretman');
+    assert.strictEqual(menuTemplate({ platform: 'darwin', t: k => i18n.translate('bs', k), actions }).find(m => m.id === 'treatmentMenu').label, 'Treatment');
     // the smoke checks the tab ⇄ view sync and the run line at every width (and 200 %)
     const smoke = read('src/main/smoke.js');
     assert.match(smoke, /const GROUPS = \['home', 'insert', 'page', 'treatment', 'review', 'help'\];/);
@@ -1516,7 +1524,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const keys = [...fileMenu.matchAll(/labelKey: '([\w.]+)'/g)].map(m => m[1]);
     const want = {
       en: ['New', 'Open…', 'Save', 'Save As…', 'Print…', 'Export as PDF…', 'Print Treatment…', 'Export Treatment as PDF…', 'Settings…'],
-      bs: ['Novo', 'Otvori…', 'Sačuvaj', 'Sačuvaj kao…', 'Štampaj…', 'Izvezi kao PDF…', 'Štampaj tretman…', 'Izvezi tretman kao PDF…', 'Postavke…'],
+      bs: ['Novo', 'Otvori…', 'Sačuvaj', 'Sačuvaj kao…', 'Štampaj…', 'Izvezi kao PDF…', 'Štampaj Treatment…', 'Izvezi Treatment kao PDF…', 'Postavke…'],
     };
     for (const lang of ['en', 'bs']) assert.deepStrictEqual(keys.map(k => i18n.DICTIONARIES[lang][k]), want[lang], lang);
     assert.deepStrictEqual(['menu.file', 'toolbar.more'].map(k => i18n.DICTIONARIES.bs[k]), ['Datoteka', 'Više']);

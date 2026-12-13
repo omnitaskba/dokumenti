@@ -291,10 +291,10 @@ body.ready #loading { display: none; }
 .tr-suggest { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--ink-muted); }
 .tr-ai-status { color: var(--ink-muted); font-size: 12px; line-height: 16px; }
 .tr-ai-status.pending { font-style: italic; }
-/* The Treatment tab's run line ("12 of 40 scenes · 38 of 50 suggestions left today", Cancel): out of the flow, in the
-   place of the (invisible) "Suggest scene summaries" and the room right of it, so the strip's layout (shared toolbar.js
-   measures the groups) never changes while a run is on; app.js fitAiStatus places it and gives it the room up to the
-   strip's edge; the text ends in an ellipsis when that is short, Cancel always shows. */
+/* The Treatment tab's run line ("12 of 40 scenes · 38 of 50 suggestions left today", Cancel): out of the flow, exactly
+   in the box of the (invisible) "Suggest scene summaries", so the strip's layout (shared toolbar.js measures the
+   groups) and the Export button after it never move while a run is on; app.js fitAiStatus places it; the text ends in
+   an ellipsis when it is longer, Cancel always shows. */
 #options > .tr-ai-group { position: relative; }
 #tr-ai-run { position: absolute; left: 0; top: 0; bottom: 0; display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; overflow: hidden; }
 #tr-ai-run[hidden] { display: none; }

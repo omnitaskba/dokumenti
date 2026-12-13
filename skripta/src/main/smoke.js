@@ -531,7 +531,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const bs = { ...(await labels()), menuFile: menuLabel('file'), scene: menuLabel('el-scene'), parenthetical: menuLabel('el-parenthetical'), title: doc.win.getTitle() };
     notes.bosnian = bs;
     await shot('4-bosnian');
-    if (bs.lang !== 'bs' || bs.file !== 'Datoteka' || JSON.stringify(bs.tabs) !== '["Početna","Umetni","Stranica","Tretman","Pregled","Pomoć"]' || bs.menuFile !== 'Datoteka' ||
+    if (bs.lang !== 'bs' || bs.file !== 'Datoteka' || JSON.stringify(bs.tabs) !== '["Početna","Umetni","Stranica","Treatment","Pregled","Pomoć"]' || bs.menuFile !== 'Datoteka' ||
       bs.scene !== 'Naslov scene' || bs.parenthetical !== 'Zagrada' || !/^Stranica \d+ od \d+$/.test(bs.status)) return fail('Bosnian UI: ' + JSON.stringify(bs));
     applySettings({ language: 'en' });
     await wait(300);
@@ -815,7 +815,8 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
   };
   const GROUPS = ['home', 'insert', 'page', 'treatment', 'review', 'help'];
   // the Treatment tab's run line ("12 of 40 scenes · …", Cancel), shown with a long text as if a run were on: the strip
-  // keeps its rows, height and every control's place; the line stays inside the strip and is cut with an ellipsis
+  // keeps its rows, height and every control's place (Export after it included); the line stays left of Export, inside
+  // the strip, and is cut with an ellipsis
   const LONG_RUN = '388 of 400 scenes · 138 of 150 suggestions left today · 138 of 150 suggestions left today';
   const CTL = `[...document.querySelectorAll('#options button')].filter(e => e.getClientRects().length && !e.closest('#tr-ai-run')).map(e => { const b = e.getBoundingClientRect(); return e.id + '@' + [b.left, b.top, b.right, b.bottom].map(Math.round).join(','); }).join(' ')`;
   const runLineCheck = async (tag) => {
@@ -826,7 +827,8 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
     const after = { ctl: await js(CTL), rows: await js("document.getElementById('options').dataset.rows"), strip: await js("JSON.stringify(document.getElementById('options').getBoundingClientRect())") };
     const p2 = await js(`window.__skripta.aiStatusPreview(${JSON.stringify(LONG_RUN)})`);
     await js('window.__skripta.aiStatusPreview(null); true');
-    const ok = p.shown && p2.inStrip && p2.cancel[2] <= p2.strip[2] && p2.title === LONG_RUN && JSON.stringify(before) === JSON.stringify(after) && p2.box[1] >= p2.strip[1] && p2.box[3] <= p2.strip[3];
+    const exportL = await js("Math.round(document.getElementById('btn-tr-export').getBoundingClientRect().left)");
+    const ok = p.shown && p2.inStrip && p2.box[2] <= exportL && p2.cancel[2] <= exportL && p2.cancel[2] <= p2.strip[2] && p2.title === LONG_RUN && JSON.stringify(before) === JSON.stringify(after) && p2.box[1] >= p2.strip[1] && p2.box[3] <= p2.strip[3];
     check(`${tag}-run-line`, ok, JSON.stringify({ before, after, p2 }));
     return p2;
   };
@@ -919,7 +921,7 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
         if (w === 1200) {
           const want = lang === 'en'
             ? 'New|Open…|Save|Save As…|Print…|Export as PDF…|Print Treatment…|Export Treatment as PDF…|Settings…'
-            : 'Novo|Otvori…|Sačuvaj|Sačuvaj kao…|Štampaj…|Izvezi kao PDF…|Štampaj tretman…|Izvezi tretman kao PDF…|Postavke…';
+            : 'Novo|Otvori…|Sačuvaj|Sačuvaj kao…|Štampaj…|Izvezi kao PDF…|Štampaj Treatment…|Izvezi Treatment kao PDF…|Postavke…';
           const file = await js("document.getElementById('filebtn').textContent.trim()");
           check(`${tag}-file-menu-items`, file === (lang === 'en' ? 'File' : 'Datoteka') && m.labels === want && m.items === 'new,open,save,saveAs,print,exportPdf,printTreatment,exportTreatmentPdf,settings' &&
             m.icons === 9 && m.seps === 2 && m.popup === 'menu' && m.expanded === 'true' && m.role === 'menu', JSON.stringify({ file, m }));

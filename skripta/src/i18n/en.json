@@ -278,6 +278,5 @@
   "ai.settings.hint": "Off by default. When on, “Suggest summary” sends only that scene's text to the Dokumenti AI service, where Anthropic's Claude writes the summary; nothing is stored. A daily free limit applies.",
   "group.treatment": "Treatment",
   "menu.treatment": "Treatment",
-  "menu.treatment.view": "Treatment View",
-  "ai.suggestCurrentTip": "AI writes a summary of the current scene from its text"
+  "menu.treatment.view": "Treatment View"
 }
