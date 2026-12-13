@@ -40,7 +40,9 @@
    Scene Heading paragraph and reads it back as synopsis blocks. `treatment.js` lays out the treatment PDF.
 14. **AI summaries** (`ai-summary.js`): `sceneText(blocks, i)` is the scene's plain text (heading to the next heading;
    synopses, sections, notes and page breaks left out; CHARACTER, transitions and shots upper case; one blank line
-   between elements, none inside a speech); `sanitizeSummary` treats the service's answer as untrusted text;
+   between elements, none inside a speech); `scriptSample(blocks)` is the request's language sample: the first 1,200
+   characters (code points) of the whole script's action and dialogue, one block per line, cut after the last whole word
+   ('' when there is none); `sanitizeSummary` treats the service's answer as untrusted text;
    `mapResponse` / `nextStep` / `createQueue` are the request contract and the batch (no network here).
 12. **Title page `version`** (`Version:` in Fountain, case-insensitive) is a first-class field, written just before
    `Draft date:`; empty writes nothing.

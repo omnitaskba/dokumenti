@@ -509,7 +509,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
       // the treatment PDF
       doc.smokeTreatmentTarget = base + '-treatment.pdf';
       doc.lastPrint = null;
-      await js("document.getElementById('nav-export').click()"); // the Export treatment button
+      await js("document.getElementById('tr-export').click()"); // the Treatment view bar's Export treatment button (the Scenes panel has none)
       for (let i = 0; i < 300 && !doc.lastPrint; i++) await wait(100);
       if (!doc.lastPrint || !doc.lastPrint.ok || !doc.lastPrint.treatment) throw new Error('treatment PDF: ' + JSON.stringify(doc.lastPrint));
       notes.treatmentPdf = doc.lastPrint;
@@ -1391,6 +1391,9 @@ async function aiSummaryCheck({ openPath, dir }) {
     const first = requests.find(r => r.body.scene && r.body.scene.heading === 'EXT. STANICA - DAN');
     if (!first || first.url !== '/summary' || first.body.app !== 'skripta' || first.body.installId !== ai.installId || first.body.locale !== 'en' || first.body.appVersion !== app.getVersion() ||
       first.body.scene.text !== `${long}\n\nMUJO\nGdje je tramvaj?`) fails.push('request body: ' + JSON.stringify(first));
+    // the script sample (action and dialogue of the whole script, never headings, names or summaries): the same in every request
+    const sample = [long, 'Gdje je tramvaj?', long, long, 'Tišina.', long].join('\n');
+    if (requests.some(r => r.body.scriptSample !== sample)) fails.push('scriptSample: ' + JSON.stringify(requests.map(r => r.body.scriptSample)));
     if (requests.some(r => JSON.stringify(r.body).includes('Već napisan'))) fails.push('a summary was sent');
     const sums = await js('window.__skripta.summaries()');
     if (JSON.stringify(sums) !== JSON.stringify([['Mujo propušta tramvaj.'], ['Amra čeka Mujin poziv.', 'Telefon ne zvoni.'], ['Već napisan sažetak.'], [], []])) fails.push('summaries: ' + JSON.stringify(sums));

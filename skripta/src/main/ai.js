@@ -5,7 +5,7 @@
 // renderer's batch waits and retries once on a 429 rate_limited answer). The answer is mapped and sanitised by
 // src/shared/ai-summary.js before it goes back to the page.
 const crypto = require('crypto');
-const { MIN_TEXT, MAX_TEXT, MAX_HEADING, mapResponse } = require('../shared/ai-summary');
+const { MIN_TEXT, MAX_TEXT, MAX_HEADING, MAX_SAMPLE, mapResponse } = require('../shared/ai-summary');
 
 // The service's base URL (one constant). DOKUMENTI_AI_URL (e.g. http://127.0.0.1:8124) points tests at a local mock.
 const AI_BASE = 'https://dokumenti-ai.dokumenti-ai.workers.dev';
@@ -32,21 +32,29 @@ function sanitizeState(s) {
   return { enabled: !!(s && s.enabled === true && installId), installId };
 }
 
-// The page's request (IPC input): { id, heading, text }. -> { id, heading, text } or null when anything is off.
+// The page's request (IPC input): { id, heading, text, scriptSample? }. -> { id, heading, text, scriptSample? } or null
+// when anything is off. scriptSample (optional; ai-summary.js scriptSample): a string of at most MAX_SAMPLE code
+// points; control characters (but line breaks) and bidi controls are removed, and an empty one is left out.
+const SAMPLE_STRIP = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\uFFF9-\uFFFB]/g;
 function checkRequest(req) {
   if (!req || typeof req !== 'object') return null;
-  const { id, heading, text } = req;
+  const { id, heading, text, scriptSample } = req;
   if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return null;
   if (typeof heading !== 'string' || heading.length > MAX_HEADING) return null;
   if (typeof text !== 'string') return null;
   const n = text.trim().length;
   if (n < MIN_TEXT || n > MAX_TEXT) return null;
-  return { id, heading, text };
+  if (scriptSample === undefined) return { id, heading, text };
+  if (typeof scriptSample !== 'string' || Array.from(scriptSample).length > MAX_SAMPLE) return null;
+  const sample = scriptSample.replace(/\r\n?/g, '\n').replace(SAMPLE_STRIP, '').trim();
+  return sample ? { id, heading, text, scriptSample: sample } : { id, heading, text };
 }
 
-// The request body (the fixed contract)
-function body({ appVersion, installId, locale, heading, text }) {
-  return { app: 'skripta', appVersion: String(appVersion || ''), installId, locale: locale === 'bs' ? 'bs' : 'en', scene: { heading, text } };
+// The request body (the fixed contract); scriptSample only when there is one
+function body({ appVersion, installId, locale, heading, text, scriptSample }) {
+  const b = { app: 'skripta', appVersion: String(appVersion || ''), installId, locale: locale === 'bs' ? 'bs' : 'en', scene: { heading, text } };
+  if (typeof scriptSample === 'string' && scriptSample) b.scriptSample = scriptSample;
+  return b;
 }
 
 // POST /summary. signal: an AbortSignal (window closed, Cancel). Never throws.

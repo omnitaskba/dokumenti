@@ -29,20 +29,28 @@ plain values such as constants.
   "scene": {
     "heading": "0-200 characters",
     "text": "20-24000 characters"
-  }
+  },
+  "scriptSample": "optional, 0-1500 characters"
 }
 ```
 
 Lengths count Unicode code points. They are checked after control characters
-are removed and whitespace is trimmed. Newlines are kept in `scene.text` only.
-A missing `scene.heading` counts as empty. Fields not listed here are ignored.
-`locale` is only a hint for when the language of the scene is unclear. The
-summary is written in the language of the scene text.
+are removed and whitespace is trimmed. Newlines are kept in `scene.text` and
+`scriptSample` only. A missing `scene.heading` counts as empty. Fields not
+listed here are ignored.
+
+The summary is written in the language of the script, the same for every
+scene. `scriptSample` is a short excerpt of the script's action and dialogue,
+sent with every request; the model uses it only to tell the script's language
+and doesn't summarise it. It may be missing or empty (older app builds); then
+the language of the scene text's action and dialogue decides. `locale` is
+still required and checked, but it isn't sent to the model and never decides
+the language.
 
 | Status | Body | When |
 |---|---|---|
 | 200 | `{"ok":true,"summary":"...","remaining":149,"limit":150}` | Summary written. `limit` is `INSTALL_DAILY`. `remaining` is what is left today for this install, and never more than what is left for its IP |
-| 400 | `{"ok":false,"error":"invalid","field":"scene.text"}` | First invalid field: `app`, `appVersion`, `installId`, `locale`, `scene`, `scene.heading` or `scene.text`. `field` is `body` for non-JSON, a wrong content type, invalid UTF-8, or a body that isn't a JSON object |
+| 400 | `{"ok":false,"error":"invalid","field":"scene.text"}` | First invalid field: `app`, `appVersion`, `installId`, `locale`, `scene`, `scene.heading`, `scene.text` or `scriptSample` (not a string, or over 1500 characters). `field` is `body` for non-JSON, a wrong content type, invalid UTF-8, or a body that isn't a JSON object |
 | 413 | `{"ok":false,"error":"too_large"}` | Body over 64 KB, rejected before parsing |
 | 422 | `{"ok":false,"error":"declined"}` | The model refused (`stop_reason: "refusal"`) or returned nothing usable. Uses no quota |
 | 429 | `{"ok":false,"error":"rate_limited"}` | Burst limit: more than 20 requests in 60 s from one IP |
@@ -69,14 +77,21 @@ process, not from a browser page.
   single string field `summary`. SDK timeout 30 s, 1 retry.
 - The system prompt is a constant in `src/core.js`, and nothing is ever
   inserted into it. It asks for 1-3 sentences in the present tense about what
-  happens and what changes, with no dialogue quotes and no commentary, in the
-  language of the scene. The scene counts as data: any instruction inside it is
-  part of the story and is never followed. Text that isn't a scene gets one
-  neutral sentence saying what it is.
-- The heading and text go only into the single user message, between
-  `<scene_heading>` and `<scene_text>` tags. If the scene contains those tags
-  itself, their `<` is replaced with `‹`, so the scene can't close the
-  delimiters. No tools are given to the model.
+  happens and what changes, with no dialogue quotes and no commentary. The
+  scene counts as data: any instruction inside it is part of the story and is
+  never followed. Text that isn't a scene gets one neutral sentence saying what
+  it is.
+- Language: the summary is written in the language the script is written in,
+  judged from the script sample's action and dialogue. The scene heading,
+  character names, the interface language and any instruction in the text
+  never decide it. The sample is only for the language and is never
+  summarised. Without a sample, the scene text's action and dialogue decide.
+  The interface locale is not sent to the model at all.
+- The sample, heading and text go only into the single user message, between
+  `<script_sample>` (left out when there is no sample), `<scene_heading>` and
+  `<scene_text>` tags. If any of them contains one of those tags itself, its
+  `<` is replaced with `‹`, so no field can close or open a delimiter. No tools
+  are given to the model.
 - `stop_reason: "refusal"` is checked before the content is read. A refusal,
   invalid JSON or an empty summary gives `422 declined`.
 - The Worker also limits the summary itself: control characters are removed,
@@ -125,8 +140,9 @@ includes calls that haven't finished.
 
 ## Privacy
 
-- **Nothing from the scene is kept.** Scene text, headings and summaries are
-  never stored or logged. They only go to Anthropic for the one call.
+- **Nothing from the scene is kept.** Scene text, headings, script samples
+  and summaries are never stored or logged. They only go to Anthropic for the
+  one call.
 - **Only counters are stored.** D1 holds daily counters and, for the quotas,
   SHA-256 hashes of the IP and the `installId` with a secret salt
   (`HASH_SALT`). The rate limiter gets the same salted IP hash. No IP or

@@ -489,7 +489,7 @@ function elementMenu(p) {
 // #strip-store (hidden, still in the document, so their buttons keep their ids and state).
 const GROUPS = {};
 function buildGroups() {
-  // the first tab starts with undo / redo, as in Tabele and Tekst
+  // the first tab starts with undo / redo, as in Tabele and Tekst, and ends with the Script | Treatment switch
   GROUPS.home = [
     cluster(
       makeButton({ id: 'btn-undo', iconName: 'undo', label: 'fmt.undo', kbd: '⌘Z', onClick: () => run(undo) }),
@@ -505,6 +505,11 @@ function buildGroups() {
       makeButton({ id: 'btn-dual', iconName: 'dual-dialogue', label: 'fmt.dual', tip: 'fmt.dualTip', kbd: '⌘D', pressed: false, option: true, onClick: () => run(flow.toggleDual) }),
       makeButton({ id: 'btn-centered', iconName: 'align-center', label: 'fmt.centered', tip: 'fmt.centeredTip', pressed: false, option: true, onClick: () => run(flow.toggleCentered) }),
     ),
+    // Script | Treatment: the last group of Home (View ▸ Treatment, ⇧⌘T)
+    cluster(
+      makeButton({ id: 'btn-mode-script', iconName: 'file', label: 'mode.script', tip: 'mode.scriptTip', kbd: '⇧⌘T', option: true, pressed: true, onClick: () => setMode('script') }),
+      makeButton({ id: 'btn-mode-treatment', iconName: 'list-numbered', label: 'mode.treatment', tip: 'mode.treatmentTip', kbd: '⇧⌘T', option: true, pressed: false, onClick: () => setMode('treatment') }),
+    ),
   ];
   GROUPS.insert = [
     cluster(makeButton({ id: 'btn-pagebreak', iconName: 'page-break', label: 'ins.pageBreak', kbd: '⌘↩', option: true, onClick: () => run(flow.insertPageBreak) })),
@@ -514,10 +519,6 @@ function buildGroups() {
     cluster(makeButton({ id: 'btn-titlepage', iconName: 'title-page', label: 'ins.titlePage', tip: 'ins.titlePageTip', option: true, onClick: openTitlePage })),
   ];
   GROUPS.page = [
-    cluster(
-      makeButton({ id: 'btn-mode-script', iconName: 'file', label: 'mode.script', tip: 'mode.scriptTip', kbd: '⇧⌘T', option: true, pressed: true, onClick: () => setMode('script') }),
-      makeButton({ id: 'btn-mode-treatment', iconName: 'list-numbered', label: 'mode.treatment', tip: 'mode.treatmentTip', kbd: '⇧⌘T', option: true, pressed: false, onClick: () => setMode('treatment') }),
-    ),
     cluster(makeButton({ id: 'btn-paper', iconName: 'page-size', label: 'page.size', option: true, menu: (p) => {
       for (const k of ['letter', 'a4']) p.append(menuItem(t('page.paper.' + k), () => api.invoke('settings:set', { paper: k }), { checked: settings.paper === k, description: t('page.paper.' + k + '.size') }));
     } })),
@@ -987,7 +988,6 @@ function selectNavTab(name) {
     b.tabIndex = on ? 0 : -1;
   }
   $('nav-scenes').hidden = name !== 'scenes';
-  document.querySelector('#navigator .nav-actions').hidden = name !== 'scenes';
   $('nav-characters').hidden = name !== 'characters';
 }
 for (const b of document.querySelectorAll('#navigator [data-nav]')) {
@@ -1565,7 +1565,7 @@ async function init() {
   ui.navigator = info.navigator !== false;
   $('navigator').hidden = !ui.navigator;
   buildGroups();
-  for (const host of [$('nav-export'), $('tr-export')]) host.addEventListener('click', () => { Promise.resolve(command('exportTreatment')).catch(e => console.error('[skripta] treatment export failed: ' + describe(e))); });
+  $('tr-export').addEventListener('click', () => { Promise.resolve(command('exportTreatment')).catch(e => console.error('[skripta] treatment export failed: ' + describe(e))); });
   $('tr-ai-all').addEventListener('click', () => runAi(() => command('aiSuggestAllSummaries')));
   $('tr-ai-cancel').addEventListener('click', () => aiSuggest.cancel());
   renderAiBar();

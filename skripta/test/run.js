@@ -440,6 +440,33 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(A.textCheck('x'.repeat(24001)), 'long');
   });
 
+  await test('AI summary: scriptSample is the script\'s action and dialogue (no headings, names, summaries), 1200 characters cut at a word, none when empty', () => {
+    const A = require('../src/shared/ai-summary');
+    assert.strictEqual(A.SAMPLE_CHARS, 1200);
+    assert.strictEqual(A.MAX_SAMPLE, 1500);
+    const blocks = [B('action', '  Before any scene. '), B('scene', 'INT. KUHINJA - NOĆ'), B('synopsis', 'Skriveni tretman.'), B('action', 'Amra sipa čaj.'),
+      B('character', 'AMRA'), B('parenthetical', 'tiho'), B('dialogue', 'Dolazi li?'), B('note', 'Provjeri.'), B('section', 'Drugi čin'), B('transition', 'CUT TO:'),
+      B('shot', 'CLOSE ON AMRA'), B('lyrics', 'La la.'), B('page_break'), B('scene', 'EXT. MOST - DAN'), B('action', 'Kiša.')];
+    assert.strictEqual(A.scriptSample(blocks), 'Before any scene.\nAmra sipa čaj.\nDolazi li?\nKiša.');
+    for (const x of ['KUHINJA', 'Skriveni', 'AMRA', 'tiho', 'Provjeri', 'Drugi', 'CUT TO', 'CLOSE', 'La la', 'MOST']) assert.ok(!A.scriptSample(blocks).includes(x), x);
+    // the same on the editor document
+    assert.strictEqual(A.scriptSample(convert.fromPM(convert.toPM({ blocks }))), A.scriptSample(blocks));
+    // none: no action or dialogue at all, or only whitespace
+    assert.strictEqual(A.scriptSample([B('scene', 'INT. A - DAY'), B('character', 'AMRA'), B('synopsis', 'Summary.')]), '');
+    assert.strictEqual(A.scriptSample([B('action', '   ')]), '');
+    assert.strictEqual(A.scriptSample([]), '');
+    // 1200 characters (code points), cut after the last whole word
+    const word = 'čajnik ';
+    const long = A.scriptSample([B('action', word.repeat(400))]);
+    assert.ok(Array.from(long).length <= 1200, String(long.length));
+    assert.ok(Array.from(long).length > 1190);
+    assert.ok(/^(čajnik )*čajnik$/.test(long), 'whole words only');
+    assert.strictEqual(A.scriptSample([B('action', 'a'.repeat(1199) + ' bcd')]), 'a'.repeat(1199));
+    assert.strictEqual(A.scriptSample([B('action', 'a'.repeat(1200) + ' bcd')]), 'a'.repeat(1200), 'ends exactly at a word');
+    assert.strictEqual(A.scriptSample([B('action', 'x'.repeat(2000))]), 'x'.repeat(1200), 'one word longer than the sample: cut hard');
+    assert.strictEqual(Array.from(A.scriptSample([B('action', '🎬'.repeat(1300))])).length, 1200, 'code points, never half a surrogate pair');
+  });
+
   await test('AI summary: the answer is untrusted text: control and bidi characters gone, 600 characters, at most 3 paragraphs, plain text', () => {
     const { sanitizeSummary: S, MAX_SUMMARY } = require('../src/shared/ai-summary');
     assert.deepStrictEqual(S('Amra waits.\u0000\u0007 Mujo‮ never​ comes.'), ['Amra waits. Mujo never comes.']);
@@ -569,7 +596,10 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     w = setup();
     assert.strictEqual(await w.ai.suggest([0, 1, 2, 3, 4]), 2);
     assert.deepStrictEqual(w.calls, ['ai:summary:INT. A - DAY', 'ai:summary:INT. E - DAY']);
-    assert.deepStrictEqual(w.answers[0].req, { id: w.answers[0].req.id, heading: 'INT. A - DAY', text });
+    // one sample of the whole script (action and dialogue, cut at a word before the 24,001 x's) for every scene of the call
+    const sample = [text, text, 'Short.'].join('\n');
+    assert.deepStrictEqual(w.answers[0].req, { id: w.answers[0].req.id, heading: 'INT. A - DAY', text, scriptSample: sample });
+    assert.strictEqual(w.answers[1].req.scriptSample, sample);
     assert.deepStrictEqual([0, 1, 2, 3, 4].map(w.status), ['pending', null, 'empty', 'long', 'pending']);
     // a scene is inserted before E meanwhile (positions move); A's answer is written as its own undo step
     const before = undoDepth(w.v.state);
@@ -644,7 +674,15 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const good = { id: 's1', heading: 'INT. A - DAY', text: 'x'.repeat(20) };
     assert.deepStrictEqual(ai.checkRequest(good), good);
     for (const bad of [null, 'x', { ...good, id: '../x' }, { ...good, id: 7 }, { ...good, heading: 'H'.repeat(201) }, { ...good, text: ' '.repeat(30) + 'x'.repeat(19) },
-      { ...good, text: 'x'.repeat(24001) }, { ...good, text: ['x'.repeat(30)] }]) assert.strictEqual(ai.checkRequest(bad), null, JSON.stringify(bad).slice(0, 60));
+      { ...good, text: 'x'.repeat(24001) }, { ...good, text: ['x'.repeat(30)] }, { ...good, scriptSample: 7 }, { ...good, scriptSample: ['x'] },
+      { ...good, scriptSample: 'x'.repeat(1501) }]) assert.strictEqual(ai.checkRequest(bad), null, JSON.stringify(bad).slice(0, 60));
+    // scriptSample (optional): up to 1500 code points, control and bidi characters removed (line breaks kept), empty left out
+    assert.deepStrictEqual(ai.checkRequest({ ...good, scriptSample: 'Amra sipa čaj.\r\nDolazi li?' }), { ...good, scriptSample: 'Amra sipa čaj.\nDolazi li?' });
+    assert.deepStrictEqual(ai.checkRequest({ ...good, scriptSample: 'A\u0007b\u202Ec\u0000\td' }), { ...good, scriptSample: 'Abcd' });
+    assert.deepStrictEqual(ai.checkRequest({ ...good, scriptSample: '🎬'.repeat(1500) }).scriptSample.length, 3000, '1500 code points (3000 UTF-16 units) pass');
+    assert.deepStrictEqual(ai.checkRequest({ ...good, scriptSample: ' \u0007 ' }), good);
+    assert.deepStrictEqual(ai.checkRequest({ ...good, scriptSample: '' }), good);
+    assert.ok(!('scriptSample' in ai.body({ appVersion: '1', installId: id, locale: 'en', heading: 'H', text: 't' })));
     // the local mock: answers by the scene heading
     const seen = [];
     const server = http.createServer((req, res) => {
@@ -672,6 +710,10 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
       assert.deepStrictEqual(await ai.requestSummary(input('OK'), { env }), { kind: 'ok', paragraphs: ['Amra waits.', 'Mujo leaves.'], remaining: 7, limit: 10 });
       assert.deepStrictEqual(seen[0], { method: 'POST', url: '/summary', type: 'application/json',
         body: { app: 'skripta', appVersion: '1.0.4', installId: id, locale: 'bs', scene: { heading: 'OK', text: 'Amra pours the tea and waits.' } } });
+      // with a script sample: the top-level scriptSample field, locale still sent
+      await ai.requestSummary({ ...input('OK'), scriptSample: 'Amra sipa čaj.\nDolazi li?' }, { env });
+      assert.deepStrictEqual(seen[1].body, { app: 'skripta', appVersion: '1.0.4', installId: id, locale: 'bs', scene: { heading: 'OK', text: 'Amra pours the tea and waits.' }, scriptSample: 'Amra sipa čaj.\nDolazi li?' });
+      seen.length = 1;
       const kinds = [];
       for (const h of ['DECLINED', 'RATE', 'QUOTA', 'BUDGET', 'BROKEN', 'OTHER']) kinds.push((await ai.requestSummary(input(h), { env })).kind);
       assert.deepStrictEqual(kinds, ['declined', 'rate_limited', 'quota', 'budget', 'unavailable', 'invalid']);
@@ -713,6 +755,51 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     for (const k of keys) for (const l of ['en', 'bs']) assert.ok(i18n.DICTIONARIES[l][k], l + ' ' + k);
     assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Anthropic/);
     assert.match(i18n.DICTIONARIES.en['ai.consent.body'], /Nothing is stored/);
+    // the script sample goes from the page through main's check into the request
+    assert.match(read('src/renderer/src/ai-suggest.js'), /const scriptSample = shared\.scriptSample\(blocks\);/);
+    assert.match(main, /heading: r\.heading, text: r\.text, scriptSample: r\.scriptSample \}/);
+  });
+
+  await test('Scenes panel: no Export treatment button (the Treatment view bar and the File menu have it); no AI button', () => {
+    const html = read('src/renderer/index.html');
+    const app = read('src/renderer/src/app.js');
+    assert.ok(!/id="nav-export"|class="nav-actions"/.test(html), 'no export button in the Scenes panel');
+    assert.ok(!/nav-export|nav-actions|nav-suggest/.test(app + read('src/renderer/style.css') + read('src/main/smoke.js')), 'nothing left of it');
+    assert.match(html, /<button type="button" class="dk-option export-treatment" id="tr-export" data-dk-icon="export-pdf"><span data-i18n="tr.export">/);
+    assert.match(app, /\$\('tr-export'\)\.addEventListener\('click', \(\) => \{ Promise\.resolve\(command\('exportTreatment'\)\)/);
+    const fileMenu = /const FILE_MENU = \[([\s\S]*?)\n\];/.exec(app)[1];
+    assert.ok(/id: 'printTreatment'/.test(fileMenu) && /id: 'exportTreatmentPdf'/.test(fileMenu));
+    // the panel keeps "Add summary" under a scene without one
+    assert.match(app, /syn\.className = sum \? 'syn' : 'syn add';\s*syn\.textContent = sum \|\| t\('nav\.addSummary'\);/);
+  });
+
+  await test('Bosnian: a scene\'s summary is its "tretman" (no "sažetak" left in the UI); English keeps "summary"', () => {
+    const bs = i18n.DICTIONARIES.bs, en = i18n.DICTIONARIES.en;
+    assert.deepStrictEqual(Object.entries(bs).filter(([, v]) => /sažet/i.test(String(v))).map(([k]) => k), []);
+    assert.deepStrictEqual(['menu.insert.summary', 'menu.insert.aiSuggestSummary', 'menu.insert.aiSuggestAllSummaries', 'ai.suggestAll', 'ai.settings.switch', 'tr.summary', 'st.withSummary'].map(k => bs[k]),
+      ['Uredi tretman scene', 'Predloži tretman scene (AI)', 'Predloži tretmane scena (AI)', 'Predloži tretmane scena', 'Predlaži tretmane scena pomoću AI', 'Tretman scene', 'Scene s tretmanom']);
+    assert.match(bs['ai.consent.body'], /^Da bi napisala tretman scene, Skripta šalje tekst scene /);
+    assert.deepStrictEqual(['menu.insert.summary', 'ai.suggest', 'nav.addSummary'].map(k => en[k]), ['Edit Scene Summary', 'Suggest summary', 'Add summary']);
+    assert.ok(!/sažet/i.test(read('src/renderer/index.html')), 'index.html');
+  });
+
+  await test('Home tab ends with the Script | Treatment switch (its own group); the Page tab no longer has it; View ▸ Treatment and ⇧⌘T unchanged', () => {
+    const app = read('src/renderer/src/app.js');
+    const ids = name => [...new RegExp(`GROUPS\\.${name} = \\[([\\s\\S]*?)\\n {2}\\];`).exec(app)[1].matchAll(/id: '(btn-[\w-]+)'/g)].map(m => m[1]);
+    assert.deepStrictEqual(ids('home'), ['btn-undo', 'btn-redo', 'btn-element', 'btn-bold', 'btn-italic', 'btn-underline', 'btn-dual', 'btn-centered', 'btn-mode-script', 'btn-mode-treatment']);
+    assert.deepStrictEqual(ids('page'), ['btn-paper', 'btn-navigator']);
+    const home = /GROUPS\.home = \[([\s\S]*?)\n {2}\];/.exec(app)[1];
+    assert.match(home, /\n {4}cluster\(\n {6}makeButton\(\{ id: 'btn-mode-script'[^\n]*\n {6}makeButton\(\{ id: 'btn-mode-treatment'[^\n]*\n {4}\),\n?$/, 'one group of its own, last');
+    assert.match(app, /'btn-mode-script': 'modeScript', 'btn-mode-treatment': 'modeTreatment'/);
+    const { menuTemplate } = require('../src/main/menu');
+    const actions = { send: c => () => c, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setting() {} };
+    for (const platform of ['darwin', 'win32']) {
+      const tpl = menuTemplate({ platform, t: k => i18n.translate('en', k), actions });
+      const item = tpl.find(m => m.id === 'view').submenu.find(i => i.id === 'treatment');
+      assert.deepStrictEqual([item.accelerator, item.click()], ['Shift+CmdOrCtrl+T', 'toggleTreatment'], platform);
+      assert.deepStrictEqual(tpl.map(m => m.id || m.role).filter(Boolean), platform === 'darwin' ? ['file', 'edit', 'insert', 'format', 'view', 'windowMenu', 'help'] : ['file', 'edit', 'insert', 'format', 'view', 'help'], 'no new top-level menu');
+    }
+    assert.deepStrictEqual(['group.home', 'group.page'].map(k => i18n.DICTIONARIES.bs[k]), ['Početna', 'Stranica']);
   });
 
   // ---- Final Draft flow (Enter / Tab) on real editor states (no DOM needed)
@@ -1328,16 +1415,16 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
   await test('primary menu layout (shared toolbar.js): rows per tab, balanced, groups whole, at most three rows, then More', () => {
     const { plan, greedy } = require('../src/renderer/generated/toolbar.js');
     // Skripta's Home groups at about their measured widths (px, separator included except on the last): undo / redo,
-    // element picker, bold / italic / underline, dual / centred; drop = app.js data-dk-drop (the group's index)
+    // element picker, bold / italic / underline, dual / centred, Script | Treatment; drop = app.js data-dk-drop (the group's index)
     const SEP = 13;
-    const W = [70, 160, 106, 330];
+    const W = [70, 160, 106, 330, 190];
     const items = W.map((w, i) => ({ w: i === W.length - 1 ? w : w + SEP, sep: i === W.length - 1 ? 0 : SEP, drop: i }));
     const seq = items.map((it, i) => ({ i, w: i === items.length - 1 ? it.w - it.sep : it.w }));
     for (let avail = 200; avail <= 1400; avail += 10) {
       const r = plan({ items, gap: 4, available: avail, maxRows: 3, moreWidth: 76 });
       assert.ok(r.rows.length >= 1 && r.rows.length <= 3, avail + 'px: ' + r.rows.length + ' rows');
       const shown = r.rows.flat().filter(i => i !== 'more');
-      assert.deepStrictEqual([...shown, ...r.hidden].sort((a, b) => a - b), [0, 1, 2, 3], avail + 'px: every group once');
+      assert.deepStrictEqual([...shown, ...r.hidden].sort((a, b) => a - b), [0, 1, 2, 3, 4], avail + 'px: every group once');
       assert.deepStrictEqual(shown, [...shown].sort((a, b) => a - b), avail + 'px: order kept');
       if (r.hidden.length) {
         assert.strictEqual(r.rows.flat().pop(), 'more', avail + 'px: More ends the last row');

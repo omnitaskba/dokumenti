@@ -22,7 +22,7 @@ function createAiSuggest(opts) {
   const view = () => opts.getView();
 
   const queue = shared.createQueue({
-    request: job => opts.invoke('ai:summary', { id: job.id, heading: job.heading, text: job.text }),
+    request: job => opts.invoke('ai:summary', job.scriptSample ? { id: job.id, heading: job.heading, text: job.text, scriptSample: job.scriptSample } : { id: job.id, heading: job.heading, text: job.text }),
     onResult: (job, a) => result(job, a),
     onChange: (st) => { if (!st.busy) entries = entries.filter(e => e.status !== 'pending'); opts.onChange(); },
   });
@@ -57,6 +57,7 @@ function createAiSuggest(opts) {
     const doc = view().state.doc;
     const sums = sceneSummaries(doc);
     const blocks = fromPM(doc);
+    const scriptSample = shared.scriptSample(blocks); // one sample of the whole script for every scene of this call
     const jobs = [];
     for (const k of ks) {
       const s = sums[k];
@@ -67,7 +68,7 @@ function createAiSuggest(opts) {
       if (check !== 'ok') { setStatus(s.pos, check); continue; }
       const id = 's' + (++seq);
       setStatus(s.pos, 'pending', id);
-      jobs.push({ id, heading, text });
+      jobs.push(scriptSample ? { id, heading, text, scriptSample } : { id, heading, text });
     }
     opts.onChange();
     queue.add(jobs);

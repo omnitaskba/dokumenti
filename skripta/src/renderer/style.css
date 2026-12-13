@@ -271,9 +271,6 @@ body.ready #loading { display: none; }
 #treatment[hidden], #desk[hidden], #treatment-wrap[hidden] { display: none; }
 .tr-bar { width: 7in; max-width: 100%; margin: var(--space-3) auto 0; display: flex; justify-content: flex-end; padding: 0 var(--space-5); box-sizing: border-box; }
 .export-treatment { background: var(--surface-chrome); box-shadow: var(--shadow-panel); }
-.nav-actions { display: flex; padding: var(--space-2) var(--space-3) 0; }
-.nav-actions[hidden] { display: none; }
-.nav-actions .export-treatment { box-shadow: none; border: 1px solid var(--line); }
 .tr-column { width: 7in; max-width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .tr-act { margin: var(--space-5) 0 var(--space-1); text-align: center; font-weight: 700; letter-spacing: 0.06em; color: var(--accent-strong); font-size: 13px; }
 .tr-card { padding: var(--space-4) var(--space-5) var(--space-5); box-shadow: var(--shadow-panel); border: 1px solid transparent; }

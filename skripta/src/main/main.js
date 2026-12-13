@@ -753,7 +753,7 @@ async function aiSummary(doc, req) {
   const ctrl = new AbortController();
   doc.aiRequests.set(r.id, ctrl);
   try {
-    return await ai.requestSummary({ appVersion: app.getVersion(), installId: s.installId, locale: i18n.getLanguage(), heading: r.heading, text: r.text }, { signal: ctrl.signal });
+    return await ai.requestSummary({ appVersion: app.getVersion(), installId: s.installId, locale: i18n.getLanguage(), heading: r.heading, text: r.text, scriptSample: r.scriptSample }, { signal: ctrl.signal });
   } finally {
     doc.aiRequests.delete(r.id);
   }

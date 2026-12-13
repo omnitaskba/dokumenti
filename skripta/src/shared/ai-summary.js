@@ -10,6 +10,8 @@ const MAX_HEADING = 200;
 const MAX_SUMMARY = 600; // characters of the answer kept
 const MAX_PARAGRAPHS = 3;
 const RATE_LIMIT_WAIT_MS = 15000; // a 429 rate_limited answer: wait once, then retry that scene
+const SAMPLE_CHARS = 1200; // scriptSample: the first characters (code points) of the script's action and dialogue
+const MAX_SAMPLE = 1500; // the service's limit for scriptSample (code points), checked in the main process
 
 // The scene whose heading is block `sceneIndex`, as plain text: its blocks up to the next scene heading. Action,
 // CHARACTER names, (parentheticals), dialogue, lyrics, shots and transitions; never its summary, sections, stray
@@ -35,6 +37,22 @@ function sceneText(blocks, sceneIndex) {
     speech = x.type === 'character' || inSpeech;
   }
   return { heading, text: parts.join('') };
+}
+
+// A sample of the whole script for the service to write the summary in the script's language: the action and
+// dialogue text of every scene in order (plain text, blocks joined with newlines), never scene headings, character
+// names, parentheticals, transitions, shots, lyrics, sections, notes, hidden summaries or the title page. Trimmed, at
+// most `max` characters (code points), cut after the last whole word. '' when the script has no such text (the
+// request then has no scriptSample).
+const SAMPLE_TYPES = new Set(['action', 'dialogue']);
+function scriptSample(blocks, max = SAMPLE_CHARS) {
+  const text = (blocks || []).filter(b => b && SAMPLE_TYPES.has(b.type))
+    .map(b => blockText(b).replace(/\r\n?/g, '\n').trim()).filter(Boolean).join('\n').trim();
+  const cps = Array.from(text);
+  if (cps.length <= max) return text;
+  let cut = cps.slice(0, max).join('');
+  if (!/\s/.test(cps[max])) { const m = /^[\s\S]*\s/.exec(cut); if (m) cut = m[0]; } // one word longer than max: cut hard
+  return cut.trim();
 }
 
 // 'empty' (under MIN_TEXT characters after trimming), 'long' (over MAX_TEXT) or 'ok'
@@ -147,4 +165,4 @@ function createQueue({ request, onResult = () => {}, onChange = () => {}, concur
   return { add, cancel, state };
 }
 
-module.exports = { MIN_TEXT, MAX_TEXT, MAX_HEADING, MAX_SUMMARY, MAX_PARAGRAPHS, RATE_LIMIT_WAIT_MS, sceneText, textCheck, sanitizeSummary, mapResponse, nextStep, createQueue };
+module.exports = { MIN_TEXT, MAX_TEXT, MAX_HEADING, MAX_SUMMARY, MAX_PARAGRAPHS, RATE_LIMIT_WAIT_MS, SAMPLE_CHARS, MAX_SAMPLE, sceneText, scriptSample, textCheck, sanitizeSummary, mapResponse, nextStep, createQueue };
