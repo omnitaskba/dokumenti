@@ -447,8 +447,25 @@ For every new version, after `npm run store:win` on the Windows PC:
    if the app changed (keep `STORE-LISTING.md` in step).
 4. **Submit for certification.**
 
-The same can be done without the browser through the Microsoft Store submission API (create a submission, upload
-the package, commit). That is not scripted yet; only the status check below is.
+**Scripted (Store submission API)**: `dokumenti-ui/scripts/store-submit.js` does the same steps without the browser.
+Always run the dry run first; it only reads (GET) and prints the plan: the published package and version, the new
+package (file, size, sha256, version, identity and publisher from its manifest), which packages are marked for
+removal, each listing language with the "What's new" text it gets, and any pending submission. It refuses (exit 2)
+if a submission is pending, the version is not higher, the identity or publisher differs from the product, or a
+listing language has no text.
+
+```
+MSSTORE_ENV_FILE=<file with the credentials> node dokumenti-ui/scripts/store-submit.js --app <tabele|slova|skripta|xmlviewer> \
+  --package <app>/dist/<App>-<version>-win-x64-store.appx --notes-en "<What's new>" --notes-bs "<Šta je novo>" --dry-run
+```
+
+If the plan is right, run the same command with `--commit` instead of `--dry-run`: it creates the submission (a
+clone of the last published one), adds the new package, marks the old one for deletion, sets "What's new" in every
+listing language and nothing else, uploads the package, commits, and waits until the commit is processed (exit 0:
+`PreProcessing` or later; 5: `CommitFailed`, errors printed). If a step fails after the submission was created
+(exit 4), the submission is left in place and its id is printed; delete it in Partner Center (or with the API
+`DELETE`) and run again. A submission created through the API should not be edited in Partner Center: after that the
+API can no longer commit it. The manual steps above remain the fallback.
 
 ### Checking the status (Store API)
 
