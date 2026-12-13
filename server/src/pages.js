@@ -41,6 +41,8 @@ const T = {
     tekstFormer: '(formerly Tekst)',
     prezentacije: 'Presentations. In development.',
     skripta: 'Writes screenplays in the standard layout. Opens and saves Fountain files, imports and exports Final Draft (.fdx).',
+    xmlviewer: 'An XML viewer: opens large XML files quickly as a tree of elements, values and attributes, with search and copying. View only.',
+    storeSoon: 'Windows: in the Microsoft Store once certification is complete. Mac: not released yet.',
     download: (a) => `Download ${a}`,
     forMac: (a) => `Download ${a} for Mac`,
     forWin: (a) => `Download ${a} for Windows`,
@@ -62,6 +64,8 @@ const T = {
     tekstFormer: '(ranije Tekst)',
     prezentacije: 'Prezentacije. U izradi.',
     skripta: 'Piše scenarije u standardnom formatu. Otvara i sprema Fountain datoteke, uvozi i izvozi Final Draft (.fdx).',
+    xmlviewer: 'Preglednik XML datoteka: velike XML datoteke brzo otvara kao stablo elemenata, vrijednosti i atributa, s pretragom i kopiranjem. Samo pregled.',
+    storeSoon: 'Windows: u trgovini Microsoft Store čim se završi certifikacija. Mac: još nije objavljen.',
     download: (a) => `Preuzmi ${a}`,
     forMac: (a) => `Preuzmi ${a} za Mac`,
     forWin: (a) => `Preuzmi ${a} za Windows`,
@@ -93,6 +97,9 @@ const APPS = [
   { id: 'tekst', name: 'Slova', available: true },
   { id: 'prezentacije', name: 'Prezentacije', available: false },
   { id: 'skripta', name: 'Skripta', available: true },
+  // XML Prikaz: no GitHub release yet; the Microsoft Store listing is in certification. Set available: true with the
+  // first release (the buttons then come from the update feed, like the other apps).
+  { id: 'xmlviewer', name: 'XML Prikaz', available: false, store: 'https://apps.microsoft.com/detail/9PDWGCZ4VXXW' },
 ];
 
 function downloadButtons(t, a, d) {
@@ -117,6 +124,7 @@ ${APPS.map(
   <h2><span class="dot" aria-hidden="true"></span>${a.name}</h2>
   <p>${t[a.id]}${t[a.id + 'Former'] ? html` <span class="muted">${t[a.id + 'Former']}</span>` : ''}</p>
   ${a.available ? downloadButtons(t, a, downloads[a.id]) : html`<span class="button disabled" aria-disabled="true">${t.soon}</span>`}
+  ${!a.available && a.store ? html`<p class="muted"><a href="${a.store}">${t.storeSoon}</a></p>` : ''}
 </article>`,
 )}
 </section>

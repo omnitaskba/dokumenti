@@ -9,6 +9,7 @@
   --tekst: #4f46e5;
   --prezentacije: #a23677;
   --skripta: #a4461a;
+  --xmlviewer: #0369a1;
   --link: #1d4ed8;
   color-scheme: light;
 }
@@ -71,6 +72,7 @@ h3 { font-size: 14px; margin: 0 0 6px; }
 .app-tekst { --accent: var(--tekst); }
 .app-prezentacije { --accent: var(--prezentacije); }
 .app-skripta { --accent: var(--skripta); }
+.app-xmlviewer { --accent: var(--xmlviewer); }
 .downloads { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .button {
@@ -135,6 +137,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .tag-tekst { background: var(--tekst); }
 .tag-prezentacije { background: var(--prezentacije); }
 .tag-skripta { background: var(--skripta); }
+.tag-xmlviewer { background: var(--xmlviewer); }
 
 pre.stack {
   background: #f4f6fa;

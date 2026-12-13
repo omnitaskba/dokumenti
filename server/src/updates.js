@@ -58,6 +58,13 @@ export function compareVersions(a, b) {
  */
 export const TAG_ALIASES = Object.freeze({ slova: 'tekst' });
 
+/**
+ * Release asset name prefixes for apps whose files are not named after the capitalised key: XML Prikaz (key
+ * "xmlviewer") uploads XMLPrikaz-<version>-universal.dmg/.zip and XMLPrikaz-<version>-win-x64-setup.exe/.zip.
+ * For these apps, assets with any other name are ignored.
+ */
+export const ASSET_PREFIXES = Object.freeze({ xmlviewer: 'XMLPrikaz-' });
+
 /** "tabele-v1.0.1" → { app: "tabele", version }; "slova-v1.1.0" → { app: "tekst", … }; null for other apps or unparseable tags. */
 export function parseTag(tag) {
   const m = /^([a-z]+)-v(.+)$/.exec(String(tag ?? ''));
@@ -318,6 +325,7 @@ export function normalizeReleases(list, repo) {
     for (const a of Array.isArray(r.assets) ? r.assets : []) {
       if (!a || typeof a.name !== 'string' || !allowedAssetUrl(a.browser_download_url, repo)) continue;
       if (a.state !== undefined && a.state !== 'uploaded') continue;
+      if (Object.hasOwn(ASSET_PREFIXES, tag.app) && !a.name.startsWith(ASSET_PREFIXES[tag.app])) continue;
       const c = classifyAsset(a.name);
       if (!c) continue;
       assets.push({

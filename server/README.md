@@ -26,7 +26,7 @@ All configuration and secrets come from environment variables; see [.env.example
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `GITHUB_TOKEN` | – | Fine-grained token, "Issues: read and write" on `GITHUB_REPO` only. Without it feedback answers 502. Also sent when reading releases for the update feed; if GitHub refuses it there, the (public) releases are read without it. |
-| `GITHUB_REPO` | `omnitaskba/dokumenti` | Repository for feedback issues and the releases behind the update feed. Labels `problem`, `request`, `tabele`, `tekst` (Slova's app key), `prezentacije`, `from-app` must exist. |
+| `GITHUB_REPO` | `omnitaskba/dokumenti` | Repository for feedback issues and the releases behind the update feed. Labels `problem`, `request`, `tabele`, `tekst` (Slova's app key), `prezentacije`, `skripta`, `xmlviewer` (XML Prikaz's app key), `from-app` must exist. |
 | `FEEDBACK_DAILY_CAP` | `100` | Issues created per UTC day, all clients together. |
 | `FEEDBACK_PER_IP` | `5` | Feedback requests per client per 10 minutes. |
 | `DIAGNOSTICS_PER_IP` | `30` | Diagnostics requests per client per hour. |

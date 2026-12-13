@@ -10,7 +10,8 @@ const USER_AGENT = 'dokumenti-feedback';
 
 // Key → display name. The key is the machine identifier (issue label, DB rows, API paths) and never changes;
 // Tekst was renamed Slova in 1.1.0, so its key stays "tekst" while issues and the dashboard say "Slova".
-export const APPS = { tabele: 'Tabele', tekst: 'Slova', prezentacije: 'Prezentacije', skripta: 'Skripta' };
+// XML Prikaz (an XML viewer) keeps its working key "xmlviewer" (folder, tags xmlviewer-v…, update feed).
+export const APPS = { tabele: 'Tabele', tekst: 'Slova', prezentacije: 'Prezentacije', skripta: 'Skripta', xmlviewer: 'XML Prikaz' };
 const TYPES = ['problem', 'request'];
 const LOCALES = { en: 'English', bs: 'Bosanski' };
 const ZWSP = '\u200B';
