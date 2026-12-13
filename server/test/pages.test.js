@@ -49,6 +49,30 @@ test('privacy renders in both languages with retention and contact', async () =>
   } finally { await s.close(); }
 });
 
+test('privacy describes Skripta AI suggestions in both languages', async () => {
+  const s = await start();
+  try {
+    const en = await (await s.req('/privacy')).text();
+    assert.match(en, /AI suggestions in Skripta are off unless you turn them on/);
+    assert.match(en, /Settings ▸ AI suggestions/);
+    assert.match(en, /not linked to you or to the diagnostics install ID/);
+    assert.match(en, /does not store or log scene text, samples or summaries/);
+    assert.match(en, /about two days/);
+    assert.match(en, /can be wrong/);
+    const bs = await (await s.req('/privacy?lang=bs')).text();
+    assert.match(bs, /AI prijedlozi u Skripti su isključeni dok ih ne uključite/);
+    assert.match(bs, /Postavkama ▸ AI prijedlozi/);
+    assert.match(bs, /ne sprema i ne bilježi u logove tekst scene/);
+    assert.match(bs, /oko dva dana/);
+    assert.match(bs, /mogu biti pogrešni/);
+    for (const body of [en, bs]) {
+      assert.match(body, /href="https:\/\/www\.anthropic\.com\/legal\/privacy"/);
+      assert.match(body, /href="https:\/\/www\.anthropic\.com\/legal\/commercial-terms"/);
+      assert.match(body, /href="https:\/\/www\.cloudflare\.com\/privacypolicy\/"/);
+    }
+  } finally { await s.close(); }
+});
+
 test('security headers on pages, API and errors; no CORS; no inline script', async () => {
   const s = await start();
   try {

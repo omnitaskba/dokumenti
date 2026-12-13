@@ -9,6 +9,9 @@ const SOURCE = 'https://github.com/omnitaskba/dokumenti';
 const ISSUES = 'https://github.com/omnitaskba/dokumenti/issues';
 const WINDOWS_HELP = 'https://github.com/omnitaskba/dokumenti#windows';
 const CONTACT = 'hello@omnitask.ba';
+const ANTHROPIC_PRIVACY = 'https://www.anthropic.com/legal/privacy';
+const ANTHROPIC_TERMS = 'https://www.anthropic.com/legal/commercial-terms';
+const CLOUDFLARE_PRIVACY = 'https://www.cloudflare.com/privacypolicy/';
 
 /** ?lang=bs|en wins; otherwise the first supported language in Accept-Language. */
 export function pickLang(url, req) {
@@ -173,6 +176,19 @@ function privacyBody(lang, days) {
 <h2>Provjera novih verzija</h2>
 <p>Aplikacije provjeravaju ima li nova verzija tako što ovaj server pitaju za broj najnovije verzije. Pri tome šalju samo naziv aplikacije, njenu verziju i vrstu sistema (macOS ili Windows, arm64 ili x64), jezik aplikacije (da bi opis novosti stigao na tom jeziku), te da li je to prva provjera te aplikacije uopšte i njena prva provjera tog dana. Provjeru možete isključiti u postavkama aplikacije. Server čuva samo dnevne zbirne brojke: koliko je aplikacija provjeravalo, po aplikaciji, verziji i vrsti sistema, i koliko ih je provjeravalo prvi put. Uz te brojke se ne čuva nijedan identifikator, IP adresa ni vrijeme, samo datum. Nove verzije se preuzimaju s GitHuba.</p>
 
+<h2>AI prijedlozi u Skripti su isključeni dok ih ne uključite</h2>
+<p>Skripta može predložiti Treatment scene: kratak opis onoga što se u sceni dešava. Druge aplikacije Dokumenti to nemaju. AI prijedlozi su isključeni dok ih ne uključite: Skripta vas pita kad prvi put zatražite prijedlog, a možete ih uključiti i u Postavkama ▸ AI prijedlozi. Tamo ih možete isključiti kad god želite. Dok su isključeni, Skripta za njih ne šalje ništa.</p>
+<p>Svaki put kad zatražite prijedlog, Skripta šalje sljedeće Dokumenti AI servisu, koji OMNITASK pokreće na Cloudflareu:</p>
+<ul>
+  <li><strong>Scenu:</strong> njen naslov i tekst (radnju, imena likova, dijaloge i ostale elemente scenarija u toj sceni, ali ne bilješke ni postojeći Treatment).</li>
+  <li><strong>Kratak uzorak scenarija:</strong> do oko 1.200 znakova radnje i dijaloga s početka scenarija, da bi Treatment bio napisan na jeziku scenarija.</li>
+  <li><strong>Nasumični AI identifikator</strong> koji Skripta napravi kad prvi put uključite AI prijedloge. Služi samo za AI prijedloge, za brojanje dnevnog besplatnog ograničenja, i nije povezan s vama ni s ID-om instalacije za dijagnostiku.</li>
+  <li><strong>Verziju aplikacije i jezik aplikacije.</strong></li>
+</ul>
+<p>Servis prosljeđuje naslov i tekst scene te uzorak API-ju Claude kompanije Anthropic, koji piše Treatment. Anthropic taj tekst obrađuje za nas kao obrađivač, prema svojim uslovima za API: pogledajte <a href="${ANTHROPIC_PRIVACY}">Anthropicovu politiku privatnosti</a> i <a href="${ANTHROPIC_TERMS}">komercijalne uslove</a>. AI identifikator, verzija, jezik i vaša IP adresa se Anthropicu ne šalju.</p>
+<p>Dokumenti AI servis ne sprema i ne bilježi u logove tekst scene, uzorak ni Treatment. Čuva samo dnevne zbirne brojke za cijeli servis (zahtjevi, napisani prijedlozi, potrošeni tokeni), uz datum i bez ikakvog identifikatora, oko 13 mjeseci. Radi dnevnog besplatnog ograničenja čuva i izmiješan oblik (hash s tajnim dodatkom) AI identifikatora i vaše IP adrese, uz broj prijedloga tog dana. Taj zapis ostaje taj dan i sljedeći (po UTC vremenu) i briše se s prvim zahtjevom servisu nakon toga, obično nakon oko dva dana. Cloudflare kao pružalac hostinga obrađuje zahtjev i vidi vašu IP adresu, kao kod svake stranice koju poslužuje (<a href="${CLOUDFLARE_PRIVACY}">Cloudflareova politika privatnosti</a>); njegovo ograničenje broja zahtjeva dobija samo izmiješan oblik IP adrese.</p>
+<p>AI prijedlozi su besplatni, uz dnevno ograničenje, i ne traže nalog ni plaćanje. Prijedloge piše umjetna inteligencija i mogu biti pogrešni: pročitajte ih prije nego što ih zadržite.</p>
+
 <h2>Prijava problema i prijedlozi postaju javni</h2>
 <p>Ono što pošaljete kroz obrazac „Prijavi problem“ u aplikaciji postaje <strong>javni issue na GitHubu</strong> u repozitoriju <a href="${ISSUES}">omnitaskba/dokumenti</a>: naslov, opis, verzija aplikacije, operativni sistem i jezik. Ne upisujte lične podatke. Naš server ne čuva tekst prijave, samo broj issuea. Ako želite da se prijava ukloni, pišite nam.</p>
 
@@ -208,6 +224,19 @@ function privacyBody(lang, days) {
 
 <h2>Checking for new versions</h2>
 <p>The apps check for updates by asking this server for the latest version number. They send only the app name, its version and the system type (macOS or Windows, arm64 or x64), the app’s language (so that the list of changes comes in that language), and whether this is the app’s first check ever and its first check of the day. You can turn this off in the app’s settings. The server keeps only daily totals: how many apps checked, by app, version and system type, and how many of them were checking for the first time. No identifier, IP address or time is stored with them, only the date. New versions are downloaded from GitHub.</p>
+
+<h2>AI suggestions in Skripta are off unless you turn them on</h2>
+<p>Skripta can suggest a summary of a scene for the treatment: a few sentences about what happens in it. No other Dokumenti app has this. AI suggestions are off until you turn them on: Skripta asks the first time you ask for a suggestion, and you can also turn them on in Settings ▸ AI suggestions. You can turn them off there at any time. While they are off, Skripta sends nothing for them.</p>
+<p>Each time you ask for a suggestion, Skripta sends the following to the Dokumenti AI service, which OMNITASK runs on Cloudflare:</p>
+<ul>
+  <li><strong>The scene:</strong> its heading and text (action, character names, dialogue and the other script elements of that scene, but not its notes or an existing summary).</li>
+  <li><strong>A short sample of the script:</strong> up to about 1,200 characters of action and dialogue from the start of the script, so that the summary is written in the script’s language.</li>
+  <li><strong>A random AI identifier</strong> that Skripta makes up when you first turn AI suggestions on. It is used only for AI suggestions, to count the daily free limit, and is not linked to you or to the diagnostics install ID.</li>
+  <li><strong>The app version and the app’s language.</strong></li>
+</ul>
+<p>The service passes the scene heading, text and sample to Anthropic’s Claude API, which writes the summary. Anthropic processes this text for us as a processor, under its own terms for the API: see <a href="${ANTHROPIC_PRIVACY}">Anthropic’s privacy policy</a> and <a href="${ANTHROPIC_TERMS}">commercial terms</a>. The AI identifier, app version, language and your IP address are not sent to Anthropic.</p>
+<p>The Dokumenti AI service does not store or log scene text, samples or summaries. It keeps only daily totals for the whole service (requests, summaries written, tokens used), with the date and no identifier, for about 13 months. For the daily free limit it also keeps a scrambled form (a salted hash) of the AI identifier and of your IP address, with that day’s count. These are kept for that day and the next (UTC) and deleted with the service’s first request after that, normally after about two days. Cloudflare, as the hosting provider, handles the request and sees your IP address, as with any site it serves (<a href="${CLOUDFLARE_PRIVACY}">Cloudflare’s privacy policy</a>); its rate limiter gets only the scrambled form of the IP address.</p>
+<p>AI suggestions are free within a daily limit, with no account and no payment. The suggestions are generated text and can be wrong: read them before you keep them.</p>
 
 <h2>Problem reports and requests are public</h2>
 <p>What you send through “Report a problem” in the app becomes a <strong>public GitHub issue</strong> in <a href="${ISSUES}">omnitaskba/dokumenti</a>: the title, description, app version, operating system and language. Do not include personal details. Our server does not keep the text, only the issue number. If you want a report removed, write to us.</p>
