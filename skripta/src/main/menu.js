@@ -101,6 +101,8 @@ function menuTemplate({ platform, t, actions, recent = [], state = {}, report = 
         { id: 'note', label: t('menu.insert.note'), click: send('note') },
         { type: 'separator' },
         { id: 'addSummary', ...editorItem(t('menu.insert.summary'), 'Alt+CmdOrCtrl+S', 'addSummary') },
+        { id: 'aiSuggestSummary', label: t('menu.insert.aiSuggestSummary'), click: send('aiSuggestSummary') },
+        { id: 'aiSuggestAllSummaries', label: t('menu.insert.aiSuggestAllSummaries'), click: send('aiSuggestAllSummaries') },
       ],
     },
     {

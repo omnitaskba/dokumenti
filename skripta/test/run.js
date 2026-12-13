@@ -418,6 +418,303 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.deepStrictEqual(sceneSummaries(tr.doc)[0].paragraphs, ['Nova.', 'Druga.']);
   });
 
+  // ------------------------------------------------------------------ AI "Suggest summary" (opt-in)
+  await test('AI summary: scene text is the scene up to the next heading as plain text, without its summary, notes or sections', () => {
+    const A = require('../src/shared/ai-summary');
+    const blocks = [B('action', 'Before any scene.'), B('scene', 'int. kitchen - night'), B('synopsis', 'Hidden summary.'), B('synopsis', 'Second paragraph.'),
+      B('action', 'Amra pours tea.'), B('character', 'amra'), B('parenthetical', 'quietly'), B('dialogue', 'Is he coming?'), B('note', 'Check this.'),
+      B('section', 'Act Two'), B('synopsis', 'Stray outline.'), B('character', 'MUJO (V.O.)'), B('dialogue', 'No.'), B('page_break'), B('transition', 'cut to:'),
+      B('scene', 'EXT. BRIDGE - DAY'), B('action', 'Rain.')];
+    const r = A.sceneText(blocks, 1);
+    assert.strictEqual(r.heading, 'INT. KITCHEN - NIGHT');
+    assert.strictEqual(r.text, 'Amra pours tea.\n\nAMRA\n(quietly)\nIs he coming?\n\nMUJO (V.O.)\nNo.\n\nCUT TO:');
+    for (const x of ['Hidden summary', 'Second paragraph', 'Check this', 'Act Two', 'Stray outline', 'Rain', 'Before any scene']) assert.ok(!r.text.includes(x), x);
+    assert.deepStrictEqual(A.sceneText(blocks, 15), { heading: 'EXT. BRIDGE - DAY', text: 'Rain.' });
+    assert.deepStrictEqual(A.sceneText(blocks, 0), { heading: '', text: '' }, 'not a heading');
+    assert.strictEqual(A.sceneText([B('scene', 'X'.repeat(300))], 0).heading.length, 200);
+    // the same on the editor document (index for index)
+    assert.strictEqual(A.sceneText(convert.fromPM(convert.toPM({ blocks })), 1).text, r.text);
+    assert.strictEqual(A.textCheck(' '.repeat(50) + 'x'.repeat(19)), 'empty');
+    assert.strictEqual(A.textCheck('x'.repeat(20)), 'ok');
+    assert.strictEqual(A.textCheck('x'.repeat(24000)), 'ok');
+    assert.strictEqual(A.textCheck('x'.repeat(24001)), 'long');
+  });
+
+  await test('AI summary: the answer is untrusted text: control and bidi characters gone, 600 characters, at most 3 paragraphs, plain text', () => {
+    const { sanitizeSummary: S, MAX_SUMMARY } = require('../src/shared/ai-summary');
+    assert.deepStrictEqual(S('Amra waits.\u0000\u0007 Mujo‮ never​ comes.'), ['Amra waits. Mujo never comes.']);
+    assert.deepStrictEqual(S('One\nline\r\nbroken.\n\n\nTwo.\n \nThree.\n\nFour.\n\nFive.'), ['One line broken.', 'Two.', 'Three. Four. Five.']);
+    assert.deepStrictEqual(S('<b>bold</b> & "quotes"'), ['<b>bold</b> & "quotes"'], 'kept as literal text (inserted as a text node)');
+    const long = S('word '.repeat(400));
+    assert.ok(long.join(' ').length <= MAX_SUMMARY && long.join(' ').length > 590);
+    assert.ok(S('ž'.repeat(1000))[0].length === 600, 'characters, not bytes');
+    for (const v of [null, undefined, 42, {}, '', '  \n\n \u0001 ']) assert.deepStrictEqual(S(v), []);
+  });
+
+  await test('AI summary: every answer of the contract maps to what the batch does (go on, wait and retry, stop)', () => {
+    const { mapResponse: M, nextStep } = require('../src/shared/ai-summary');
+    const ok = M({ status: 200, json: { ok: true, summary: 'Amra waits.\n\nMujo leaves.', remaining: 41, limit: 50 } });
+    assert.deepStrictEqual(ok, { kind: 'ok', paragraphs: ['Amra waits.', 'Mujo leaves.'], remaining: 41, limit: 50 });
+    const kind = (status, json) => M({ status, json }).kind;
+    assert.strictEqual(kind(200, { ok: true, summary: ' \u0000 ' }), 'declined', 'an empty answer is no summary');
+    assert.strictEqual(kind(200, { ok: false }), 'unavailable');
+    assert.strictEqual(kind(422, { ok: false, error: 'declined' }), 'declined');
+    assert.strictEqual(kind(400, { ok: false, error: 'invalid', field: 'scene.text' }), 'invalid');
+    assert.strictEqual(kind(413, { ok: false, error: 'too_large' }), 'too_large');
+    assert.strictEqual(kind(429, { error: 'rate_limited' }), 'rate_limited');
+    assert.deepStrictEqual(M({ status: 429, json: { error: 'quota', limit: 50, remaining: 0, resetAt: '2026-12-14T00:00:00Z' } }), { kind: 'quota', remaining: 0, limit: 50, resetAt: '2026-12-14T00:00:00Z' });
+    assert.strictEqual(kind(503, { error: 'budget' }), 'budget');
+    assert.strictEqual(kind(503, null), 'unavailable');
+    assert.strictEqual(kind(502, { error: 'upstream' }), 'unavailable');
+    assert.strictEqual(M({ status: 0, networkError: 'timeout' }).kind, 'unavailable');
+    assert.strictEqual(M({ cancelled: true }).kind, 'cancelled');
+    assert.deepStrictEqual(M({ status: 200, json: { ok: true, summary: 'x', remaining: -1, limit: 'many' } }).remaining, null);
+    assert.deepStrictEqual(['ok', 'declined', 'invalid', 'too_large', 'cancelled', 'rate_limited', 'quota', 'budget', 'unavailable', 'disabled'].map(nextStep),
+      ['apply', 'skip', 'skip', 'skip', 'skip', 'retry', 'stop', 'stop', 'stop', 'stop']);
+  });
+
+  await test('AI summary queue: at most 2 in flight, in order; rate limit waits once then retries, twice stops; a stop or Cancel drops the rest', async () => {
+    const { createQueue } = require('../src/shared/ai-summary');
+    const tick = () => new Promise(r => setImmediate(r));
+    const make = (answers, extra = {}) => {
+      const log = { asked: [], results: [], maxActive: 0, active: 0, slept: [] };
+      const pendingAnswers = [];
+      const q = createQueue({
+        request: (job) => { log.asked.push(job.id); log.active++; log.maxActive = Math.max(log.maxActive, log.active); return new Promise(r => pendingAnswers.push(() => { log.active--; r(answers(job, log)); })); },
+        onResult: (job, a) => log.results.push(job.id + ':' + a.kind + (a.again ? '!' : '')),
+        sleep: async (ms) => { log.slept.push(ms); },
+        ...extra,
+      });
+      const answerAll = async () => { for (let i = 0; i < 50 && (pendingAnswers.length || q.state().busy); i++) { while (pendingAnswers.length) pendingAnswers.shift()(); await tick(); } };
+      return { q, log, answerAll, pendingAnswers };
+    };
+    const jobs = n => Array.from({ length: n }, (_, i) => ({ id: 'j' + i }));
+    // plain run
+    let m = make(() => ({ kind: 'ok' }));
+    m.q.add(jobs(5));
+    assert.strictEqual(m.log.asked.length, 2, 'two in flight');
+    await m.answerAll();
+    assert.deepStrictEqual(m.log.results, ['j0:ok', 'j1:ok', 'j2:ok', 'j3:ok', 'j4:ok']);
+    assert.strictEqual(m.log.maxActive, 2);
+    assert.deepStrictEqual(m.q.state(), { total: 5, done: 5, active: 0, waiting: 0, stopped: null, busy: false });
+    // declined goes on; rate limited once: wait 15 s and retry; twice: stop
+    m = make((job, log) => (job.id === 'j1' ? { kind: 'declined' } : job.id === 'j2' && log.asked.filter(x => x === 'j2').length === 1 ? { kind: 'rate_limited' } : { kind: 'ok' }));
+    m.q.add(jobs(4));
+    await m.answerAll();
+    assert.deepStrictEqual(m.log.results.sort(), ['j0:ok', 'j1:declined', 'j2:ok', 'j3:ok']);
+    assert.deepStrictEqual(m.log.slept, [15000]);
+    m = make(job => (job.id === 'j0' ? { kind: 'rate_limited' } : { kind: 'ok' }), { concurrency: 1 });
+    m.q.add(jobs(3));
+    await m.answerAll();
+    assert.deepStrictEqual(m.log.results, ['j0:rate_limited!']);
+    assert.strictEqual(m.q.state().stopped, 'rate_limited');
+    // quota stops: nothing new starts
+    for (const stop of ['quota', 'budget', 'unavailable']) {
+      m = make(job => (job.id === 'j0' ? { kind: stop } : { kind: 'ok' }), { concurrency: 1 });
+      m.q.add(jobs(4));
+      await m.answerAll();
+      assert.deepStrictEqual(m.log.results, ['j0:' + stop], stop);
+      assert.deepStrictEqual(m.log.asked, ['j0'], stop);
+    }
+    // Cancel: the answers on their way are discarded, the rest never asked
+    m = make(() => ({ kind: 'ok' }));
+    m.q.add(jobs(5));
+    m.q.cancel();
+    await m.answerAll();
+    assert.deepStrictEqual(m.log.results, []);
+    assert.deepStrictEqual(m.log.asked, ['j0', 'j1']);
+    assert.strictEqual(m.q.state().busy, false);
+    // a single suggestion joins a running batch and still keeps to 2 in flight
+    m = make(() => ({ kind: 'ok' }));
+    m.q.add(jobs(3));
+    m.q.add([{ id: 'one' }]);
+    assert.strictEqual(m.q.state().total, 4);
+    await m.answerAll();
+    assert.strictEqual(m.log.maxActive, 2);
+    assert.deepStrictEqual(m.log.results, ['j0:ok', 'j1:ok', 'j2:ok', 'one:ok']);
+  });
+
+  await test('AI summary in the window: written as one undo step per scene, never over a summary, discarded when one was typed or the scene deleted', async () => {
+    const { createAiSuggest } = require('../src/renderer/src/ai-suggest');
+    const S = require('../src/renderer/src/summaries');
+    const { history, undo, undoDepth } = require('prosemirror-history');
+    const tick = () => new Promise(r => setImmediate(r));
+    const text = 'Amra pours the tea and waits for the tram that never comes.';
+    const blocks = [B('scene', 'INT. A - DAY'), B('action', text), B('scene', 'INT. B - DAY'), B('synopsis', 'Already written.'), B('action', text),
+      B('scene', 'INT. C - DAY'), B('action', 'Short.'), B('scene', 'INT. D - DAY'), B('action', 'x'.repeat(24001)), B('scene', 'INT. E - DAY'), B('action', text)];
+    const setup = (opts = {}) => {
+      const v = { state: EditorState.create({ doc: convert.toPM({ blocks }), plugins: [history()] }) };
+      const calls = [], answers = [], alerts = [];
+      let enabled = opts.enabled !== false;
+      const ai = createAiSuggest({
+        getView: () => v, t: k => k, enabled: () => enabled,
+        askConsent: async () => { calls.push('consent'); enabled = !!opts.consent; return enabled; },
+        alert: (m, d) => alerts.push(m + '|' + d),
+        invoke: (channel, req) => { calls.push(channel + (req ? ':' + req.heading : '')); return channel === 'ai:summary' ? new Promise(r => answers.push({ req, r })) : Promise.resolve(true); },
+        onChange: () => {},
+      });
+      v.dispatch = (tr) => { v.state = v.state.apply(tr); ai.mapThrough(tr); };
+      const sums = () => S.sceneSummaries(v.state.doc).map(s => s.paragraphs.join('/'));
+      const status = k => ai.statusAt(S.sceneSummaries(v.state.doc)[k].pos);
+      return { v, ai, calls, answers, alerts, sums, status };
+    };
+    // off and the consent dialog cancelled: nothing is sent
+    let w = setup({ enabled: false, consent: false });
+    assert.strictEqual(await w.ai.suggest([0]), 0);
+    assert.deepStrictEqual(w.calls, ['consent']);
+    w = setup({ enabled: false, consent: true });
+    assert.strictEqual(await w.ai.suggest([0]), 1);
+    assert.deepStrictEqual(w.calls, ['consent', 'ai:summary:INT. A - DAY']);
+    // all five scenes: B has a summary (never asked), C is too short, D too long; A and E are asked
+    w = setup();
+    assert.strictEqual(await w.ai.suggest([0, 1, 2, 3, 4]), 2);
+    assert.deepStrictEqual(w.calls, ['ai:summary:INT. A - DAY', 'ai:summary:INT. E - DAY']);
+    assert.deepStrictEqual(w.answers[0].req, { id: w.answers[0].req.id, heading: 'INT. A - DAY', text });
+    assert.deepStrictEqual([0, 1, 2, 3, 4].map(w.status), ['pending', null, 'empty', 'long', 'pending']);
+    // a scene is inserted before E meanwhile (positions move); A's answer is written as its own undo step
+    const before = undoDepth(w.v.state);
+    w.answers[0].r({ kind: 'ok', paragraphs: ['Amra waits.', 'Nobody comes.'], remaining: 9, limit: 10 });
+    await tick();
+    assert.deepStrictEqual(w.sums(), ['Amra waits./Nobody comes.', 'Already written.', '', '', '']);
+    assert.strictEqual(undoDepth(w.v.state), before + 1);
+    assert.deepStrictEqual(w.ai.progress().remaining, 9);
+    // the user types a summary into E while its request is on its way: the answer is discarded
+    const e = S.sceneSummaries(w.v.state.doc)[4];
+    w.v.dispatch(S.setSummaryTr(w.v.state.tr, e.index, 'Mine.'));
+    w.answers[1].r({ kind: 'ok', paragraphs: ['AI text.'] });
+    await tick();
+    assert.deepStrictEqual(w.sums(), ['Amra waits./Nobody comes.', 'Already written.', '', '', 'Mine.']);
+    // undo takes back the typed summary, then the AI one: one step each
+    let st = w.v.state;
+    undo(st, tr => { st = st.apply(tr); });
+    undo(st, tr => { st = st.apply(tr); });
+    assert.deepStrictEqual(S.sceneSummaries(st.doc).map(s => s.paragraphs.join('/')), ['', 'Already written.', '', '', '']);
+    // a scene deleted while asked gets nothing; one moved by an insertion before it still gets its answer
+    w = setup();
+    await w.ai.suggest([0, 4]);
+    const a = S.sceneSummaries(w.v.state.doc)[0];
+    w.v.dispatch(w.v.state.tr.insert(0, schema.nodes.action.create(null, schema.text('New first line.'))));
+    const eNow = S.sceneSummaries(w.v.state.doc)[4];
+    w.v.dispatch(w.v.state.tr.delete(eNow.pos, w.v.state.doc.content.size));
+    w.answers[0].r({ kind: 'ok', paragraphs: ['For A.'] });
+    w.answers[1].r({ kind: 'ok', paragraphs: ['For E.'] });
+    await tick();
+    assert.deepStrictEqual(S.sceneSummaries(w.v.state.doc).map(s => s.paragraphs.join('/')), ['For A.', 'Already written.', '', '']);
+    assert.ok(a);
+    // declined: the card says so and the batch goes on; quota: one alert, the batch stops
+    w = setup();
+    await w.ai.suggest([0, 4]);
+    w.answers[0].r({ kind: 'declined' });
+    await tick();
+    assert.strictEqual(w.status(0), 'failed');
+    w.answers[1].r({ kind: 'quota', limit: 10, remaining: 0 });
+    await tick();
+    assert.deepStrictEqual(w.alerts, ['ai.stop.quota|ai.stop.quotaDetail']);
+    assert.strictEqual(w.status(4), null);
+    // Cancel: the main process is told, answers on their way are dropped
+    w = setup();
+    await w.ai.suggest([0, 4]);
+    w.ai.cancel();
+    assert.ok(w.calls.includes('ai:cancel'));
+    w.answers[0].r({ kind: 'ok', paragraphs: ['Late.'] });
+    await tick();
+    assert.deepStrictEqual(w.sums(), ['', 'Already written.', '', '', '']);
+    assert.strictEqual(w.ai.progress().busy, false);
+  });
+
+  await test('AI summary, main process (ai.js): checked IPC input, the fixed request against a local mock (DOKUMENTI_AI_URL), timeout and cancel', async () => {
+    const ai = require('../src/main/ai');
+    const http = require('http');
+    assert.strictEqual(ai.AI_BASE, 'https://dokumenti-ai.dokumenti-ai.workers.dev');
+    assert.strictEqual(ai.aiBase({}), ai.AI_BASE);
+    assert.strictEqual(ai.aiBase({ DOKUMENTI_AI_URL: 'http://127.0.0.1:9/' }), 'http://127.0.0.1:9');
+    assert.strictEqual(ai.aiBase({ DOKUMENTI_AI_URL: 'file:///etc' }), ai.AI_BASE);
+    assert.strictEqual(ai.TIMEOUT_MS, 40000);
+    assert.strictEqual(ai.networkAllowed({ testMode: true, env: {} }), false);
+    assert.strictEqual(ai.networkAllowed({ testMode: true, env: { DOKUMENTI_AI_URL: 'http://127.0.0.1:9' } }), true);
+    // settings: off by default, a v4 install id of its own
+    const id = ai.newInstallId();
+    assert.ok(ai.isInstallId(id));
+    assert.deepStrictEqual(ai.sanitizeState(undefined), { enabled: false, installId: null });
+    assert.deepStrictEqual(ai.sanitizeState({ enabled: true, installId: 'not-a-uuid' }), { enabled: false, installId: null });
+    assert.deepStrictEqual(ai.sanitizeState({ enabled: true, installId: id }), { enabled: true, installId: id });
+    const { sanitize, BASE } = require('../src/main/settings-schema');
+    assert.deepStrictEqual(sanitize(null, { ...BASE, language: 'en', paper: 'a4' }).ai, { enabled: false, installId: null });
+    // IPC input
+    const good = { id: 's1', heading: 'INT. A - DAY', text: 'x'.repeat(20) };
+    assert.deepStrictEqual(ai.checkRequest(good), good);
+    for (const bad of [null, 'x', { ...good, id: '../x' }, { ...good, id: 7 }, { ...good, heading: 'H'.repeat(201) }, { ...good, text: ' '.repeat(30) + 'x'.repeat(19) },
+      { ...good, text: 'x'.repeat(24001) }, { ...good, text: ['x'.repeat(30)] }]) assert.strictEqual(ai.checkRequest(bad), null, JSON.stringify(bad).slice(0, 60));
+    // the local mock: answers by the scene heading
+    const seen = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        const j = JSON.parse(body || '{}');
+        seen.push({ method: req.method, url: req.url, type: req.headers['content-type'], body: j });
+        const reply = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+        const h = j.scene && j.scene.heading;
+        if (h === 'SLOW') return setTimeout(() => reply(200, { ok: true, summary: 'late' }), 400);
+        if (h === 'OK') return reply(200, { ok: true, summary: 'Amra waits.\u0007\n\nMujo leaves.', remaining: 7, limit: 10 });
+        if (h === 'DECLINED') return reply(422, { ok: false, error: 'declined' });
+        if (h === 'RATE') return reply(429, { error: 'rate_limited' });
+        if (h === 'QUOTA') return reply(429, { error: 'quota', limit: 10, resetAt: '2026-12-14T00:00:00Z' });
+        if (h === 'BUDGET') return reply(503, { error: 'budget' });
+        if (h === 'BROKEN') { res.writeHead(502); return res.end('<html>bad gateway</html>'); }
+        reply(400, { ok: false, error: 'invalid', field: 'scene.heading' });
+      });
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const env = { DOKUMENTI_AI_URL: 'http://127.0.0.1:' + server.address().port };
+    const input = heading => ({ appVersion: '1.0.4', installId: id, locale: 'bs', heading, text: 'Amra pours the tea and waits.' });
+    try {
+      assert.deepStrictEqual(await ai.requestSummary(input('OK'), { env }), { kind: 'ok', paragraphs: ['Amra waits.', 'Mujo leaves.'], remaining: 7, limit: 10 });
+      assert.deepStrictEqual(seen[0], { method: 'POST', url: '/summary', type: 'application/json',
+        body: { app: 'skripta', appVersion: '1.0.4', installId: id, locale: 'bs', scene: { heading: 'OK', text: 'Amra pours the tea and waits.' } } });
+      const kinds = [];
+      for (const h of ['DECLINED', 'RATE', 'QUOTA', 'BUDGET', 'BROKEN', 'OTHER']) kinds.push((await ai.requestSummary(input(h), { env })).kind);
+      assert.deepStrictEqual(kinds, ['declined', 'rate_limited', 'quota', 'budget', 'unavailable', 'invalid']);
+      assert.strictEqual((await ai.requestSummary(input('SLOW'), { env, timeoutMs: 100 })).kind, 'unavailable', 'timeout');
+      const ctrl = new AbortController();
+      const p = ai.requestSummary(input('SLOW'), { env, signal: ctrl.signal });
+      setTimeout(() => ctrl.abort(), 50);
+      assert.strictEqual((await p).kind, 'cancelled');
+    } finally { await new Promise(r => server.close(r)); }
+    assert.strictEqual((await ai.requestSummary(input('OK'), { env })).kind, 'unavailable', 'nothing listening');
+  });
+
+  await test('AI summary wiring: off by default, menu commands with usage ids, IPC in main only, Settings switch, consent dialog, strings', () => {
+    const main = read('src/main/main.js');
+    assert.match(main, /handle\('ai:summary', \(doc, req\) => aiSummary\(doc, req\)\)/);
+    assert.match(main, /const r = ai\.checkRequest\(req\);/);
+    assert.match(main, /if \(!s\.enabled\) return \{ kind: 'disabled' \};/);
+    assert.match(main, /if \(!ai\.networkAllowed\(\{ testMode: TEST_MODE \}\)\)/);
+    assert.match(main, /win\.on\('closed', \(\) => \{ for \(const c of doc\.aiRequests\.values\(\)\) c\.abort\(\);/, 'closing the window cancels');
+    assert.match(main, /delete p\.ai;/, 'the AI switch only through ai:set-enabled');
+    assert.ok(!/fetch|ai:summary/.test(read('src/renderer/src/ai-suggest.js').replace(/^\/\/.*$/gm, '').replace(/'ai:summary'/, '')), 'the page never fetches');
+    const { menuTemplate } = require('../src/main/menu');
+    const actions = { send: c => () => c, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setting() {} };
+    for (const platform of ['darwin', 'win32']) {
+      const ins = menuTemplate({ platform, t: k => i18n.translate('en', k), actions }).find(m => m.id === 'insert').submenu;
+      const ids = ins.map(i => i.id || i.type);
+      assert.deepStrictEqual(ids.slice(ids.indexOf('addSummary')), ['addSummary', 'aiSuggestSummary', 'aiSuggestAllSummaries'], platform);
+      assert.deepStrictEqual(ins.filter(i => /^ai/.test(i.id)).map(i => i.click()), ['aiSuggestSummary', 'aiSuggestAllSummaries']);
+    }
+    const app = read('src/renderer/src/app.js');
+    assert.match(app, /aiSuggestSummary: 'ai\.suggest-summary', aiSuggestAllSummaries: 'ai\.suggest-all-summaries'/);
+    assert.match(app, /case 'aiSuggestSummary': return aiCommand\('one'\);/);
+    assert.match(app, /case 'aiSuggestAllSummaries': return aiCommand\('all'\);/);
+    const html = read('src/renderer/index.html');
+    for (const idAttr of ['id="ai-consent"', 'id="settings-ai"', 'id="tr-ai-all"', 'id="tr-ai-progress"', 'id="tr-ai-cancel"']) assert.ok(html.includes(idAttr), idAttr);
+    const src = read('src/renderer/src/ai-suggest.js') + read('src/renderer/src/treatment-view.js') + app;
+    const keys = new Set([...src.matchAll(/\bt\('(ai\.[\w.]+)'/g)].map(m => m[1]).concat(['ai.status.pending', 'ai.status.empty', 'ai.status.long', 'ai.status.failed', 'menu.insert.aiSuggestSummary', 'menu.insert.aiSuggestAllSummaries']));
+    assert.ok(keys.size >= 20, 'found ' + keys.size);
+    for (const k of keys) for (const l of ['en', 'bs']) assert.ok(i18n.DICTIONARIES[l][k], l + ' ' + k);
+    assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Anthropic/);
+    assert.match(i18n.DICTIONARIES.en['ai.consent.body'], /Nothing is stored/);
+  });
+
   // ---- Final Draft flow (Enter / Tab) on real editor states (no DOM needed)
   const stateOf = (blocks, caretBlock = blocks.length - 1, at = 'end') => {
     const doc = convert.toPM({ blocks });
@@ -695,7 +992,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 
   await test('i18n: every key used by index.html, app.js and main.js exists; agreed Bosnian element names', () => {
     const html = read('src/renderer/index.html');
-    const src = read('src/renderer/src/app.js') + read('src/main/main.js') + read('src/renderer/src/treatment-view.js');
+    const src = read('src/renderer/src/app.js') + read('src/main/main.js') + read('src/renderer/src/treatment-view.js') + read('src/renderer/src/ai-suggest.js');
     const keys = new Set([
       ...[...html.matchAll(/data-i18n(?:-label|-placeholder)?="([^"]+)"/g)].map(m => m[1]),
       ...[...src.matchAll(/\bt\('([a-zA-Z][\w.]*)'(?!\s*\+)/g)].map(m => m[1]),

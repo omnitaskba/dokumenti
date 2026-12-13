@@ -1,0 +1,80 @@
+'use strict';
+// AI "Suggest summary", main process side (plain Node, no Electron: tested by npm test against a local mock server).
+// The only code that talks to the Dokumenti AI service; the renderer asks over IPC ('ai:summary', main.js) and
+// everything it sends is checked here first. One request per scene: POST /summary, 40 s timeout, no retries (the
+// renderer's batch waits and retries once on a 429 rate_limited answer). The answer is mapped and sanitised by
+// src/shared/ai-summary.js before it goes back to the page.
+const crypto = require('crypto');
+const { MIN_TEXT, MAX_TEXT, MAX_HEADING, mapResponse } = require('../shared/ai-summary');
+
+// The service's base URL (one constant). DOKUMENTI_AI_URL (e.g. http://127.0.0.1:8124) points tests at a local mock.
+const AI_BASE = 'https://dokumenti-ai.dokumenti-ai.workers.dev';
+const TIMEOUT_MS = 40000;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function aiBase(env = process.env) {
+  const v = String(env.DOKUMENTI_AI_URL || '').trim().replace(/\/+$/, '');
+  return /^https?:\/\/[^\s/]+$/.test(v) ? v : AI_BASE;
+}
+
+// Test and smoke runs never reach the real service: only a DOKUMENTI_AI_URL mock.
+function networkAllowed({ testMode = false, env = process.env } = {}) {
+  return !testMode || !!String(env.DOKUMENTI_AI_URL || '').trim();
+}
+
+// A new random install id for the AI service (never the diagnostics installId)
+const newInstallId = () => crypto.randomUUID();
+const isInstallId = v => typeof v === 'string' && UUID_V4.test(v);
+
+// settings.json `ai: { enabled, installId }`: off by default; on only with a valid install id.
+function sanitizeState(s) {
+  const installId = s && isInstallId(s.installId) ? s.installId : null;
+  return { enabled: !!(s && s.enabled === true && installId), installId };
+}
+
+// The page's request (IPC input): { id, heading, text }. -> { id, heading, text } or null when anything is off.
+function checkRequest(req) {
+  if (!req || typeof req !== 'object') return null;
+  const { id, heading, text } = req;
+  if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return null;
+  if (typeof heading !== 'string' || heading.length > MAX_HEADING) return null;
+  if (typeof text !== 'string') return null;
+  const n = text.trim().length;
+  if (n < MIN_TEXT || n > MAX_TEXT) return null;
+  return { id, heading, text };
+}
+
+// The request body (the fixed contract)
+function body({ appVersion, installId, locale, heading, text }) {
+  return { app: 'skripta', appVersion: String(appVersion || ''), installId, locale: locale === 'bs' ? 'bs' : 'en', scene: { heading, text } };
+}
+
+// POST /summary. signal: an AbortSignal (window closed, Cancel). Never throws.
+// -> the mapped answer (ai-summary.js mapResponse): { kind, paragraphs?, remaining, limit, resetAt? }
+async function requestSummary(input, { env = process.env, signal, fetchImpl = globalThis.fetch, timeoutMs = TIMEOUT_MS } = {}) {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutMs);
+  const onAbort = () => ctrl.abort();
+  if (signal) { if (signal.aborted) ctrl.abort(); else signal.addEventListener('abort', onAbort, { once: true }); }
+  try {
+    const res = await fetchImpl(aiBase(env) + '/summary', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body(input)),
+      signal: ctrl.signal,
+      redirect: 'error',
+    });
+    let json = null;
+    try { json = await res.json(); } catch (e) { json = null; }
+    return mapResponse({ status: res.status, json });
+  } catch (e) {
+    if (ctrl.signal.aborted && !timedOut) return mapResponse({ cancelled: true });
+    return mapResponse({ status: 0, networkError: timedOut ? 'timeout' : String(e && (e.cause && e.cause.code || e.name) || 'error') });
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+module.exports = { AI_BASE, TIMEOUT_MS, aiBase, networkAllowed, newInstallId, isInstallId, sanitizeState, checkRequest, body, requestSummary };

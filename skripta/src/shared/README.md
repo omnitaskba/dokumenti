@@ -38,6 +38,10 @@
    one per paragraph. `stats.scenes()` gives `summary` (paragraphs joined with `\n`) and `synopsis` (its first paragraph,
    else the first synopsis in the scene). FDX writes the summary as `<SceneProperties Title=""><Summary>…` inside the
    Scene Heading paragraph and reads it back as synopsis blocks. `treatment.js` lays out the treatment PDF.
+14. **AI summaries** (`ai-summary.js`): `sceneText(blocks, i)` is the scene's plain text (heading to the next heading;
+   synopses, sections, notes and page breaks left out; CHARACTER, transitions and shots upper case; one blank line
+   between elements, none inside a speech); `sanitizeSummary` treats the service's answer as untrusted text;
+   `mapResponse` / `nextStep` / `createQueue` are the request contract and the batch (no network here).
 12. **Title page `version`** (`Version:` in Fountain, case-insensitive) is a first-class field, written just before
    `Draft date:`; empty writes nothing.
 14. **Fountain blank lines.** `fountain.frame(text)` records the blank lines a file has before its first line, between

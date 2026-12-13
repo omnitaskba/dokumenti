@@ -7,7 +7,7 @@
 //  2. type a short scene with real key events, checking the Tab/Enter flow and the autocomplete popup;
 //  3. dual dialogue (⌘D) side by side; navigator scene move + undo; find; statistics; rename character;
 //  4. Save As to <out>.fountain, Export as PDF to <out>.pdf, Save As <out>.fdx, then open that .fdx again;
-//  5. Bosnian UI and back; About; the close prompt (dialog stubbed).
+//  5. Bosnian UI and back; About; AI "Suggest summary" against a local mock service; the close prompt (dialog stubbed).
 // Prints one `SMOKE OK: …` / `SMOKE FAIL: …` line (plus `SMOKE DATA {json}` for test/smoke.js) and exits.
 const { app, Menu } = require('electron');
 const fs = require('fs');
@@ -603,6 +603,9 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     notes.undoFocus = undoFocus.report;
     const closePrompt = await closePromptCheck(doc, js, key);
     if (!closePrompt.ok) return fail('close prompt: ' + JSON.stringify(closePrompt));
+    const aiCheck = await aiSummaryCheck({ openPath, dir: path.dirname(out) });
+    if (!aiCheck.ok) return fail('AI suggest summary: ' + aiCheck.report);
+    notes.ai = aiCheck.report;
     const untitledCheck = await untitledCloseCheck({ createWindow, openPath, dir: path.dirname(out) });
     if (!untitledCheck.ok) return fail('untitled reuse / close: ' + untitledCheck.report);
     notes.untitled = untitledCheck.report;
@@ -611,7 +614,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const ok = errors.length === 0 && doc.blocked.length === 0;
     finish(ok, `opened ${path.basename(input)} in ${notes.readyMs} ms, ${pag.pageCount} pages (sheets ${shapes.heights.join('/')} px); typed a scene (${notes.flow.length} flow checks, autocomplete ${notes.replyPopup.join('>')}); ` +
       `dual side by side; scene move + undo; find ${finds.join('/')}; statistics ${st.pages} pages ${st.scenes} scenes ${st.words} words; rename ${renamed}; saved ${out}; PDF ${doc.lastPrint.pages} sheets; ` +
-      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; desk: ${notes.desk}; help: ${notes.help}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
+      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; desk: ${notes.desk}; help: ${notes.help}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; AI summaries (${notes.ai}); bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
   } catch (e) {
     finish(false, 'exception: ' + (e && e.stack || e) + '; errors: ' + JSON.stringify(errors));
   }
@@ -1319,6 +1322,109 @@ async function openRefusedCheck({ openPath, docs, js, dir }) {
     dialog.showOpenDialog = origOpen;
   }
   return { ok: !fails.length, report: 'refused files (truncated, binary, html, 0 bytes) via command line and File ▸ Open: ' + shown + (fails.length ? ' -> FAIL ' + fails.join('; ') : '') };
+}
+
+// AI "Suggest summary" end to end against a local mock of the AI service (DOKUMENTI_AI_URL; never the real one):
+// off by default, the consent dialog (Cancel sends nothing; Enable turns it on with its own install id), "Suggest
+// summaries for empty scenes" writes the answers as summaries (marks Edited, one undo step per scene), never over an
+// existing summary, per-card statuses (too short, declined), the request body, and closing the window cancels a
+// request on its way. Everything through executeJavaScript in the app's own (transparent) window.
+async function aiSummaryCheck({ openPath, dir }) {
+  const http = require('http');
+  const settings = require('./settings');
+  const fails = [];
+  const notes = [];
+  const requests = [];
+  let aborted = 0;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      let j = {};
+      try { j = JSON.parse(body); } catch (e) { /* none */ }
+      requests.push({ url: req.url, body: j });
+      res.on('close', () => { if (!res.writableFinished) aborted++; });
+      const reply = (status, obj, ms = 0) => setTimeout(() => { if (res.destroyed) return; res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); }, ms);
+      const h = j.scene && j.scene.heading;
+      if (h === 'INT. KUHINJA - NOĆ') return reply(200, { ok: true, summary: 'Amra čeka Mujin poziv.\n\nTelefon ne zvoni.', remaining: 8, limit: 10 }, 150);
+      if (h === 'EXT. STANICA - DAN') return reply(200, { ok: true, summary: 'Mujo propušta tramvaj.\u0007', remaining: 9, limit: 10 }, 50);
+      if (h === 'INT. HODNIK - DAN') return reply(422, { ok: false, error: 'declined' });
+      if (h === 'INT. SPORO - DAN') return reply(200, { ok: true, summary: 'Prekasno.' }, 4000);
+      return reply(400, { ok: false, error: 'invalid', field: 'scene.heading' });
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const prevUrl = process.env.DOKUMENTI_AI_URL;
+  process.env.DOKUMENTI_AI_URL = 'http://127.0.0.1:' + server.address().port;
+  const file = path.join(dir, 'ai-summary.fountain');
+  const long = 'Amra stoji kraj prozora i gleda niz ulicu, a čaj se hladi na stolu.';
+  fs.writeFileSync(file, `EXT. STANICA - DAN\n\n${long}\n\nMUJO\nGdje je tramvaj?\n\nINT. KUHINJA - NOĆ\n\n${long}\n\nINT. SOBA - DAN\n\n= Već napisan sažetak.\n\n${long}\n\nINT. KRATKO - DAN\n\nTišina.\n\nINT. HODNIK - DAN\n\n${long}\n`);
+  let doc = null;
+  try {
+    doc = await openPath(file);
+    if (!doc) throw new Error('could not open the AI test script');
+    await Promise.race([doc.ready, wait(15000)]);
+    const js = code => doc.win.webContents.executeJavaScript(code);
+    const until = async (code, ms = 8000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await js(code); if (v) return v; await wait(80); } return v; };
+    if (settings.load().ai.enabled !== false) fails.push('AI suggestions not off by default');
+    // off: the consent dialog; Cancel sends nothing
+    js("window.__skripta.command('aiSuggestAllSummaries'); true");
+    if (!(await until('window.__skripta.ai().consent'))) fails.push('no consent dialog while off');
+    const consentText = await js("document.querySelector('#ai-consent p').textContent");
+    if (!/Anthropic/.test(consentText) || !/Nothing is stored/.test(consentText)) fails.push('consent text: ' + consentText);
+    await js("document.querySelector('#ai-consent button.cancel').click(); true");
+    await wait(300);
+    if (requests.length || settings.load().ai.enabled) fails.push('Cancel in the consent dialog: ' + JSON.stringify({ requests: requests.length, ai: settings.load().ai }));
+    // Enable: turned on with a new install id of its own, then every empty scene is asked (not the one with a summary,
+    // not the too short one)
+    js("window.__skripta.command('aiSuggestAllSummaries'); true");
+    if (!(await until('window.__skripta.ai().consent'))) fails.push('no consent dialog the second time');
+    await js("document.querySelector('#ai-consent form').requestSubmit(); true");
+    if (!(await until('window.__skripta.ai().busy'))) fails.push('no batch after Enable');
+    const during = await js('window.__skripta.ai()');
+    if (!(await until('!window.__skripta.ai().busy', 10000))) fails.push('batch did not finish');
+    const ai = settings.load().ai;
+    const diag = settings.load().diagnostics;
+    if (!ai.enabled || !/^[0-9a-f-]{36}$/.test(ai.installId || '') || ai.installId === diag.installId) fails.push('AI setting after Enable: ' + JSON.stringify(ai));
+    const heads = requests.map(r => r.body.scene && r.body.scene.heading);
+    if (JSON.stringify(heads.slice().sort()) !== JSON.stringify(['EXT. STANICA - DAN', 'INT. HODNIK - DAN', 'INT. KUHINJA - NOĆ'])) fails.push('asked for: ' + JSON.stringify(heads));
+    const first = requests.find(r => r.body.scene && r.body.scene.heading === 'EXT. STANICA - DAN');
+    if (!first || first.url !== '/summary' || first.body.app !== 'skripta' || first.body.installId !== ai.installId || first.body.locale !== 'en' || first.body.appVersion !== app.getVersion() ||
+      first.body.scene.text !== `${long}\n\nMUJO\nGdje je tramvaj?`) fails.push('request body: ' + JSON.stringify(first));
+    if (requests.some(r => JSON.stringify(r.body).includes('Već napisan'))) fails.push('a summary was sent');
+    const sums = await js('window.__skripta.summaries()');
+    if (JSON.stringify(sums) !== JSON.stringify([['Mujo propušta tramvaj.'], ['Amra čeka Mujin poziv.', 'Telefon ne zvoni.'], ['Već napisan sažetak.'], [], []])) fails.push('summaries: ' + JSON.stringify(sums));
+    const cards = await js('window.__skripta.treatmentCards()');
+    if (cards[3].aiStatus !== 'Nothing to summarise' || cards[4].aiStatus !== "Couldn't summarise this scene" || !cards[4].suggest || cards[0].suggest || cards[2].suggest) fails.push('cards: ' + JSON.stringify(cards.map(c => [c.suggest, c.aiStatus])));
+    if (!doc.dirty) fails.push('not marked Edited');
+    notes.push(`batch ${during.total} scenes, ${heads.length} requests, allowance "${during.bar}"`);
+    // undo: one scene's summary per step
+    await js("document.activeElement && document.activeElement.blur(); window.__skripta.command('undo'); true");
+    const afterUndo = await js('window.__skripta.summaries()');
+    if (afterUndo.filter(s => s.length).length !== 2 || !afterUndo[2].length) fails.push('one undo step per scene: ' + JSON.stringify(afterUndo));
+    await js("window.__skripta.command('redo'); true");
+    // a request on its way when the window closes is cancelled
+    await js("window.__skripta.setMode('script'); window.__skripta.goToBlock(window.__skripta.blocks().length - 1); true");
+    await js(`(() => { const v = window.__skripta.view; const end = v.state.doc.content.size; v.dispatch(v.state.tr.insert(end, v.state.schema.nodes.scene.create(null, v.state.schema.text('INT. SPORO - DAN')))); return true; })()`);
+    await js(`(() => { const v = window.__skripta.view; const end = v.state.doc.content.size; v.dispatch(v.state.tr.insert(end, v.state.schema.nodes.action.create(null, v.state.schema.text(${JSON.stringify(long)})))); return true; })()`);
+    await js("window.__skripta.goToBlock(window.__skripta.blocks().length - 1); window.__skripta.command('aiSuggestSummary'); true");
+    if (!(await until("window.__skripta.ai().busy"))) fails.push('single suggestion did not start');
+    for (let i = 0; i < 40 && !requests.some(r => r.body.scene && r.body.scene.heading === 'INT. SPORO - DAN'); i++) await wait(50);
+    doc.forceClose = true;
+    doc.win.close();
+    doc = null;
+    for (let i = 0; i < 40 && !aborted; i++) await wait(50);
+    if (!aborted) fails.push('closing the window did not cancel the request');
+    notes.push(`window close cancelled ${aborted} request(s)`);
+  } catch (e) {
+    fails.push('exception: ' + (e && e.message));
+  } finally {
+    if (doc && !doc.win.isDestroyed()) { doc.forceClose = true; doc.win.close(); }
+    if (prevUrl === undefined) delete process.env.DOKUMENTI_AI_URL; else process.env.DOKUMENTI_AI_URL = prevUrl;
+    await new Promise(r => server.close(r));
+    server.closeAllConnections && server.closeAllConnections();
+  }
+  return { ok: !fails.length, report: fails.length ? fails.join('; ') : notes.join('; ') };
 }
 
 // Empty untitled window reuse and closing a dirty untitled window (lifecycle.js). Dialogs are stubbed: the Save

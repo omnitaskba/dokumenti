@@ -13,13 +13,13 @@ warns about it, and it has not been through the same amount of testing as the ma
   Dock icon. Window title on macOS "name — Edited" with the close-button dot; on Windows "*name.fountain - Skripta".
 - **Editor: [ProseMirror](https://prosemirror.net)** (MIT), bundled with esbuild into `src/renderer/build/`. The
   windows never load anything from the network (every http(s)/ws request of a window is cancelled); the only network
-  traffic is described under *Privacy* below.
+  traffic is described under *Privacy* below (and, only when turned on, *AI summaries*).
 - **Screenplay library: `src/shared/`** (Fountain and FDX readers and writers, page geometry, pagination,
   statistics; plain CommonJS, no dependencies, its own tests in `test/shared/run.js`). Its documented
   interpretations and limits are in `src/shared/README.md`.
 - **Font: Courier Prime** (OFL-1.1, `@fontsource/courier-prime`), bundled; used for the script, the PDF and printing.
 - Settings (Skripta ▸ Settings… / File ▸ Settings… on Windows): language, paper (Letter in the US, Canada and the other
-  Letter countries, A4 elsewhere), spelling, title page sheet, updates, diagnostics. Stored in `settings.json` in the
+  Letter countries, A4 elsewhere), spelling, title page sheet, updates, diagnostics, AI suggestions. Stored in `settings.json` in the
   app's data folder (`~/Library/Application Support/Skripta`, `%APPDATA%\Skripta`).
 - **Look: the shared Dokumenti style** (`../dokumenti-ui`, copied by `scripts/sync-ui.js` into
   `src/renderer/generated/` and `src/main/generated/`; generated, never edit them).
@@ -76,6 +76,7 @@ a command.
 | Navigator | Scenes (number, heading, length in eighths, the first two lines of the summary, editable in place), click to jump, the caret's scene highlighted, drag to reorder (one undo step); Characters with speech counts (click: next cue). Page ▸ Navigator hides it. |
 | Scene summaries | A scene's summary is its synopsis: the `= …` lines right after the heading (one per paragraph); nothing else is stored, files open and save unchanged, `.fdx` carries them as Final Draft scene summaries. They are **never shown in the script**: they live in the Scenes panel (under each scene; click to edit in place, Esc cancels, ⌘↩ or leaving the field keeps it; “Add summary” under a scene without one, on hover and for the current scene) and in the Treatment view. ⌥⌘S (Insert ▸ Edit Scene Summary) edits the current scene's summary in the Scenes panel. In the script the caret never stops in a hidden summary, Enter after a heading inserts below its summary, Backspace/Delete never join into it, find and replace skip it, deleting a heading deletes its summary in the same undo step and converting a heading to another element keeps the summary as a visible synopsis; copying or moving a whole scene carries it. Hidden summaries take no room on the page. |
 | Treatment view | Page ▸ Script / Treatment, View ▸ Treatment (⇧⌘T), per window. One card per scene: number, editable heading, length in eighths, editable summary; *Add scene* after every card (outline first); drag a card by its grip to reorder (one undo step); double-click or the arrow button jumps to the scene in the script; Tab / Shift-Tab between heading, summary and the next card, Enter from heading to summary. Every edit is a transaction on the same document (undo, Edited, navigator). Scenes are deleted in the script. No autocomplete in card headings. |
+| AI summaries (opt-in) | **Suggest summary** under every empty summary in the Treatment view, **Suggest summaries for empty scenes** in its bar, and Insert ▸ *Suggest Scene Summary (AI)* (the current scene) / *Suggest Summaries for Empty Scenes (AI)*; the menu commands open the Treatment view. The scene's text (heading to the next heading: action, CHARACTER, (parenthetical), dialogue, transitions; never its summary, notes or sections) goes to the Dokumenti AI service and the answer becomes the summary as plain text (at most 600 characters, 3 paragraphs): one transaction per scene (one undo step, Edited), never over an existing summary; a summary typed while the request was on its way wins, and a scene deleted meanwhile gets nothing. Scenes under 20 characters say *Nothing to summarise*, over 24,000 *Scene too long to summarise* (never cut), a refused one *Couldn't summarise this scene*; the run goes on. At most 2 requests at a time; the bar shows “12 of 40 scenes”, the daily allowance (“38 of 50 suggestions left today”, also in the buttons' tooltips) and Cancel. The daily free limit, a service at capacity, no connection (40 s timeout) or a second “busy” answer (after one 15 s wait) stop the run with a message. Closing the window cancels. Details under *AI summaries* below. |
 | Treatment export | File ▸ Export ▸ Treatment as PDF…, the **Export treatment** button (Scenes panel, Treatment view) and File ▸ Print Treatment…: title page with “Treatment” / “Tretman” under the title, then each scene's number and heading (bold), its length at the right and its summary paragraphs at action width; scenes without a summary are listed with their heading. Page numbers from page 2; a heading never ends a page alone. The script PDF never contains summaries. |
 | Title page sheet | Review ▸ *Title page* (button: opens the title page form) and the *Show title page* checkbox / View ▸ Show Title Page (a setting, on by default): the title page drawn above page 1 exactly as in the PDF (same layout code, `print.js` `titleSheet`), unnumbered, outside the script text and its pagination; an empty one shows “Add a title page…”. Click it (or Enter/Space on it) to edit. No effect on PDF/print or the Treatment view. |
 | Title page | File ▸ Title Page… / Insert: title, credit, author, source, version, draft date, contact. Printed: contact bottom left; version above the draft date bottom right, as typed, or “Version 3” / “Verzija 3” (UI language) when it is just a number such as `3` or `2.1`. Fountain key `Version:` (before `Draft date:`; none written when empty). |
@@ -99,6 +100,18 @@ traces, usage counters by fixed command id (e.g. `file.save`, `element.scene-hea
 error class and a size bucket. Never file names, paths, script text, character names, summaries, title-page fields or
 command arguments. Stored in settings.json as `diagnostics: { asked, enabled, installId }`. Tests and the smoke run use
 only the module's local stub server (`DOKUMENTI_SERVER`), never the real server.
+
+## AI summaries
+
+**Off by default.** Settings ▸ *AI suggestions* turns them on or off; the first suggest command while they are off asks
+first (what is sent where, nothing stored, a daily free limit; Enable / Cancel). Turning them on creates a random
+install id for the AI service only (`ai: { enabled, installId }` in settings.json, never the diagnostics id). Only the
+main process talks to the service (`src/main/ai.js`; the page asks over IPC and its input is checked there):
+`POST /summary` with `app`, `appVersion`, `installId`, `locale` and `scene: { heading, text }`, nothing else; the
+service has Anthropic's Claude write the summary and stores nothing. Base URL: `AI_BASE` in `src/main/ai.js`
+(`https://dokumenti-ai.dokumenti-ai.workers.dev`), `DOKUMENTI_AI_URL` points it elsewhere; tests and the smoke run use
+only a local mock, never the real service. Usage counters (when diagnostics are on): `ai.suggest-summary`,
+`ai.suggest-all-summaries`.
 
 ## Updates
 
@@ -127,7 +140,8 @@ look, About, report form and updater; `scripts/sync-ui.js` copies them in). Node
 cd skripta
 npm ci
 npm test          # copies the shared files, fetches Electron's binary, runs the plain-Node tests (format library,
-                  # editor ⇄ script round trip, Fountain/FDX, Enter/Tab flow, autocomplete, find, pagination, i18n, notices)
+                  # editor ⇄ script round trip, Fountain/FDX, Enter/Tab flow, autocomplete, find, pagination, i18n, notices,
+                  # AI summaries against a local mock server)
 npm start         # bundle the renderer and run in development
 npm run build     # macOS: dist/Skripta-darwin-arm64/Skripta.app (ad-hoc signed; for local use)
 node scripts/build.js --universal  # macOS: arm64 + x86_64 app in dist/Skripta-darwin-universal (ad-hoc signed)
@@ -146,7 +160,7 @@ reopening open scripts first.
 (`SKRIPTA_TMP` sets the temporary folder). The windows are transparent, ignore the mouse and never take focus; all
 input goes into the app's own windows (`webContents.sendInputEvent`, `executeJavaScript`), never to the OS, and every
 dialog is stubbed. It types a scene through the Enter/Tab flow and autocomplete, checks dual dialogue, the navigator,
-find, statistics, rename, the Treatment view and summaries, saves, exports a PDF, a treatment PDF and an FDX (Node then
+find, statistics, rename, the Treatment view and summaries, AI summaries against a local mock service, saves, exports a PDF, a treatment PDF and an FDX (Node then
 checks the files), switches language and paper, checks About, the report form and the updater against local stub
 servers, the primary menu (rows per tab, tab row still, File menu by mouse and keyboard, both languages, 1200 / 830 / 620 px;
 screenshots to `SKRIPTA_TOOLBAR_SHOTS`), the dialogs at the minimum window size, undo from every focus, refused damaged files, the close prompt, the
@@ -177,11 +191,11 @@ reopens the scripts. Serialising is synchronous in the page, so it needs no keep
 ```
 src/main/      main.js (windows, menu, FDX choice, print/PDF, IPC), open-file.js (reading + checking a script), write-file.js,
                save-error.js, save-dialog.js, save-target.js, lifecycle.js (close / quit / reuse decisions), platform.js,
-               menu.js, preload.js, settings.js, settings-schema.js, paper.js, recent.js, smoke.js
+               menu.js, preload.js, settings.js, settings-schema.js, paper.js, recent.js, ai.js (AI summary requests), smoke.js
 src/renderer/  index.html, style.css, src/app.js (host), schema.js, convert.js (script ⇄ ProseMirror), flow.js (Enter/Tab),
-               pages.js (page view), autocomplete.js, find.js, summaries.js, treatment-view.js, saved-state.js,
+               pages.js (page view), autocomplete.js, find.js, summaries.js, treatment-view.js, ai-suggest.js, saved-state.js,
                print.js (print view) -> build/ (esbuild); generated/ (shared UI)
-src/shared/    the screenplay format library (separate README)
+src/shared/    the screenplay format library (separate README); ai-summary.js (scene text, answer, queue for AI summaries)
 src/i18n/      en.json, bs.json, index.js
 scripts/       build.js, bundle.js, notices.js + licence-review.json, sync-ui.js, make-sample.js, make-icon.js, png.js,
                installer-win.js + installer-win.nsh

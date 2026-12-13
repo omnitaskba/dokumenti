@@ -17,6 +17,7 @@ const lifecycle = require('./lifecycle');
 const saveError = require('./save-error');
 const { writeAtomic } = require('./write-file');
 const openFile = require('./open-file');
+const ai = require('./ai');
 
 const { t } = i18n;
 app.setName('Skripta');
@@ -240,6 +241,7 @@ function createWindow(file = null, loaded = null) {
     fdxAsked: false,
     touched: false, // ever edited (stays true after undo or save): never replaced as the empty untitled window
     prompting: false, // the Save / Don't Save / Cancel prompt is open
+    aiRequests: new Map(), // AI summary requests in flight: request id -> AbortController (aborted when the window closes)
   };
   if (!file) doc.untitled = ++untitledCounter;
   doc.ready = new Promise(resolve => { doc.resolveReady = resolve; });
@@ -250,7 +252,7 @@ function createWindow(file = null, loaded = null) {
   win.on('page-title-updated', e => e.preventDefault());
   win.webContents.on('context-menu', (_e, params) => onContextMenu(doc, params));
   win.on('close', e => onWindowClose(e, doc));
-  win.on('closed', () => docs.delete(id));
+  win.on('closed', () => { for (const c of doc.aiRequests.values()) c.abort(); docs.delete(id); });
   updateTitle(doc);
   return doc;
 }
@@ -730,6 +732,33 @@ function applySettings(patch) {
   return s;
 }
 
+// ------------------------------------------------------------------ AI suggestions (ai.js)
+
+// Settings "AI suggestions" and the consent dialog's Enable: the first time it is turned on, a new random install id
+// for the AI service (its own, never the diagnostics installId). Turning it off keeps the id and sends nothing.
+function setAiEnabled(on) {
+  const cur = settings.load().ai;
+  const installId = cur.installId || (on ? ai.newInstallId() : null);
+  return { enabled: applySettings({ ai: { enabled: !!on, installId } }).ai.enabled };
+}
+
+// One scene's summary from the AI service. req (from the page, checked by ai.checkRequest): { id, heading, text }.
+// -> the mapped answer { kind, paragraphs?, remaining, limit, resetAt? } (src/shared/ai-summary.js mapResponse)
+async function aiSummary(doc, req) {
+  const r = ai.checkRequest(req);
+  if (!r || doc.aiRequests.has(r.id)) return { kind: 'invalid' };
+  const s = settings.load().ai;
+  if (!s.enabled) return { kind: 'disabled' };
+  if (!ai.networkAllowed({ testMode: TEST_MODE })) return { kind: 'unavailable' };
+  const ctrl = new AbortController();
+  doc.aiRequests.set(r.id, ctrl);
+  try {
+    return await ai.requestSummary({ appVersion: app.getVersion(), installId: s.installId, locale: i18n.getLanguage(), heading: r.heading, text: r.text }, { signal: ctrl.signal });
+  } finally {
+    doc.aiRequests.delete(r.id);
+  }
+}
+
 // ------------------------------------------------------------------ IPC
 
 function handle(channel, fn) {
@@ -757,8 +786,12 @@ function registerIpc() {
     const text = doc.text;
     doc.text = null; // the renderer owns the script from here on
     const s = settings.load();
-    return { name: displayName(doc), format: doc.format, text, language: i18n.getLanguage(), paper: s.paper, spelling: s.spelling, navigator: s.navigator, showTitlePage: s.showTitlePage, mode: doc.mode || 'script' };
+    return { name: displayName(doc), format: doc.format, text, language: i18n.getLanguage(), paper: s.paper, spelling: s.spelling, navigator: s.navigator, showTitlePage: s.showTitlePage, ai: s.ai.enabled, mode: doc.mode || 'script' };
   });
+  // AI suggestions: turn on / off (Settings, consent dialog), one scene's summary, cancel this window's requests
+  handle('ai:set-enabled', (_doc, on) => setAiEnabled(on === true));
+  handle('ai:summary', (doc, req) => aiSummary(doc, req));
+  handle('ai:cancel', (doc) => { for (const c of doc.aiRequests.values()) c.abort(); return true; });
   handle('doc:print', (doc, job, kind) => exportOrPrint(doc, job, kind === 'pdf' ? 'pdf' : 'print'));
   handle('doc:dirty', (doc, dirty) => { doc.dirty = !!dirty; if (dirty) doc.touched = true; updateTitle(doc); return true; });
   handle('doc:save', (doc, payload, saveAs) => saveDoc(doc, payload, saveAs));
@@ -784,7 +817,8 @@ function registerIpc() {
     return dialog.showMessageBox(doc.win, { type: 'warning', message, detail });
   });
   ipcMain.handle('settings:get', () => settings.load());
-  ipcMain.handle('settings:set', (_e, patch) => applySettings(patch));
+  // (the AI switch and its install id only through 'ai:set-enabled')
+  ipcMain.handle('settings:set', (_e, patch) => { const p = { ...(patch && typeof patch === 'object' ? patch : {}) }; delete p.ai; return applySettings(p); });
   handle('renderer:ready', (doc, report) => { doc.resolveReady(report); return true; });
   handle('print:ready', () => true);
 }

@@ -5,6 +5,8 @@ const i18n = require('../i18n');
 const { sanitizeState: sanitizeDiagnostics } = require('./generated/diagnostics-core');
 // the shared updater's state: { auto, skipped, prompted } (default: automatic checks on)
 const { sanitizeState: sanitizeUpdates } = require('./generated/update-core');
+// AI suggestions (ai.js): { enabled, installId } (default off; its own random install id, never the diagnostics one)
+const { sanitizeState: sanitizeAi } = require('./ai');
 
 // defaults that do not depend on the system (language and paper do: settings.js)
 const BASE = { spelling: true, navigator: true, showTitlePage: true, recent: [] };
@@ -18,6 +20,7 @@ function sanitize(s, d) {
     showTitlePage: s && typeof s.showTitlePage === 'boolean' ? s.showTitlePage : d.showTitlePage,
     diagnostics: sanitizeDiagnostics(s && s.diagnostics),
     updates: sanitizeUpdates(s && s.updates),
+    ai: sanitizeAi(s && s.ai),
     recent: s && Array.isArray(s.recent) ? s.recent.filter(f => typeof f === 'string').slice(0, 10) : d.recent,
   };
 }

@@ -290,6 +290,19 @@ body.ready #loading { display: none; }
 .tr-summary:focus { border-color: var(--accent); }
 .tr-summary::placeholder, .tr-heading::placeholder { color: var(--ink-muted); }
 .tr-add { align-self: center; color: var(--ink-muted); }
+/* AI suggestions: the card's "Suggest summary" row (only under an empty summary) and the bar's run with its progress */
+.tr-ai { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); min-height: 28px; }
+.tr-ai[hidden], .tr-suggest[hidden], #tr-ai-cancel[hidden] { display: none; }
+.tr-suggest { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--ink-muted); }
+.tr-ai-status { color: var(--ink-muted); font-size: 12px; line-height: 16px; }
+.tr-ai-status.pending { font-style: italic; }
+.tr-bar { flex-wrap: wrap; gap: var(--space-2); }
+.tr-bar .tr-ai-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-right: auto; min-width: 0; }
+/* narrow (or zoomed) the label wraps instead of pushing the bar wider than the column */
+#tr-ai-all { white-space: normal; height: auto; min-height: var(--size-control); text-align: left; min-width: 0; }
+#tr-ai-progress { color: var(--ink-muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+#ai-consent [role=dialog] { max-width: 440px; }
+#ai-consent p:not(.hint) { margin: 0 0 var(--space-3); font-size: 13px; line-height: 18px; }
 .nav-list li .syn.add { display: none; font-style: italic; }
 .nav-list li:hover .syn.add, .nav-list li.current .syn.add { display: block; }
 .nav-list li .syn { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: text; }

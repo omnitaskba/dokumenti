@@ -1,0 +1,22 @@
+{
+  "name": "dokumenti-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker that writes short scene summaries for the Skripta screenwriting app",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --disable-warning=ExperimentalWarning test/*.test.js",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.20.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

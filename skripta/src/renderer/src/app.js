@@ -2,7 +2,7 @@
 // ../build/). The script is a list of elements (src/shared/model.js); ./convert.js maps it to and from the
 // ProseMirror document, ./flow.js has Final Draft's Tab/Enter flow, ./pages.js draws the paper pages from
 // src/shared/paginate.js, ./autocomplete.js the suggestions popup, ./find.js find and replace,
-// ./summaries.js the scene summaries and ./treatment-view.js the Treatment view.
+// ./summaries.js the scene summaries, ./treatment-view.js the Treatment view and ./ai-suggest.js its AI summaries.
 import '@fontsource/courier-prime/400.css';
 import '@fontsource/courier-prime/700.css';
 import '@fontsource/courier-prime/400-italic.css';
@@ -34,6 +34,7 @@ const acMod = require('./autocomplete.js');
 const printMod = require('./print.js');
 const summariesMod = require('./summaries.js');
 const { createTreatment } = require('./treatment-view.js');
+const { createAiSuggest } = require('./ai-suggest.js');
 
 const { t } = i18n;
 const { schema } = schemaMod;
@@ -54,6 +55,7 @@ const USAGE = {
   findNext: 'edit.find-next', findPrevious: 'edit.find-previous', renameCharacter: 'edit.rename-character',
   bold: 'format.bold', italic: 'format.italic', underline: 'format.underline', dual: 'format.dual-dialogue', centered: 'format.centered',
   pageBreak: 'insert.page-break', note: 'insert.note', addSummary: 'scene.edit-summary', titlePage: 'titlepage.open',
+  aiSuggestSummary: 'ai.suggest-summary', aiSuggestAllSummaries: 'ai.suggest-all-summaries',
   toggleTreatment: 'view.treatment', modeScript: 'view.script', modeTreatment: 'view.treatment', navigator: 'view.navigator',
   showTitlePage: 'view.title-page', statistics: 'review.statistics', zoomIn: 'view.zoom-in', zoomOut: 'view.zoom-out', zoomReset: 'view.zoom-reset',
   'el:scene': 'element.scene-heading', 'el:action': 'element.action', 'el:character': 'element.character', 'el:parenthetical': 'element.parenthetical',
@@ -76,7 +78,7 @@ let pagination = null;
 let lastBlocks = [];
 let sceneInfo = []; // stats.scenes() of the last pagination: number, length, summary per scene
 let suggestions = null;
-const settings = { language: 'en', paper: 'letter', spelling: true, showTitlePage: true };
+const settings = { language: 'en', paper: 'letter', spelling: true, showTitlePage: true, ai: false };
 // scene numbers are always shown (in the left margin of every heading, in the PDF too)
 const SCENE_NUMBERS = true;
 const ui = { group: 'home', zoom: 100, navigator: true, navTab: 'scenes', mode: 'script' };
@@ -265,6 +267,7 @@ function dispatchTransaction(tr) {
     if (!findbar.hidden) updateFindCount();
   }
   if (tr.docChanged || tr.selectionSet) scheduleCaretInfo();
+  if (tr.docChanged) aiSuggest.mapThrough(tr);
   if (tr.docChanged && ui.mode === 'treatment') treatment.sync();
   if (window.__skriptaTrace && tr.docChanged) window.__skriptaTrace.push('tr ' + caretType() + ':' + JSON.stringify(flow.currentBlock(view.state).node.textContent));
 }
@@ -676,6 +679,7 @@ function applyLabels() {
   for (const el of document.querySelectorAll('kbd')) { if (!el.dataset.mac) el.dataset.mac = el.textContent; el.textContent = shortcuts.label(el.dataset.mac, PLATFORM); }
   document.documentElement.style.setProperty('--pb-label', JSON.stringify(t('pb.label')));
   renderSettings();
+  renderAiBar();
   updateStatus();
   updateFindCount();
   renderNavigator(true);
@@ -700,6 +704,80 @@ const treatment = createTreatment({
   jump: (index) => { setMode('script'); goToBlock(index); },
   undo: () => run(undo), redo: () => run(redo),
   isMod: e => shortcuts.isMod(e, PLATFORM),
+  ai: {
+    status: pos => aiSuggest.statusAt(pos),
+    tip: () => aiTip(t('ai.suggestTip')),
+    suggest: k => { track(USAGE['aiSuggestSummary']); return runAi(() => aiSuggest.suggest([k])); },
+  },
+});
+
+// ------------------------------------------------------------------ AI summaries (opt-in; ./ai-suggest.js)
+
+const aiSuggest = createAiSuggest({
+  getView: () => view, t, invoke: (...a) => api.invoke(...a),
+  enabled: () => settings.ai,
+  askConsent: () => askAiConsent(),
+  alert: (message, detail) => api.invoke('alert', message, detail),
+  onChange: () => { renderAiBar(); if (ui.mode === 'treatment') treatment.refreshAi(); },
+});
+const runAi = fn => Promise.resolve(fn()).catch(e => console.error('[skripta] AI suggestion failed: ' + describe(e)));
+
+// "38 of 50 left today" after the first answer of the day's allowance
+function aiTip(base) {
+  const p = aiSuggest.progress();
+  return p.limit != null && p.remaining != null ? base + '\n' + t('ai.remaining', { n: p.remaining, m: p.limit }) : base;
+}
+
+// The Treatment view's bar: "Suggest summaries for empty scenes", then while it runs "12 of 40", the allowance and Cancel
+function renderAiBar() {
+  const p = aiSuggest.progress();
+  const all = $('tr-ai-all');
+  all.disabled = p.busy;
+  all.title = aiTip(t('ai.suggestAllTip'));
+  $('tr-ai-cancel').hidden = !p.busy;
+  const parts = [];
+  if (p.busy) parts.push(p.total > 1 ? t('ai.progress', { n: p.done, m: p.total }) : t('ai.status.pending'));
+  if (p.busy && p.limit != null && p.remaining != null) parts.push(t('ai.remaining', { n: p.remaining, m: p.limit }));
+  $('tr-ai-progress').textContent = parts.join(' · ');
+}
+
+// The scenes (scene order) a suggest command works on: 'one' the current scene (the focused card in the Treatment
+// view, else the caret's), 'all' every scene without a summary. Both show the Treatment view, where the answers land.
+function aiScenes(which) {
+  const sums = summariesMod.sceneSummaries(view.state.doc);
+  if (which === 'all') return sums.map((s, k) => (s.paragraphs.some(x => x.trim()) ? -1 : k)).filter(k => k >= 0);
+  const card = document.activeElement && document.activeElement.closest && document.activeElement.closest('#treatment .tr-card');
+  const k = ui.mode === 'treatment' && card ? Number(card.dataset.scene) : caretScene();
+  return k >= 0 && k < sums.length ? [k] : [];
+}
+async function aiCommand(which) {
+  if (!view) return 0;
+  const ks = aiScenes(which);
+  if (ui.mode !== 'treatment') setMode('treatment');
+  if (which === 'one' && ks.length) treatment.focusCard(ks[0], 'summary', true);
+  return aiSuggest.suggest(ks);
+}
+
+// The first suggestion while AI suggestions are off: what is sent where, Enable / Cancel. true when turned on.
+const aiConsentModal = modal('ai-consent', { onClose: () => { if (aiConsentResolve) { aiConsentResolve(false); aiConsentResolve = null; } } });
+let aiConsentResolve = null;
+function askAiConsent() {
+  if (aiConsentResolve) aiConsentResolve(false);
+  return new Promise((resolve) => {
+    aiConsentResolve = resolve;
+    aiConsentModal.open();
+    $('ai-consent').querySelector('button[type=submit]').focus();
+  });
+}
+$('ai-consent').querySelector('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const resolve = aiConsentResolve;
+  aiConsentResolve = null;
+  aiConsentModal.close();
+  let on = false;
+  try { on = !!(await api.invoke('ai:set-enabled', true)).enabled; } catch (err) { console.error('[skripta] AI enable failed: ' + describe(err)); }
+  settings.ai = on;
+  if (resolve) resolve(on);
 });
 
 // Script | Treatment (per window, not stored in the file)
@@ -1150,6 +1228,33 @@ function renderSettings() {
   if (support && diag) { if (diagSection) diagSection.refresh(); else diagSection = support.mountDiagnostics(diag, api.invoke); }
   const upd = $('settings-updates');
   if (window.DokumentiUpdate && upd) { if (updSection) updSection.refresh(); else updSection = window.DokumentiUpdate.mountUpdates(upd, api.invoke); }
+  renderAiSettings();
+}
+
+// Settings "AI suggestions" (off by default), styled like the shared Diagnostics section beside it
+function renderAiSettings() {
+  const host = $('settings-ai');
+  if (!host.firstChild) {
+    const sec = document.createElement('section');
+    sec.className = 'dk-diag';
+    sec.setAttribute('aria-labelledby', 'set-ai-heading');
+    const h = document.createElement('h3'); h.id = 'set-ai-heading';
+    const label = document.createElement('label'); label.className = 'dk-diag__switch';
+    const box = document.createElement('input'); box.type = 'checkbox'; box.id = 'set-ai'; box.setAttribute('role', 'switch');
+    const text = document.createElement('span');
+    label.append(box, text);
+    const hint = document.createElement('p'); hint.className = 'dk-diag__hint';
+    sec.append(h, label, hint);
+    host.append(sec);
+    box.addEventListener('change', async () => {
+      try { settings.ai = !!(await api.invoke('ai:set-enabled', box.checked)).enabled; } catch (e) { console.error('[skripta] AI setting failed: ' + describe(e)); }
+      box.checked = settings.ai;
+    });
+  }
+  host.querySelector('h3').textContent = t('ai.settings.heading');
+  host.querySelector('label span').textContent = t('ai.settings.switch');
+  host.querySelector('p').textContent = t('ai.settings.hint');
+  $('set-ai').checked = settings.ai;
 }
 function openSettings() { renderSettings(); settingsModal.open(); $('set-language').focus(); }
 $('set-language').addEventListener('change', e => api.invoke('settings:set', { language: e.target.value }));
@@ -1312,7 +1417,7 @@ $('rename').querySelector('form').addEventListener('submit', (e) => {
 async function applySettings(s) {
   const langChanged = s.language && s.language !== i18n.getLanguage();
   const layoutChanged = s.paper !== settings.paper;
-  Object.assign(settings, { language: s.language || settings.language, paper: s.paper === 'a4' ? 'a4' : 'letter', spelling: s.spelling !== false, showTitlePage: s.showTitlePage !== false });
+  Object.assign(settings, { language: s.language || settings.language, paper: s.paper === 'a4' ? 'a4' : 'letter', spelling: s.spelling !== false, showTitlePage: s.showTitlePage !== false, ai: !!(s.ai && s.ai.enabled) });
   renderTitleSheet();
   if (langChanged) { i18n.setLanguage(settings.language); applyLabels(); if (ui.mode === 'treatment') treatment.render(); }
   if (view) view.dom.setAttribute('spellcheck', String(settings.spelling));
@@ -1342,6 +1447,8 @@ async function command(cmd) {
     case 'showTitlePage': return api.invoke('settings:set', { showTitlePage: !settings.showTitlePage });
     case 'exportTreatment': return printDoc('pdf', 'treatment');
     case 'addSummary': return addSummary();
+    case 'aiSuggestSummary': return aiCommand('one');
+    case 'aiSuggestAllSummaries': return aiCommand('all');
     case 'settings': return openSettings();
     case 'report': return api.invoke('support:open-feedback'); // the shared report window (support-main.js)
     case 'undo': return inTextField() ? document.execCommand('undo') : run(undo); // Edit menu: the field's own undo
@@ -1453,12 +1560,15 @@ async function initTreatmentPrint(job, doc) {
 async function init() {
   info = await api.invoke('doc:init');
   i18n.setLanguage(info.language);
-  Object.assign(settings, { language: info.language, paper: info.paper === 'a4' ? 'a4' : 'letter', spelling: info.spelling !== false, showTitlePage: info.showTitlePage !== false });
+  Object.assign(settings, { language: info.language, paper: info.paper === 'a4' ? 'a4' : 'letter', spelling: info.spelling !== false, showTitlePage: info.showTitlePage !== false, ai: info.ai === true });
   if (info.printView) { await initPrintView(); return; }
   ui.navigator = info.navigator !== false;
   $('navigator').hidden = !ui.navigator;
   buildGroups();
   for (const host of [$('nav-export'), $('tr-export')]) host.addEventListener('click', () => { Promise.resolve(command('exportTreatment')).catch(e => console.error('[skripta] treatment export failed: ' + describe(e))); });
+  $('tr-ai-all').addEventListener('click', () => runAi(() => command('aiSuggestAllSummaries')));
+  $('tr-ai-cancel').addEventListener('click', () => aiSuggest.cancel());
+  renderAiBar();
   hydrateIcons();
   applyGeometry();
   applyLabels();
@@ -1516,7 +1626,9 @@ window.__skripta = {
   mode: () => ui.mode,
   titleSheet: () => { const h = $('title-sheet'); return { shown: !h.hidden && !!h.offsetParent, text: h.innerText, placeholder: !!h.querySelector('.tp-placeholder'), width: Math.round(h.querySelector('.sheet') ? h.querySelector('.sheet').getBoundingClientRect().width : 0) }; },
   editTitlePage: (tp) => { openTitlePage(); for (const [k, v] of Object.entries(tp)) $('tp-f-' + k).value = v; $('titlepage').querySelector('form').requestSubmit(); },
-  treatmentCards: () => [...document.querySelectorAll('#treatment .tr-card')].map(c => ({ heading: c.querySelector('.tr-heading').value, summary: c.querySelector('.tr-summary').value, focused: c.contains(document.activeElement) ? (document.activeElement.classList.contains('tr-heading') ? 'heading' : 'summary') : null })),
+  treatmentCards: () => [...document.querySelectorAll('#treatment .tr-card')].map(c => ({ heading: c.querySelector('.tr-heading').value, summary: c.querySelector('.tr-summary').value, focused: c.contains(document.activeElement) ? (document.activeElement.classList.contains('tr-heading') ? 'heading' : 'summary') : null,
+    suggest: !c.querySelector('.tr-ai').hidden && !c.querySelector('.tr-suggest').hidden, aiStatus: c.querySelector('.tr-ai-status').textContent })),
+  ai: () => ({ ...aiSuggest.progress(), entries: aiSuggest.entries(), bar: $('tr-ai-progress').textContent, cancel: !$('tr-ai-cancel').hidden, consent: !$('ai-consent').hidden }),
   summaries: () => summariesMod.sceneSummaries(view.state.doc).map(s => s.paragraphs),
   find: (q, opts = {}) => { Object.assign(findOpts, { caseSensitive: false, wholeWord: false }, opts); openFind(!!opts.replace); findInput.value = q; runFind(); return findMod.findState(view.state).matches.length; },
   replaceAll: (with_) => { replaceInput.value = with_; return replaceAll(); },

@@ -1,0 +1,41 @@
+name = "dokumenti-ai"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+MODEL = "claude-haiku-5-5"
+# Summaries per install per UTC day (installId is client-chosen, so this is a
+# courtesy limit; IP_DAILY is the real per-client cap).
+INSTALL_DAILY = "150"
+# Summaries per hashed client IP per UTC day.
+IP_DAILY = "300"
+# Whole service per UTC day: summaries, and input+output tokens.
+GLOBAL_DAILY = "3000"
+GLOBAL_DAILY_TOKENS = "6000000"
+# USD per million tokens, for the estimate in GET /usage.
+PRICE_IN = "0.10"
+PRICE_OUT = "0.50"
+
+# Burst limit (key = salted SHA-256 of the client IP). The binding only
+# supports periods of 10 or 60 seconds; counted per Cloudflare location.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "4202"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60
+
+# Daily counters. Create with `npx wrangler d1 create dokumenti-ai` and paste
+# the printed database_id here, then apply migrations (see README.md).
+[[d1_databases]]
+binding = "DB"
+database_name = "dokumenti-ai"
+database_id = "6376d693-9913-4168-b81d-50be61009378"
+migrations_dir = "migrations"
+
+# Secrets (never put them here):
+#   npx wrangler secret put ANTHROPIC_API_KEY
+#   npx wrangler secret put HASH_SALT
+#   npx wrangler secret put ADMIN_TOKEN

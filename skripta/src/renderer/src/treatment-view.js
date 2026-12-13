@@ -8,7 +8,8 @@ const { schema } = require('./schema');
 const { sceneSummaries, setSummaryTr } = require('./summaries');
 
 // opts: { root, getView, t, lengths: () => Map(blockIndex -> '1 3/8'), numbers: () => Map(blockIndex -> '7A'),
-//         moveScene(from, to), jump(blockIndex), undo(), redo() }
+//         moveScene(from, to), jump(blockIndex), undo(), redo(),
+//         ai: { status(pos) -> null | 'pending' | 'empty' | 'long' | 'failed', tip() -> string, suggest(k) } }
 function createTreatment(opts) {
   const { root, t } = opts;
   let signature = null;
@@ -25,7 +26,7 @@ function createTreatment(opts) {
     const out = [];
     let k = 0;
     doc.forEach((node, offset, index) => {
-      if (node.type.name === 'scene') out.push({ kind: 'scene', k: k++, index, heading: node.textContent, summary: (sums.get(index) || { paragraphs: [] }).paragraphs });
+      if (node.type.name === 'scene') out.push({ kind: 'scene', k: k++, index, pos: offset, heading: node.textContent, summary: (sums.get(index) || { paragraphs: [] }).paragraphs });
     });
     return out;
   }
@@ -82,7 +83,18 @@ function createTreatment(opts) {
       ta.placeholder = t('tr.summaryPlaceholder');
       ta.spellcheck = true;
       ta.setAttribute('aria-label', t('tr.summary'));
-      card.append(head, ta);
+      // AI: "Suggest summary" under an empty summary, and what became of the last suggestion
+      const aiRow = el('div', 'tr-ai');
+      const suggest = el('button', 'dk-btn tr-suggest');
+      suggest.type = 'button';
+      suggest.dataset.dkIcon = 'ai';
+      suggest.append(el('span', 'label', t('ai.suggest')));
+      const status = el('span', 'tr-ai-status');
+      status.setAttribute('role', 'status');
+      status.setAttribute('aria-live', 'polite');
+      aiRow.append(suggest, status);
+      card.dataset.pos = String(it.pos);
+      card.append(head, ta, aiRow);
       col.append(card, addButton(it.k));
       lastK = it.k;
     }
@@ -90,11 +102,36 @@ function createTreatment(opts) {
     root.append(col);
     try { window.DokumentiIcons.hydrate(root); } catch (e) { /* icons */ }
     for (const ta of root.querySelectorAll('.tr-summary')) autosize(ta);
+    refreshAi(list);
     signature = sig(list);
     if (focus) restoreFocus(focus);
   }
 
   const sig = list => list.map(() => 's').join('|');
+
+  const AI_STATUS = { pending: 'ai.status.pending', empty: 'ai.status.empty', long: 'ai.status.long', failed: 'ai.status.failed' };
+  // the AI row of every card: shown only while the summary is empty; the button hidden while its request is on its way
+  function refreshAi(list = items()) {
+    if (!opts.ai) return;
+    const tip = opts.ai.tip();
+    for (const it of list) {
+      const card = root.querySelector(`.tr-card[data-scene="${it.k}"]`);
+      if (!card) continue;
+      card.dataset.pos = String(it.pos);
+      const row = card.querySelector('.tr-ai');
+      const ta = card.querySelector('.tr-summary');
+      const empty = !(document.activeElement === ta ? ta.value : it.summary.join('\n')).trim();
+      const st = empty ? opts.ai.status(it.pos) : null;
+      row.hidden = !empty;
+      const b = row.querySelector('.tr-suggest');
+      b.hidden = st === 'pending';
+      b.title = tip;
+      const label = st ? t(AI_STATUS[st]) : '';
+      const out = row.querySelector('.tr-ai-status');
+      if (out.textContent !== label) out.textContent = label;
+      out.classList.toggle('pending', st === 'pending');
+    }
+  }
 
   function currentFocus() {
     const a = document.activeElement;
@@ -132,6 +169,7 @@ function createTreatment(opts) {
       const h = card.querySelector('.tr-heading');
       if (h.value !== it.heading) h.value = it.heading;
     }
+    refreshAi(list);
   }
 
   function setHeading(k, value) {
@@ -191,6 +229,7 @@ function createTreatment(opts) {
     } else if (e.target.classList.contains('tr-summary')) {
       autosize(e.target);
       setSummary(k, e.target.value);
+      refreshAi();
     }
   });
 
@@ -217,6 +256,8 @@ function createTreatment(opts) {
   root.addEventListener('click', (e) => {
     const add = e.target.closest('.tr-add');
     if (add) { addScene(Number(add.dataset.after)); return; }
+    const sug = e.target.closest('.tr-suggest');
+    if (sug && opts.ai) { opts.ai.suggest(Number(sug.closest('.tr-card').dataset.scene)); return; }
     const jump = e.target.closest('.tr-jump');
     if (jump) { const card = jump.closest('.tr-card'); opts.jump(sceneIndexOf(Number(card.dataset.scene))); }
   });
@@ -261,7 +302,7 @@ function createTreatment(opts) {
   });
   root.addEventListener('dragend', () => { dragFrom = null; clear(); });
 
-  return { render, sync, addScene, focusCard, setHeading, setSummary, items };
+  return { render, sync, addScene, focusCard, setHeading, setSummary, items, refreshAi: () => { if (!root.hidden) refreshAi(); } };
 }
 
 module.exports = { createTreatment };

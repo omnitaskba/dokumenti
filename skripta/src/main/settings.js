@@ -1,7 +1,7 @@
 'use strict';
 // Persistent app settings: <userData>/settings.json, e.g.
 // { "language": "bs", "spelling": true, "diagnostics": { "asked": true, "enabled": false, "installId": null },
-//   "updates": { "auto": true, "skipped": null, "prompted": null }, "paper": "a4", "sceneNumbers": false, "navigator": true, "recent": [...] }.
+//   "updates": { "auto": true, "skipped": null, "prompted": null }, "ai": { "enabled": false, "installId": null }, "paper": "a4", "sceneNumbers": false, "navigator": true, "recent": [...] }.
 // Add new settings to DEFAULTS and validate them in sanitize().
 const { app } = require('electron');
 const fs = require('fs');
