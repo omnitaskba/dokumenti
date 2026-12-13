@@ -104,8 +104,8 @@ All of these are `[vars]` in `wrangler.toml`, counted per UTC day.
 
 | Var | Default | What |
 |---|---|---|
-| `INSTALL_DAILY` | 150 | Summaries per `installId` |
-| `IP_DAILY` | 300 | Summaries per client IP. The app picks its own `installId`, so anyone can fake one. The IP cap is the one that really limits a client |
+| `INSTALL_DAILY` | 500 | Summaries per `installId` |
+| `IP_DAILY` | 1000 | Summaries per client IP. The app picks its own `installId`, so anyone can fake one. The IP cap is the one that really limits a client |
 | `GLOBAL_DAILY` | 3000 | Summaries for the whole service |
 | `GLOBAL_DAILY_TOKENS` | 6000000 | Input plus output tokens for the whole service, a second ceiling |
 | `PRICE_IN` / `PRICE_OUT` | 0.10 / 0.50 | USD per million tokens, used only for the cost estimate in `/usage` |
