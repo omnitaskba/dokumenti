@@ -22,7 +22,7 @@ Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
 1. Download the app you want:
    - [Tabele 1.0.7](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.7/Tabele-1.0.7-universal.dmg)
    - [Slova 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.1/Slova-1.1.1-universal.dmg)
-   - [Skripta 1.1.0](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.0/Skripta-1.1.0-universal.dmg)
+   - [Skripta 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.1/Skripta-1.1.1-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
@@ -50,7 +50,7 @@ Or install without the Store:
 1. Download the installer of the app you want:
    - [Tabele 1.0.7](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.7/Tabele-1.0.7-win-x64-setup.exe)
    - [Slova 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.1/Slova-1.1.1-win-x64-setup.exe)
-   - [Skripta 1.1.0](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.0/Skripta-1.1.0-win-x64-setup.exe)
+   - [Skripta 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.1/Skripta-1.1.1-win-x64-setup.exe)
 
    Each release on the [releases page](https://github.com/omnitaskba/dokumenti/releases) also has a portable
    `…-win-x64.zip` (unzip it anywhere and run the `.exe` inside).

@@ -757,7 +757,14 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.ok(keys.size >= 20, 'found ' + keys.size);
     for (const k of keys) for (const l of ['en', 'bs']) assert.ok(i18n.DICTIONARIES[l][k], l + ' ' + k);
     assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Anthropic/);
-    assert.match(i18n.DICTIONARIES.en['ai.consent.body'], /Nothing is stored/);
+    assert.match(i18n.DICTIONARIES.en['ai.consent.body'], /Your scene text is not stored/);
+    assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Tekst scene se ne čuva\./);
+    // only the scene text is not stored (the service keeps scrambled identifiers for the daily limit): no broader claim
+    for (const k of ['ai.consent.body', 'ai.settings.hint']) {
+      assert.match(i18n.DICTIONARIES.en[k], /our scene text is not stored/, k);
+      assert.match(i18n.DICTIONARIES.bs[k], /ekst scene se ne čuva/, k);
+    }
+    for (const l of ['en', 'bs']) for (const [k, v] of Object.entries(i18n.DICTIONARIES[l])) assert.ok(!/nothing is stored|ništa se ne čuva/i.test(v), l + ' ' + k);
     // the script sample goes from the page through main's check into the request
     assert.match(read('src/renderer/src/ai-suggest.js'), /const scriptSample = shared\.scriptSample\(blocks\);/);
     assert.match(main, /heading: r\.heading, text: r\.text, scriptSample: r\.scriptSample \}/);
@@ -1239,7 +1246,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(pkg.license, 'GPL-3.0-only');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
     assert.strictEqual(pkg.productName, 'Skripta');
-    assert.strictEqual(pkg.version, '1.1.0');
+    assert.strictEqual(pkg.version, '1.1.1');
     assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
     for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);
