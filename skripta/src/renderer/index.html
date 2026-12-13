@@ -23,6 +23,7 @@
         <button type="button" class="dk-tab" role="tab" id="tab-home" data-group="home" aria-controls="options" aria-selected="true" data-i18n="group.home">Home</button>
         <button type="button" class="dk-tab" role="tab" id="tab-insert" data-group="insert" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.insert">Insert</button>
         <button type="button" class="dk-tab" role="tab" id="tab-page" data-group="page" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.page">Page</button>
+        <button type="button" class="dk-tab" role="tab" id="tab-treatment" data-group="treatment" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.treatment">Treatment</button>
         <button type="button" class="dk-tab" role="tab" id="tab-review" data-group="review" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.review">Review</button>
         <button type="button" class="dk-tab" role="tab" id="tab-help" data-group="help" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group.help">Help</button>
       </div>
@@ -62,7 +63,7 @@
     </aside>
     <main id="editor">
       <div id="desk"><div id="title-sheet" class="title-preview" role="button" tabindex="0" hidden></div><div id="sheet" spellcheck="true"></div></div>
-      <div id="treatment-wrap" hidden><div class="tr-bar"><span class="tr-ai-bar"><button type="button" class="dk-option export-treatment" id="tr-ai-all" data-dk-icon="ai"><span data-i18n="ai.suggestAll">Suggest summaries for empty scenes</span></button><span id="tr-ai-progress" role="status" aria-live="polite"></span><button type="button" class="dk-btn" id="tr-ai-cancel" data-i18n="dialog.cancel" hidden>Cancel</button></span><button type="button" class="dk-option export-treatment" id="tr-export" data-dk-icon="export-pdf"><span data-i18n="tr.export">Export treatment</span></button></div><div id="treatment" hidden></div></div>
+      <div id="treatment-wrap" hidden><div id="treatment" hidden></div></div>
     </main>
   </div>
   <footer id="status">

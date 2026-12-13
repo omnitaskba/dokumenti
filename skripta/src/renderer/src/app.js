@@ -56,7 +56,7 @@ const USAGE = {
   bold: 'format.bold', italic: 'format.italic', underline: 'format.underline', dual: 'format.dual-dialogue', centered: 'format.centered',
   pageBreak: 'insert.page-break', note: 'insert.note', addSummary: 'scene.edit-summary', titlePage: 'titlepage.open',
   aiSuggestSummary: 'ai.suggest-summary', aiSuggestAllSummaries: 'ai.suggest-all-summaries',
-  toggleTreatment: 'view.treatment', modeScript: 'view.script', modeTreatment: 'view.treatment', navigator: 'view.navigator',
+  toggleTreatment: 'view.treatment', modeScript: 'view.script', modeTreatment: 'view.treatment', tabScript: 'view.script', tabTreatment: 'view.treatment', navigator: 'view.navigator',
   showTitlePage: 'view.title-page', statistics: 'review.statistics', zoomIn: 'view.zoom-in', zoomOut: 'view.zoom-out', zoomReset: 'view.zoom-reset',
   'el:scene': 'element.scene-heading', 'el:action': 'element.action', 'el:character': 'element.character', 'el:parenthetical': 'element.parenthetical',
   'el:dialogue': 'element.dialogue', 'el:transition': 'element.transition', 'el:shot': 'element.shot', 'el:lyrics': 'element.lyrics',
@@ -65,7 +65,7 @@ const USAGE = {
 const BUTTON_COMMAND = {
   'btn-undo': 'undo', 'btn-redo': 'redo', 'btn-bold': 'bold', 'btn-italic': 'italic', 'btn-underline': 'underline',
   'btn-dual': 'dual', 'btn-centered': 'centered', 'btn-pagebreak': 'pageBreak', 'btn-note': 'note', 'btn-titlepage': 'titlePage',
-  'btn-review-titlepage': 'titlePage', 'btn-mode-script': 'modeScript', 'btn-mode-treatment': 'modeTreatment', 'btn-navigator': 'navigator',
+  'btn-review-titlepage': 'titlePage', 'btn-navigator': 'navigator',
   'btn-find': 'find', 'btn-rename': 'renameCharacter', 'btn-statistics': 'statistics',
 };
 
@@ -81,7 +81,7 @@ let suggestions = null;
 const settings = { language: 'en', paper: 'letter', spelling: true, showTitlePage: true, ai: false };
 // scene numbers are always shown (in the left margin of every heading, in the PDF too)
 const SCENE_NUMBERS = true;
-const ui = { group: 'home', zoom: 100, navigator: true, navTab: 'scenes', mode: 'script' };
+const ui = { group: 'home', prevGroup: 'home', zoom: 100, navigator: true, navTab: 'scenes', mode: 'script' };
 
 function describe(e) {
   const err = e && (e.error || e);
@@ -489,7 +489,7 @@ function elementMenu(p) {
 // #strip-store (hidden, still in the document, so their buttons keep their ids and state).
 const GROUPS = {};
 function buildGroups() {
-  // the first tab starts with undo / redo, as in Tabele and Tekst, and ends with the Script | Treatment switch
+  // the first tab starts with undo / redo, as in Tabele and Tekst
   GROUPS.home = [
     cluster(
       makeButton({ id: 'btn-undo', iconName: 'undo', label: 'fmt.undo', kbd: '⌘Z', onClick: () => run(undo) }),
@@ -504,11 +504,6 @@ function buildGroups() {
     cluster(
       makeButton({ id: 'btn-dual', iconName: 'dual-dialogue', label: 'fmt.dual', tip: 'fmt.dualTip', kbd: '⌘D', pressed: false, option: true, onClick: () => run(flow.toggleDual) }),
       makeButton({ id: 'btn-centered', iconName: 'align-center', label: 'fmt.centered', tip: 'fmt.centeredTip', pressed: false, option: true, onClick: () => run(flow.toggleCentered) }),
-    ),
-    // Script | Treatment: the last group of Home (View ▸ Treatment, ⇧⌘T)
-    cluster(
-      makeButton({ id: 'btn-mode-script', iconName: 'file', label: 'mode.script', tip: 'mode.scriptTip', kbd: '⇧⌘T', option: true, pressed: true, onClick: () => setMode('script') }),
-      makeButton({ id: 'btn-mode-treatment', iconName: 'list-numbered', label: 'mode.treatment', tip: 'mode.treatmentTip', kbd: '⇧⌘T', option: true, pressed: false, onClick: () => setMode('treatment') }),
     ),
   ];
   GROUPS.insert = [
@@ -525,6 +520,34 @@ function buildGroups() {
     cluster(
       makeButton({ id: 'btn-navigator', iconName: 'sidebar', label: 'page.navigator', tip: 'page.navigatorTip', option: true, pressed: ui.navigator, onClick: () => setNavigator(!ui.navigator) }),
     ),
+  ];
+  // Treatment: the tab is the view switch (selectGroup / setMode). Export, then the AI suggestions; while a run is on,
+  // its progress and Cancel (#tr-ai-run) take the place of "Suggest scene summaries" (kept invisible, so the group's
+  // width stays) and the room right of it, outside the measured layout (fitAiStatus): the strip's rows never change.
+  const aiStatus = document.createElement('span');
+  aiStatus.id = 'tr-ai-run';
+  aiStatus.hidden = true;
+  const progress = document.createElement('span');
+  progress.id = 'tr-ai-progress';
+  progress.setAttribute('role', 'status');
+  progress.setAttribute('aria-live', 'polite');
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'dk-btn';
+  cancel.id = 'tr-ai-cancel';
+  cancel.dataset.i18n = 'dialog.cancel';
+  cancel.addEventListener('mousedown', e => e.preventDefault());
+  cancel.addEventListener('click', () => aiSuggest.cancel());
+  aiStatus.append(progress, cancel);
+  const aiGroup = cluster(
+    makeButton({ id: 'btn-tr-suggest', iconName: 'ai', label: 'ai.suggest', tip: 'ai.suggestCurrentTip', option: true, onClick: () => runAi(() => command('aiSuggestSummary')) }),
+    makeButton({ id: 'btn-tr-suggest-all', iconName: 'ai', label: 'ai.suggestAll', tip: 'ai.suggestAllTip', option: true, onClick: () => runAi(() => command('aiSuggestAllSummaries')) }),
+    aiStatus,
+  );
+  aiGroup.classList.add('tr-ai-group');
+  GROUPS.treatment = [
+    cluster(makeButton({ id: 'btn-tr-export', iconName: 'export-pdf', label: 'tr.export', option: true, onClick: () => command('exportTreatment') })),
+    aiGroup,
   ];
   GROUPS.review = [
     cluster(makeButton({ id: 'btn-spelling', iconName: 'spelling', label: 'review.spelling', tip: 'review.spellingTip', option: true, pressed: settings.spelling, onClick: () => api.invoke('settings:set', { spelling: !settings.spelling }) })),
@@ -595,8 +618,6 @@ function refreshPressed() {
     $('btn-navigator').setAttribute('aria-pressed', String(ui.navigator));
     $('btn-spelling').setAttribute('aria-pressed', String(settings.spelling));
     $('chk-titlesheet').checked = settings.showTitlePage;
-    $('btn-mode-script').setAttribute('aria-pressed', String(ui.mode === 'script'));
-    $('btn-mode-treatment').setAttribute('aria-pressed', String(ui.mode === 'treatment'));
   }, 60);
 }
 
@@ -608,7 +629,10 @@ const grouptabs = $('grouptabs');
 const tabs = [...grouptabs.querySelectorAll('[role=tab]')];
 const toolbarLayout = window.DokumentiToolbar.attach(strip, { maxRows: 3, moreLabel: () => t('toolbar.more') });
 
-function selectGroup(name, { focusTab = false } = {}) {
+// The Treatment tab is the view switch: selecting it shows the Treatment view, any other tab the script (fromMode: called
+// by setMode, which has switched already). The tab before Treatment is remembered for ⇧⌘T back to the script.
+function selectGroup(name, { focusTab = false, fromMode = false } = {}) {
+  if (name === 'treatment' && ui.group !== 'treatment') ui.prevGroup = ui.group;
   ui.group = name;
   closePopover();
   toolbarLayout.closeMore();
@@ -631,6 +655,10 @@ function selectGroup(name, { focusTab = false } = {}) {
     if (l < grouptabs.scrollLeft) grouptabs.scrollLeft = l;
     else if (r > grouptabs.scrollLeft + grouptabs.clientWidth) grouptabs.scrollLeft = r - grouptabs.clientWidth;
   }
+  fitAiStatus();
+  if (fromMode || !ready) return;
+  const want = name === 'treatment' ? 'treatment' : 'script';
+  if (ui.mode !== want) { const usageId = want === 'treatment' ? 'tabTreatment' : 'tabScript'; track(USAGE[usageId]); setMode(want, { focus: !focusTab }); }
 }
 for (const tab of tabs) {
   tab.addEventListener('mousedown', e => e.preventDefault());
@@ -729,18 +757,47 @@ function aiTip(base) {
   return p.limit != null && p.remaining != null ? base + '\n' + t('ai.remaining', { n: p.remaining, m: p.limit }) : base;
 }
 
-// The Treatment view's bar: "Suggest summaries for empty scenes", then while it runs "12 of 40", the allowance and Cancel
+// The Treatment tab's AI group: "Suggest summary" (current scene), "Suggest scene summaries" (disabled while a run is
+// on), then while it runs "12 of 40 scenes · 38 of 50 suggestions left today" and Cancel; the allowance also in the
+// buttons' tooltips. preview (smoke only): show that line with the given text as if a run were on.
+let aiPreview = null;
 function renderAiBar() {
   const p = aiSuggest.progress();
-  const all = $('tr-ai-all');
+  const busy = p.busy || aiPreview !== null;
+  const all = $('btn-tr-suggest-all');
+  if (!all) return;
   all.disabled = p.busy;
-  all.title = aiTip(t('ai.suggestAllTip'));
-  $('tr-ai-cancel').hidden = !p.busy;
+  for (const id of ['btn-tr-suggest', 'btn-tr-suggest-all']) {
+    const tip = $('tip-' + id);
+    let extra = tip.querySelector('.tip-extra');
+    if (!extra) { extra = document.createElement('span'); extra.className = 'tip-extra'; tip.querySelector('[data-i18n]').after(extra); }
+    extra.textContent = p.limit != null && p.remaining != null ? t('ai.remaining', { n: p.remaining, m: p.limit }) : '';
+  }
   const parts = [];
   if (p.busy) parts.push(p.total > 1 ? t('ai.progress', { n: p.done, m: p.total }) : t('ai.status.pending'));
   if (p.busy && p.limit != null && p.remaining != null) parts.push(t('ai.remaining', { n: p.remaining, m: p.limit }));
-  $('tr-ai-progress').textContent = parts.join(' · ');
+  const text = aiPreview !== null ? aiPreview : parts.join(' · ');
+  const out = $('tr-ai-progress');
+  if (out.textContent !== text) out.textContent = text;
+  out.title = text; // the whole line, when it is cut short
+  $('tr-ai-run').hidden = !busy;
+  all.parentElement.style.visibility = busy ? 'hidden' : ''; // its place stays (the layout measures it)
+  fitAiStatus();
 }
+
+// The run line takes no room in the strip's layout (absolutely placed, see style.css): it starts where "Suggest scene
+// summaries" is and gets the room up to the strip's right edge; the text ends in an ellipsis when that is too short.
+function fitAiStatus() {
+  const st = $('tr-ai-run');
+  if (!st || st.hidden || !st.isConnected || !strip.contains(st)) return;
+  const place = $('btn-tr-suggest-all').parentElement;
+  st.style.left = place.offsetLeft + 'px';
+  const sr = strip.getBoundingClientRect();
+  const room = Math.max(0, Math.floor(sr.right - parseFloat(getComputedStyle(strip).borderRightWidth || 0) - 8 - place.getBoundingClientRect().left));
+  st.style.maxWidth = room + 'px';
+}
+new ResizeObserver(() => fitAiStatus()).observe(strip);
+window.addEventListener('resize', () => fitAiStatus());
 
 // The scenes (scene order) a suggest command works on: 'one' the current scene (the focused card in the Treatment
 // view, else the caret's), 'all' every scene without a summary. Both show the Treatment view, where the answers land.
@@ -781,8 +838,9 @@ $('ai-consent').querySelector('form').addEventListener('submit', async (e) => {
   if (resolve) resolve(on);
 });
 
-// Script | Treatment (per window, not stored in the file)
-function setMode(mode) {
+// Script | Treatment (per window, not stored in the file). The Treatment tab is selected while the Treatment view is
+// on; leaving it returns to the tab before (Home if none). focus false: keep the focus where it is (arrow keys on the tabs).
+function setMode(mode, { focus = true } = {}) {
   if (mode !== 'script' && mode !== 'treatment') return;
   const changed = ui.mode !== mode;
   ui.mode = mode;
@@ -792,10 +850,14 @@ function setMode(mode) {
   document.body.classList.toggle('treatment-mode', mode === 'treatment');
   if (mode === 'treatment') {
     treatment.render();
-    if (changed && !treatment.focusCard(Math.max(0, caretScene()), 'heading')) { const add = $('treatment').querySelector('.tr-add'); if (add) add.focus(); }
-  } else if (changed) {
-    focusEditor();
-    if (view && view.__pages) view.__pages.remeasure();
+    if (changed && focus && !treatment.focusCard(Math.max(0, caretScene()), 'heading')) { const add = $('treatment').querySelector('.tr-add'); if (add) add.focus(); }
+    if (ui.group !== 'treatment') selectGroup('treatment', { fromMode: true });
+  } else {
+    if (ui.group === 'treatment') selectGroup(ui.prevGroup && ui.prevGroup !== 'treatment' ? ui.prevGroup : 'home', { fromMode: true });
+    if (changed) {
+      if (focus) focusEditor();
+      if (view && view.__pages) view.__pages.remeasure();
+    }
   }
   updateStatus();
   refreshPressed();
@@ -1565,9 +1627,6 @@ async function init() {
   ui.navigator = info.navigator !== false;
   $('navigator').hidden = !ui.navigator;
   buildGroups();
-  $('tr-export').addEventListener('click', () => { Promise.resolve(command('exportTreatment')).catch(e => console.error('[skripta] treatment export failed: ' + describe(e))); });
-  $('tr-ai-all').addEventListener('click', () => runAi(() => command('aiSuggestAllSummaries')));
-  $('tr-ai-cancel').addEventListener('click', () => aiSuggest.cancel());
   renderAiBar();
   hydrateIcons();
   applyGeometry();
@@ -1622,13 +1681,15 @@ window.__skripta = {
   scenes: () => navScenes.map(s => ({ heading: s.heading, number: s.number, length: eighths(s.lengthEighths), summary: s.summary })),
   goToBlock,
   caretToBlockEnd: (i) => { const st = convert.blockStarts(view.state.doc); const n = view.state.doc.child(i); view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, st[i] + 1 + n.content.size))); view.focus(); return caretType(); },
+  aiStatusPreview: (text) => { aiPreview = text == null ? null : String(text); renderAiBar(); const st = $('tr-ai-run'); const o = strip.getBoundingClientRect(); const R = el => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
+    return { shown: !st.hidden && st.getClientRects().length > 0, box: R(st), strip: R(strip), text: $('tr-ai-progress').textContent, cut: $('tr-ai-progress').scrollWidth > $('tr-ai-progress').clientWidth, title: $('tr-ai-progress').title, cancel: R($('tr-ai-cancel')), inStrip: st.getBoundingClientRect().right <= o.right + 0.5 }; },
   save, command, selectGroup, openFind, closeFind, setZoom, openSettings, setMode, addSummary, editNavSummary,
   mode: () => ui.mode,
   titleSheet: () => { const h = $('title-sheet'); return { shown: !h.hidden && !!h.offsetParent, text: h.innerText, placeholder: !!h.querySelector('.tp-placeholder'), width: Math.round(h.querySelector('.sheet') ? h.querySelector('.sheet').getBoundingClientRect().width : 0) }; },
   editTitlePage: (tp) => { openTitlePage(); for (const [k, v] of Object.entries(tp)) $('tp-f-' + k).value = v; $('titlepage').querySelector('form').requestSubmit(); },
   treatmentCards: () => [...document.querySelectorAll('#treatment .tr-card')].map(c => ({ heading: c.querySelector('.tr-heading').value, summary: c.querySelector('.tr-summary').value, focused: c.contains(document.activeElement) ? (document.activeElement.classList.contains('tr-heading') ? 'heading' : 'summary') : null,
     suggest: !c.querySelector('.tr-ai').hidden && !c.querySelector('.tr-suggest').hidden, aiStatus: c.querySelector('.tr-ai-status').textContent })),
-  ai: () => ({ ...aiSuggest.progress(), entries: aiSuggest.entries(), bar: $('tr-ai-progress').textContent, cancel: !$('tr-ai-cancel').hidden, consent: !$('ai-consent').hidden }),
+  ai: () => ({ ...aiSuggest.progress(), entries: aiSuggest.entries(), bar: $('tr-ai-progress').textContent, cancel: !$('tr-ai-run').hidden, consent: !$('ai-consent').hidden }),
   summaries: () => summariesMod.sceneSummaries(view.state.doc).map(s => s.paragraphs),
   find: (q, opts = {}) => { Object.assign(findOpts, { caseSensitive: false, wholeWord: false }, opts); openFind(!!opts.replace); findInput.value = q; runFind(); return findMod.findState(view.state).matches.length; },
   replaceAll: (with_) => { replaceInput.value = with_; return replaceAll(); },

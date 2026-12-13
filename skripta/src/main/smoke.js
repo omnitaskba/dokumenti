@@ -448,6 +448,8 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
       await key('t', ['meta', 'shift']);
       await wait(300);
       if ((await js('window.__skripta.mode()')) !== 'treatment') throw new Error('⇧⌘T did not open the Treatment view');
+      const tabNow = () => js("document.querySelector('#grouptabs [aria-selected=true]').dataset.group");
+      if ((await tabNow()) !== 'treatment') throw new Error('⇧⌘T did not select the Treatment tab: ' + (await tabNow()));
       const cards0 = await nCards();
       if (cards0 !== 10) throw new Error('cards: ' + cards0);
       await js("[...document.querySelectorAll('#treatment .tr-add')].pop().click()");
@@ -481,6 +483,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
       await key('t', ['meta', 'shift']);
       await wait(300);
       if ((await js('window.__skripta.mode()')) !== 'script') throw new Error('⇧⌘T did not return to the script');
+      if ((await tabNow()) !== 'home') throw new Error('⇧⌘T did not return to the Home tab: ' + (await tabNow()));
       const tail2 = (await js('window.__skripta.blocks()')).slice(-3).map(b => b.type + ':' + b.runs.map(r => r.text).join(''));
       if (JSON.stringify(tail2) !== JSON.stringify(['scene:INT. MOST - NOĆ', 'synopsis:Amra i Dino gledaju rijeku.', 'synopsis:Dino joj daje ključ spremišta.'])) throw new Error('blocks after the Treatment view: ' + JSON.stringify(tail2));
       // ⌥⌘S: the current scene's summary is edited in the Scenes panel (the script never shows it)
@@ -509,7 +512,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
       // the treatment PDF
       doc.smokeTreatmentTarget = base + '-treatment.pdf';
       doc.lastPrint = null;
-      await js("document.getElementById('tr-export').click()"); // the Treatment view bar's Export treatment button (the Scenes panel has none)
+      await js("document.getElementById('btn-tr-export').click()"); // the Treatment tab's Export treatment button
       for (let i = 0; i < 300 && !doc.lastPrint; i++) await wait(100);
       if (!doc.lastPrint || !doc.lastPrint.ok || !doc.lastPrint.treatment) throw new Error('treatment PDF: ' + JSON.stringify(doc.lastPrint));
       notes.treatmentPdf = doc.lastPrint;
@@ -528,7 +531,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const bs = { ...(await labels()), menuFile: menuLabel('file'), scene: menuLabel('el-scene'), parenthetical: menuLabel('el-parenthetical'), title: doc.win.getTitle() };
     notes.bosnian = bs;
     await shot('4-bosnian');
-    if (bs.lang !== 'bs' || bs.file !== 'Datoteka' || JSON.stringify(bs.tabs) !== '["Početna","Umetni","Stranica","Pregled","Pomoć"]' || bs.menuFile !== 'Datoteka' ||
+    if (bs.lang !== 'bs' || bs.file !== 'Datoteka' || JSON.stringify(bs.tabs) !== '["Početna","Umetni","Stranica","Tretman","Pregled","Pomoć"]' || bs.menuFile !== 'Datoteka' ||
       bs.scene !== 'Naslov scene' || bs.parenthetical !== 'Zagrada' || !/^Stranica \d+ od \d+$/.test(bs.status)) return fail('Bosnian UI: ' + JSON.stringify(bs));
     applySettings({ language: 'en' });
     await wait(300);
@@ -810,7 +813,23 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
     await fence(wc, keyCode);
     await twoFrames(wc);
   };
-  const GROUPS = ['home', 'insert', 'page', 'review', 'help'];
+  const GROUPS = ['home', 'insert', 'page', 'treatment', 'review', 'help'];
+  // the Treatment tab's run line ("12 of 40 scenes · …", Cancel), shown with a long text as if a run were on: the strip
+  // keeps its rows, height and every control's place; the line stays inside the strip and is cut with an ellipsis
+  const LONG_RUN = '388 of 400 scenes · 138 of 150 suggestions left today · 138 of 150 suggestions left today';
+  const CTL = `[...document.querySelectorAll('#options button')].filter(e => e.getClientRects().length && !e.closest('#tr-ai-run')).map(e => { const b = e.getBoundingClientRect(); return e.id + '@' + [b.left, b.top, b.right, b.bottom].map(Math.round).join(','); }).join(' ')`;
+  const runLineCheck = async (tag) => {
+    const before = { ctl: await js(CTL), rows: await js("document.getElementById('options').dataset.rows"), strip: await js("JSON.stringify(document.getElementById('options').getBoundingClientRect())") };
+    const p = await js(`window.__skripta.aiStatusPreview(${JSON.stringify(LONG_RUN)})`);
+    await twoFrames(wc);
+    await wait(150);
+    const after = { ctl: await js(CTL), rows: await js("document.getElementById('options').dataset.rows"), strip: await js("JSON.stringify(document.getElementById('options').getBoundingClientRect())") };
+    const p2 = await js(`window.__skripta.aiStatusPreview(${JSON.stringify(LONG_RUN)})`);
+    await js('window.__skripta.aiStatusPreview(null); true');
+    const ok = p.shown && p2.inStrip && p2.cancel[2] <= p2.strip[2] && p2.title === LONG_RUN && JSON.stringify(before) === JSON.stringify(after) && p2.box[1] >= p2.strip[1] && p2.box[3] <= p2.strip[3];
+    check(`${tag}-run-line`, ok, JSON.stringify({ before, after, p2 }));
+    return p2;
+  };
   const STATE = `(() => {
     const R = el => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(v => Math.round(v)); };
     const o = document.getElementById('options');
@@ -851,6 +870,7 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
   const settingsOpen = () => js("!document.getElementById('settings').hidden");
   const [w0, h0] = win.getContentSize();
   const [mw, mh] = win.getMinimumSize();
+  const notesRun = [];
   const summary = [];
   try {
     win.setMinimumSize(560, mh);
@@ -867,7 +887,13 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
           const s = await js(STATE);
           s.stable = await stable();
           seen[g] = s;
-          if (lang === 'en' && (g === 'home' || g === 'help')) await shot(`${w}-${g}.png`);
+          if (g === 'treatment') {
+            check(`${lang}-${w}-treatment-tab-is-the-view`, (await js('window.__skripta.mode()')) === 'treatment', 'mode');
+            const r = await runLineCheck(`${lang}-${w}`);
+            if (lang === 'en') { await js(`window.__skripta.aiStatusPreview(${JSON.stringify(LONG_RUN)}); true`); await shot(`${w}-treatment-run.png`); await js('window.__skripta.aiStatusPreview(null); true'); }
+            notesRun.push(`${lang}-${w} ${r.cut ? 'cut' : 'whole'} ${r.box[2] - r.box[0]}px`);
+          } else check(`${lang}-${w}-${g}-is-the-script`, (await js('window.__skripta.mode()')) === 'script', 'mode');
+          if (lang === 'en' && (g === 'home' || g === 'help' || g === 'treatment')) await shot(`${w}-${g}.png`);
           if (lang === 'bs' && w === 830 && g === 'home') await shot('830-home-bs.png');
         }
         const all = Object.values(seen);
@@ -914,6 +940,27 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
     for (const g of ['home', 'insert', 'home']) { await click(`#tab-${g}`); await wait(150); ft.push(await findTop()); }
     await js('window.__skripta.closeFind(); true');
     check('find-bar-follows', ft.every(([a, b]) => Math.abs(a - b) <= 1) && ft[0][1] !== ft[1][1], JSON.stringify(ft));
+    // 200 % zoom at 620 px: the Treatment tab and its run line are the same (the zoom is the page's, not the strip's)
+    await js('window.__skripta.setZoom(200); true');
+    await click('#tab-treatment');
+    await wait(150);
+    const z = await runLineCheck('en-620-200%');
+    notesRun.push(`en-620-200% ${z.cut ? 'cut' : 'whole'} ${z.box[2] - z.box[0]}px`);
+    await click('#tab-home');
+    await js('window.__skripta.setZoom(100); true');
+    // the tab follows the view: ⇧⌘T's command from Insert selects Treatment and back to Insert; a suggest command
+    // selects it too; the jump from a card to the script leaves it (Home when no tab was before)
+    const sel = () => js("[document.querySelector('#grouptabs [aria-selected=true]').dataset.group, window.__skripta.mode()].join('/')");
+    const sync = [];
+    await click('#tab-insert');
+    await js("window.__skripta.command('toggleTreatment'); true"); sync.push(await sel());
+    await js("window.__skripta.command('toggleTreatment'); true"); sync.push(await sel());
+    await js("window.__skripta.command('modeTreatment'); true"); sync.push(await sel());
+    await click('#tab-review'); sync.push(await sel());
+    await js("window.__skripta.command('modeTreatment'); true");
+    await js("document.querySelector('#treatment .tr-jump').click(); true"); sync.push(await sel());
+    await click('#tab-home');
+    check('tab-follows-view', sync.join() === 'treatment/treatment,insert/script,treatment/treatment,review/script,review/script', sync.join());
     win.setContentSize(1200, 760);
     await wait(300);
     // the File menu by mouse: Cmd-free keys; a click opens it with the menu focused, arrows, Home / End, Escape
@@ -965,7 +1012,7 @@ async function primaryMenuCheck({ win, wc, js, switchTo, shotDir }) {
     await wait(200);
     await js("window.__skripta.selectGroup('home'); true");
   }
-  const report = results.join(' ') + ` (${summary.join('; ')})`;
+  const report = results.join(' ') + ` (${summary.join('; ')}; run line ${notesRun.join(', ')})`;
   return { ok: !report.includes('FAIL'), report };
 }
 
@@ -1112,7 +1159,7 @@ async function deskLayoutCheck({ win, wc, js, switchTo, shot }) {
     const R = el => { const b = el.getBoundingClientRect(); return { l: b.left, r: b.right, w: b.width }; };
     const cards = [...document.querySelectorAll('#treatment .tr-card')].slice(0, 6).map(c => ({ ...R(c), num: c.querySelector('.tr-num').getBoundingClientRect().left,
       heading: R(c.querySelector('.tr-heading')) }));
-    return { mode: window.__skripta.mode ? window.__skripta.mode() : null, cards, bar: R(document.getElementById('tr-export')), edL: e.left, edR: e.left + ed.clientWidth,
+    return { mode: window.__skripta.mode ? window.__skripta.mode() : null, cards, edL: e.left, edR: e.left + ed.clientWidth,
       hscroll: ed.scrollWidth - ed.clientWidth, docScroll: document.documentElement.scrollWidth - innerWidth, navR: nav.hidden ? null : nav.getBoundingClientRect().right,
       inset: parseFloat(getComputedStyle(document.getElementById('treatment-wrap')).paddingLeft) * Number(document.getElementById('treatment-wrap').style.zoom || 1),
       zoom: Number(document.getElementById('treatment-wrap').style.zoom || 1),
@@ -1136,7 +1183,6 @@ async function deskLayoutCheck({ win, wc, js, switchTo, shot }) {
       if (Math.abs(c.w - wantW) > 1.5) bad.push(`width ${Math.round(c.w)} for ${Math.round(wantW)}`);
       if (Math.abs((c.l + c.r) / 2 - (roomL + st.edR) / 2) > 1.5) bad.push(`not centred in its room (${Math.round(c.l)}..${Math.round(c.r)} in ${Math.round(roomL)}..${Math.round(st.edR)})`);
     }
-    if (open && st.navR != null && st.bar.l < st.navR - 0.5) bad.push('export button under the panel');
     if (st.hscroll > 0 || st.docScroll > 0) bad.push('horizontal scroll');
     if (!wantOverlay && st.inset !== 0) bad.push('inset ' + st.inset + ' without a floating panel');
     if (bad.length) fails.push(`treatment ${tag}: ${[...new Set(bad)].join(', ')} ${JSON.stringify(st)}`);
@@ -1382,6 +1428,9 @@ async function aiSummaryCheck({ openPath, dir }) {
     await js("document.querySelector('#ai-consent form').requestSubmit(); true");
     if (!(await until('window.__skripta.ai().busy'))) fails.push('no batch after Enable');
     const during = await js('window.__skripta.ai()');
+    // the run line is in the Treatment tab's toolbar (selected: the command shows the Treatment view), inside the strip
+    const runLine = await js("(() => { const r = document.getElementById('tr-ai-run'), o = document.getElementById('options'); return { tab: document.querySelector('#grouptabs [aria-selected=true]').dataset.group, inStrip: o.contains(r), shown: !r.hidden, right: r.getBoundingClientRect().right <= o.getBoundingClientRect().right + 0.5 }; })()");
+    if (runLine.tab !== 'treatment' || !runLine.inStrip || !runLine.right) fails.push('run line: ' + JSON.stringify(runLine));
     if (!(await until('!window.__skripta.ai().busy', 10000))) fails.push('batch did not finish');
     const ai = settings.load().ai;
     const diag = settings.load().diagnostics;

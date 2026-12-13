@@ -269,8 +269,6 @@ body.ready #loading { display: none; }
 /* beside the floating scene panel (nav-overlay): the cards reflow in the room right of it (app.js fitDesk, desk-fit.js inset) */
 #treatment-wrap { padding-left: var(--tr-inset, 0px); }
 #treatment[hidden], #desk[hidden], #treatment-wrap[hidden] { display: none; }
-.tr-bar { width: 7in; max-width: 100%; margin: var(--space-3) auto 0; display: flex; justify-content: flex-end; padding: 0 var(--space-5); box-sizing: border-box; }
-.export-treatment { background: var(--surface-chrome); box-shadow: var(--shadow-panel); }
 .tr-column { width: 7in; max-width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-3); }
 .tr-act { margin: var(--space-5) 0 var(--space-1); text-align: center; font-weight: 700; letter-spacing: 0.06em; color: var(--accent-strong); font-size: 13px; }
 .tr-card { padding: var(--space-4) var(--space-5) var(--space-5); box-shadow: var(--shadow-panel); border: 1px solid transparent; }
@@ -287,17 +285,23 @@ body.ready #loading { display: none; }
 .tr-summary:focus { border-color: var(--accent); }
 .tr-summary::placeholder, .tr-heading::placeholder { color: var(--ink-muted); }
 .tr-add { align-self: center; color: var(--ink-muted); }
-/* AI suggestions: the card's "Suggest summary" row (only under an empty summary) and the bar's run with its progress */
+/* AI suggestions: the card's "Suggest summary" row (only under an empty summary) */
 .tr-ai { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-2); min-height: 28px; }
-.tr-ai[hidden], .tr-suggest[hidden], #tr-ai-cancel[hidden] { display: none; }
+.tr-ai[hidden], .tr-suggest[hidden] { display: none; }
 .tr-suggest { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--ink-muted); }
 .tr-ai-status { color: var(--ink-muted); font-size: 12px; line-height: 16px; }
 .tr-ai-status.pending { font-style: italic; }
-.tr-bar { flex-wrap: wrap; gap: var(--space-2); }
-.tr-bar .tr-ai-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-right: auto; min-width: 0; }
-/* narrow (or zoomed) the label wraps instead of pushing the bar wider than the column */
-#tr-ai-all { white-space: normal; height: auto; min-height: var(--size-control); text-align: left; min-width: 0; }
-#tr-ai-progress { color: var(--ink-muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+/* The Treatment tab's run line ("12 of 40 scenes · 38 of 50 suggestions left today", Cancel): out of the flow, in the
+   place of the (invisible) "Suggest scene summaries" and the room right of it, so the strip's layout (shared toolbar.js
+   measures the groups) never changes while a run is on; app.js fitAiStatus places it and gives it the room up to the
+   strip's edge; the text ends in an ellipsis when that is short, Cancel always shows. */
+#options > .tr-ai-group { position: relative; }
+#tr-ai-run { position: absolute; left: 0; top: 0; bottom: 0; display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; overflow: hidden; }
+#tr-ai-run[hidden] { display: none; }
+#tr-ai-progress { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-muted); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+#tr-ai-cancel { flex: none; }
+.dk-more__pop #tr-ai-run { position: static; }
+.dk-tooltip .tip-extra:not(:empty) { display: block; }
 #ai-consent [role=dialog] { max-width: 440px; }
 #ai-consent p:not(.hint) { margin: 0 0 var(--space-3); font-size: 13px; line-height: 18px; }
 .nav-list li .syn.add { display: none; font-style: italic; }

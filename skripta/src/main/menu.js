@@ -99,10 +99,6 @@ function menuTemplate({ platform, t, actions, recent = [], state = {}, report = 
         { id: 'pageBreak', ...editorItem(t('menu.insert.pageBreak'), 'CmdOrCtrl+Enter', 'pageBreak') },
         { type: 'separator' },
         { id: 'note', label: t('menu.insert.note'), click: send('note') },
-        { type: 'separator' },
-        { id: 'addSummary', ...editorItem(t('menu.insert.summary'), 'Alt+CmdOrCtrl+S', 'addSummary') },
-        { id: 'aiSuggestSummary', label: t('menu.insert.aiSuggestSummary'), click: send('aiSuggestSummary') },
-        { id: 'aiSuggestAllSummaries', label: t('menu.insert.aiSuggestAllSummaries'), click: send('aiSuggestAllSummaries') },
       ],
     },
     {
@@ -136,6 +132,22 @@ function menuTemplate({ platform, t, actions, recent = [], state = {}, report = 
         { role: 'togglefullscreen', label: t('menu.view.fullscreen') },
         { type: 'separator' },
         { role: 'toggleDevTools', label: t('menu.view.devtools') },
+      ],
+    },
+    // Treatment (after View, as the Treatment tab follows Page): the view switch (the same command and shortcut as
+    // View ▸ Treatment), the AI suggestions, the scene summary, export and print (also in File)
+    {
+      id: 'treatmentMenu',
+      label: t('menu.treatment'),
+      submenu: [
+        { id: 'treatmentView', type: 'checkbox', checked: !!state.treatment, ...editorItem(t('menu.treatment.view'), 'Shift+CmdOrCtrl+T', 'toggleTreatment') },
+        { type: 'separator' },
+        { id: 'aiSuggestSummary', label: t('menu.insert.aiSuggestSummary'), click: send('aiSuggestSummary') },
+        { id: 'aiSuggestAllSummaries', label: t('menu.insert.aiSuggestAllSummaries'), click: send('aiSuggestAllSummaries') },
+        { id: 'addSummary', ...editorItem(t('menu.insert.summary'), 'Alt+CmdOrCtrl+S', 'addSummary') },
+        { type: 'separator' },
+        { id: 'treatmentExportPdf', label: t('filemenu.exportTreatmentPdf'), click: send('exportTreatmentPdf') },
+        { id: 'treatmentPrint', label: t('menu.file.printTreatment'), click: send('printTreatment') },
       ],
     },
     ...(mac ? [{

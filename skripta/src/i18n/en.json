@@ -230,10 +230,7 @@
   "filemenu.exportTreatmentPdf": "Export Treatment as PDF…",
   "menu.insert.summary": "Edit Scene Summary",
   "menu.view.treatment": "Treatment",
-  "mode.script": "Script",
-  "mode.scriptTip": "The screenplay on paper pages",
   "mode.treatment": "Treatment",
-  "mode.treatmentTip": "Every scene as a card with its summary",
   "tr.addScene": "Add scene",
   "tr.headingPlaceholder": "INT. LOCATION - DAY",
   "tr.summaryPlaceholder": "Summarise this scene…",
@@ -278,5 +275,9 @@
   "ai.consent.enable": "Enable",
   "ai.settings.heading": "AI suggestions",
   "ai.settings.switch": "Suggest scene summaries with AI",
-  "ai.settings.hint": "Off by default. When on, “Suggest summary” sends only that scene's text to the Dokumenti AI service, where Anthropic's Claude writes the summary; nothing is stored. A daily free limit applies."
+  "ai.settings.hint": "Off by default. When on, “Suggest summary” sends only that scene's text to the Dokumenti AI service, where Anthropic's Claude writes the summary; nothing is stored. A daily free limit applies.",
+  "group.treatment": "Treatment",
+  "menu.treatment": "Treatment",
+  "menu.treatment.view": "Treatment View",
+  "ai.suggestCurrentTip": "AI writes a summary of the current scene from its text"
 }

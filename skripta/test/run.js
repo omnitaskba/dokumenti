@@ -738,17 +738,20 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const { menuTemplate } = require('../src/main/menu');
     const actions = { send: c => () => c, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setting() {} };
     for (const platform of ['darwin', 'win32']) {
-      const ins = menuTemplate({ platform, t: k => i18n.translate('en', k), actions }).find(m => m.id === 'insert').submenu;
+      const tpl = menuTemplate({ platform, t: k => i18n.translate('en', k), actions });
+      const ins = tpl.find(m => m.id === 'treatmentMenu').submenu;
       const ids = ins.map(i => i.id || i.type);
-      assert.deepStrictEqual(ids.slice(ids.indexOf('addSummary')), ['addSummary', 'aiSuggestSummary', 'aiSuggestAllSummaries'], platform);
+      assert.deepStrictEqual(ids.slice(ids.indexOf('aiSuggestSummary'), ids.indexOf('aiSuggestSummary') + 3), ['aiSuggestSummary', 'aiSuggestAllSummaries', 'addSummary'], platform);
       assert.deepStrictEqual(ins.filter(i => /^ai/.test(i.id)).map(i => i.click()), ['aiSuggestSummary', 'aiSuggestAllSummaries']);
+      assert.ok(!tpl.find(m => m.id === 'insert').submenu.some(i => /^ai|addSummary/.test(i.id || '')), 'no longer in Insert');
     }
     const app = read('src/renderer/src/app.js');
     assert.match(app, /aiSuggestSummary: 'ai\.suggest-summary', aiSuggestAllSummaries: 'ai\.suggest-all-summaries'/);
     assert.match(app, /case 'aiSuggestSummary': return aiCommand\('one'\);/);
     assert.match(app, /case 'aiSuggestAllSummaries': return aiCommand\('all'\);/);
     const html = read('src/renderer/index.html');
-    for (const idAttr of ['id="ai-consent"', 'id="settings-ai"', 'id="tr-ai-all"', 'id="tr-ai-progress"', 'id="tr-ai-cancel"']) assert.ok(html.includes(idAttr), idAttr);
+    for (const idAttr of ['id="ai-consent"', 'id="settings-ai"']) assert.ok(html.includes(idAttr), idAttr);
+    for (const id of ['btn-tr-suggest', 'btn-tr-suggest-all', 'tr-ai-run', 'tr-ai-progress', 'tr-ai-cancel']) assert.ok(app.includes(`'${id}'`), id);
     const src = read('src/renderer/src/ai-suggest.js') + read('src/renderer/src/treatment-view.js') + app;
     const keys = new Set([...src.matchAll(/\bt\('(ai\.[\w.]+)'/g)].map(m => m[1]).concat(['ai.status.pending', 'ai.status.empty', 'ai.status.long', 'ai.status.failed', 'menu.insert.aiSuggestSummary', 'menu.insert.aiSuggestAllSummaries']));
     assert.ok(keys.size >= 20, 'found ' + keys.size);
@@ -760,13 +763,12 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(main, /heading: r\.heading, text: r\.text, scriptSample: r\.scriptSample \}/);
   });
 
-  await test('Scenes panel: no Export treatment button (the Treatment view bar and the File menu have it); no AI button', () => {
+  await test('Scenes panel: no Export treatment button (the Treatment tab and the File menu have it); no AI button', () => {
     const html = read('src/renderer/index.html');
     const app = read('src/renderer/src/app.js');
     assert.ok(!/id="nav-export"|class="nav-actions"/.test(html), 'no export button in the Scenes panel');
     assert.ok(!/nav-export|nav-actions|nav-suggest/.test(app + read('src/renderer/style.css') + read('src/main/smoke.js')), 'nothing left of it');
-    assert.match(html, /<button type="button" class="dk-option export-treatment" id="tr-export" data-dk-icon="export-pdf"><span data-i18n="tr.export">/);
-    assert.match(app, /\$\('tr-export'\)\.addEventListener\('click', \(\) => \{ Promise\.resolve\(command\('exportTreatment'\)\)/);
+    assert.match(app, /makeButton\(\{ id: 'btn-tr-export', iconName: 'export-pdf', label: 'tr\.export', option: true, onClick: \(\) => command\('exportTreatment'\) \}\)/);
     const fileMenu = /const FILE_MENU = \[([\s\S]*?)\n\];/.exec(app)[1];
     assert.ok(/id: 'printTreatment'/.test(fileMenu) && /id: 'exportTreatmentPdf'/.test(fileMenu));
     // the panel keeps "Add summary" under a scene without one
@@ -783,23 +785,68 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.ok(!/sažet/i.test(read('src/renderer/index.html')), 'index.html');
   });
 
-  await test('Home tab ends with the Script | Treatment switch (its own group); the Page tab no longer has it; View ▸ Treatment and ⇧⌘T unchanged', () => {
+  await test('Treatment tab: after Page, it is the view switch (no other switch); export, suggest (current, all) and the run line; the Treatment menu', () => {
     const app = read('src/renderer/src/app.js');
+    const html = read('src/renderer/index.html');
+    const css = read('src/renderer/style.css');
+    // the tab row: Treatment after Page; no Script | Treatment buttons anywhere, no bar inside the view
+    assert.deepStrictEqual([...html.matchAll(/role="tab" id="tab-(\w+)"/g)].map(m => m[1]), ['home', 'insert', 'page', 'treatment', 'review', 'help']);
+    assert.match(html, /id="tab-treatment" data-group="treatment" aria-controls="options" aria-selected="false" tabindex="-1" data-i18n="group\.treatment">/);
+    assert.ok(!/btn-mode-|tr-bar|tr-ai-all|id="tr-export"/.test(html + app + css), 'no separate switch, no bar in the view');
+    assert.match(html, /<div id="treatment-wrap" hidden><div id="treatment" hidden><\/div><\/div>/);
     const ids = name => [...new RegExp(`GROUPS\\.${name} = \\[([\\s\\S]*?)\\n {2}\\];`).exec(app)[1].matchAll(/id: '(btn-[\w-]+)'/g)].map(m => m[1]);
-    assert.deepStrictEqual(ids('home'), ['btn-undo', 'btn-redo', 'btn-element', 'btn-bold', 'btn-italic', 'btn-underline', 'btn-dual', 'btn-centered', 'btn-mode-script', 'btn-mode-treatment']);
+    assert.deepStrictEqual(ids('home'), ['btn-undo', 'btn-redo', 'btn-element', 'btn-bold', 'btn-italic', 'btn-underline', 'btn-dual', 'btn-centered']);
     assert.deepStrictEqual(ids('page'), ['btn-paper', 'btn-navigator']);
-    const home = /GROUPS\.home = \[([\s\S]*?)\n {2}\];/.exec(app)[1];
-    assert.match(home, /\n {4}cluster\(\n {6}makeButton\(\{ id: 'btn-mode-script'[^\n]*\n {6}makeButton\(\{ id: 'btn-mode-treatment'[^\n]*\n {4}\),\n?$/, 'one group of its own, last');
-    assert.match(app, /'btn-mode-script': 'modeScript', 'btn-mode-treatment': 'modeTreatment'/);
+    assert.match(app, /GROUPS\.treatment = \[\n {4}cluster\(makeButton\(\{ id: 'btn-tr-export'[^\n]*\n {4}aiGroup,\n {2}\];/);
+    const ai = /const aiGroup = cluster\(([\s\S]*?)\n {2}\);/.exec(app)[1];
+    assert.deepStrictEqual([...ai.matchAll(/id: '(btn-[\w-]+)'/g)].map(m => m[1]), ['btn-tr-suggest', 'btn-tr-suggest-all']);
+    assert.match(ai, /onClick: \(\) => runAi\(\(\) => command\('aiSuggestSummary'\)\)/);
+    assert.match(ai, /onClick: \(\) => runAi\(\(\) => command\('aiSuggestAllSummaries'\)\)/);
+    assert.match(ai, /aiStatus,\s*$/);
+    // the tab is the view: selecting it shows the Treatment view, any other the script; setMode selects the tab (and back)
+    const sel = /function selectGroup\(name, \{ focusTab = false, fromMode = false \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)[1];
+    assert.match(sel, /if \(name === 'treatment' && ui\.group !== 'treatment'\) ui\.prevGroup = ui\.group;/);
+    assert.match(sel, /const want = name === 'treatment' \? 'treatment' : 'script';\s*if \(ui\.mode !== want\) \{ const usageId = want === 'treatment' \? 'tabTreatment' : 'tabScript'; track\(USAGE\[usageId\]\); setMode\(want, \{ focus: !focusTab \}\); \}/);
+    const mode = /function setMode\(mode, \{ focus = true \} = \{\}\) \{([\s\S]*?)\n\}/.exec(app)[1];
+    assert.match(mode, /if \(ui\.group !== 'treatment'\) selectGroup\('treatment', \{ fromMode: true \}\);/);
+    assert.match(mode, /if \(ui\.group === 'treatment'\) selectGroup\(ui\.prevGroup && ui\.prevGroup !== 'treatment' \? ui\.prevGroup : 'home', \{ fromMode: true \}\);/);
+    assert.match(app, /tabScript: 'view\.script', tabTreatment: 'view\.treatment'/);
+    // the run line: out of the measured layout, in the place of the (invisible) "Suggest scene summaries", cut with an ellipsis
+    assert.match(css, /#tr-ai-run \{ position: absolute;[^}]*white-space: nowrap; overflow: hidden; \}/);
+    assert.match(css, /#tr-ai-progress \{[^}]*overflow: hidden; text-overflow: ellipsis;/);
+    assert.match(app, /all\.parentElement\.style\.visibility = busy \? 'hidden' : '';/);
+    assert.match(app, /out\.title = text;/);
+    assert.match(app, /st\.style\.maxWidth = room \+ 'px';/);
+    // strings
+    const want = { en: ['Treatment', 'Treatment', 'Treatment View', 'Suggest summary', 'Suggest scene summaries', 'Export treatment'], bs: ['Tretman', 'Tretman', 'Prikaz tretmana', 'Predloži tretman', 'Predloži tretmane scena', 'Izvezi tretman'] };
+    for (const l of ['en', 'bs']) assert.deepStrictEqual(['group.treatment', 'menu.treatment', 'menu.treatment.view', 'ai.suggest', 'ai.suggestAll', 'tr.export'].map(k => i18n.DICTIONARIES[l][k]), want[l], l);
+    for (const k of ['mode.script', 'mode.scriptTip', 'mode.treatmentTip']) assert.ok(!(k in i18n.DICTIONARIES.en) && !(k in i18n.DICTIONARIES.bs), 'unused string left: ' + k);
+    // the menu bar: Treatment after View (as the tab after Page); View ▸ Treatment stays; Insert without the AI items
     const { menuTemplate } = require('../src/main/menu');
     const actions = { send: c => () => c, about() {}, settings() {}, newDoc() {}, open() {}, close() {}, setting() {} };
     for (const platform of ['darwin', 'win32']) {
-      const tpl = menuTemplate({ platform, t: k => i18n.translate('en', k), actions });
-      const item = tpl.find(m => m.id === 'view').submenu.find(i => i.id === 'treatment');
-      assert.deepStrictEqual([item.accelerator, item.click()], ['Shift+CmdOrCtrl+T', 'toggleTreatment'], platform);
-      assert.deepStrictEqual(tpl.map(m => m.id || m.role).filter(Boolean), platform === 'darwin' ? ['file', 'edit', 'insert', 'format', 'view', 'windowMenu', 'help'] : ['file', 'edit', 'insert', 'format', 'view', 'help'], 'no new top-level menu');
+      const tpl = menuTemplate({ platform, t: k => i18n.translate('en', k), actions, state: { treatment: true } });
+      assert.deepStrictEqual(tpl.map(m => m.id || m.role).filter(Boolean), platform === 'darwin' ? ['file', 'edit', 'insert', 'format', 'view', 'treatmentMenu', 'windowMenu', 'help'] : ['file', 'edit', 'insert', 'format', 'view', 'treatmentMenu', 'help'], platform);
+      const view = tpl.find(m => m.id === 'view').submenu.find(i => i.id === 'treatment');
+      assert.deepStrictEqual([view.accelerator, view.click(), view.checked], ['Shift+CmdOrCtrl+T', 'toggleTreatment', true], platform);
+      const tm = tpl.find(m => m.id === 'treatmentMenu');
+      assert.strictEqual(tm.label, 'Treatment');
+      assert.deepStrictEqual(tm.submenu.map(i => i.id || i.type), ['treatmentView', 'separator', 'aiSuggestSummary', 'aiSuggestAllSummaries', 'addSummary', 'separator', 'treatmentExportPdf', 'treatmentPrint'], platform);
+      assert.deepStrictEqual(tm.submenu.filter(i => i.click).map(i => i.click()), ['toggleTreatment', 'aiSuggestSummary', 'aiSuggestAllSummaries', 'addSummary', 'exportTreatmentPdf', 'printTreatment']);
+      const tv = tm.submenu[0];
+      assert.deepStrictEqual([tv.type, tv.checked, tv.accelerator, tv.registerAccelerator], ['checkbox', true, 'Shift+CmdOrCtrl+T', false]);
+      assert.deepStrictEqual(tm.submenu.find(i => i.id === 'addSummary').accelerator, platform === 'darwin' ? 'Alt+CmdOrCtrl+S' : 'Ctrl+Shift+Y');
+      assert.deepStrictEqual(tm.submenu.slice(-2).map(i => i.label), ['Export Treatment as PDF…', 'Print Treatment…']);
+      assert.deepStrictEqual(tpl.find(m => m.id === 'insert').submenu.map(i => i.id || i.type), ['pageBreak', 'separator', 'note']);
+      const file = tpl.find(m => m.id === 'file').submenu.map(i => i.id);
+      assert.ok(file.includes('printTreatment') && file.includes('export'), 'File keeps export / print');
     }
-    assert.deepStrictEqual(['group.home', 'group.page'].map(k => i18n.DICTIONARIES.bs[k]), ['Početna', 'Stranica']);
+    assert.strictEqual(menuTemplate({ platform: 'darwin', t: k => i18n.translate('bs', k), actions }).find(m => m.id === 'treatmentMenu').label, 'Tretman');
+    // the smoke checks the tab ⇄ view sync and the run line at every width (and 200 %)
+    const smoke = read('src/main/smoke.js');
+    assert.match(smoke, /const GROUPS = \['home', 'insert', 'page', 'treatment', 'review', 'help'\];/);
+    assert.match(smoke, /check\('tab-follows-view'/);
+    assert.match(smoke, /const runLineCheck = async \(tag\) =>/);
   });
 
   // ---- Final Draft flow (Enter / Tab) on real editor states (no DOM needed)
@@ -1395,7 +1442,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     for (const lang of ['en', 'bs']) assert.deepStrictEqual(['group.help', ...HELP_CLUSTERS.flat().map(i => i.label)].map(k => i18n.DICTIONARIES[lang][k]), want[lang], lang);
     const html = read('src/renderer/index.html');
     const tabs = [...html.matchAll(/role="tab" id="tab-(\w+)"/g)].map(m => m[1]);
-    assert.deepStrictEqual(tabs, ['home', 'insert', 'page', 'review', 'help']);
+    assert.deepStrictEqual(tabs, ['home', 'insert', 'page', 'treatment', 'review', 'help']);
     assert.match(html, /id="tab-help" data-group="help" aria-controls="options" aria-selected="false" tabindex="-1"/);
     assert.ok(!/data-cmd="report"|tip-report/.test(html), 'no report button in the tab row');
     const app = read('src/renderer/src/app.js');
