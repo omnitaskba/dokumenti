@@ -74,7 +74,7 @@ is no longer used there.
   the variables from [Environment](#environment) (`GITHUB_TOKEN`, `ADMIN_PASSWORD_HASH`, `SESSION_SECRET`, …) plus
   `NODE_ENV=production`, `HOST=127.0.0.1`, `PORT=3201` and `DB_PATH=/home/forge/dokumenti-data/dokumenti.db`. It
   lives outside the checkout, so `git pull` never touches it.
-- **Restart** (as `forge`): `sudo -n /usr/bin/supervisorctl restart 'daemon-1296792:*'`.
+- **Restart** (as `forge`): `sudo -n /usr/bin/supervisorctl restart 'daemon-1296830:*'`.
 
 ### Deploy
 
@@ -86,8 +86,8 @@ The Forge deploy script:
    `curl 127.0.0.1:3201/healthz`; otherwise no restart.
 
 So a push that changes nothing under `server/` (app releases, docs elsewhere) deploys without a restart, and any
-change under `server/`, docs included, restarts the server once. Deploy on push is not wired up yet: for now
-deploys are triggered manually in Forge.
+change under `server/`, docs included, restarts the server once. Deploy on push is on: a push to `main` on GitHub
+calls Forge, which runs this script.
 
 After a deploy, check:
 
