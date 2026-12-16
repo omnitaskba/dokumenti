@@ -8,11 +8,13 @@
 //        node scripts/build.js --win --store [--dry-run]   (npm run store:win): the Microsoft Store package
 //        dist/XMLPrikaz-<version>-win-x64-store.appx (UNSIGNED, the Store signs it; Windows only; --dry-run checks the
 //        identity values on any OS), via ../dokumenti-ui/scripts/store-win.js (RELEASING.md "Microsoft Store").
-// Download files (zip, setup.exe, .appx) are named after FILE_BASE, the product name without spaces ("XMLPrikaz"):
+//        node scripts/build.js --release [--skip-notarize] [--dry-run] [--universal]   (npm run release): Developer ID
+//        signature + hardened runtime, signed DMG, notarised and stapled, via ../dokumenti-ui/scripts/release.js
+//        (../dokumenti-ui/docs/RELEASING.md): dist/XMLPrikaz-<version>-<arm64|universal>.dmg + .zip, tag xmlviewer-v<version>.
+// Download files (dmg, zip, setup.exe, .appx) are named after FILE_BASE, the product name without spaces ("XMLPrikaz"):
 // GitHub turns spaces in release asset names into dots. The app itself keeps its name ("XML Prikaz.app",
 // "XML Prikaz.exe", the zip's top folder).
-// Not wired yet (first release): --release (Developer ID + notarisation, ../dokumenti-ui/scripts/release.js),
-// --install. The build never installs anything.
+// Not wired: --install. The build never installs anything.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -39,11 +41,13 @@ const storeWin = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 
 const IGNORE = [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/docs($|\/)/, /^\/samples($|\/)/, /^\/mac-native($|\/)/,
   /^\/src\/renderer\/src($|\/)/, /^\/README\.md$/, /^\/\.DS_Store$/, /^\/\.gitignore$/];
 
-async function packageApp({ arch = 'arm64' } = {}) {
+// arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release,
+// which refuses licences that block one (scripts/licence-review.json).
+async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
   if (!fs.existsSync(icns)) execFileSync(process.execPath, [path.join(__dirname, 'make-icon.js')], { stdio: 'inherit' });
   const bundled = await bundle();
   // THIRD-PARTY-NOTICES.txt + SOURCE.txt from what the bundle contains: a licence problem stops the build here
-  const legal = require('./notices').build({ bundle: bundled });
+  const legal = require('./notices').build({ bundle: bundled, publicRelease });
   require('./notices').write(legal);
   const meta = release().bundleMetadata(pkg, root); // bundle id, versions, copyright, LSMinimumSystemVersion (package.json)
   const [outDir] = await packager({
@@ -122,9 +126,7 @@ function zipWin(dir) {
 }
 
 (async () => {
-  for (const flag of ['--release', '--install']) {
-    if (process.argv.includes(flag)) throw new Error(`${flag} is not wired for XML Prikaz yet (see the header of scripts/build.js)`);
-  }
+  if (process.argv.includes('--install')) throw new Error('--install is not wired for XML Prikaz (see the header of scripts/build.js)');
   if (process.argv.includes('--win')) {
     // --store (npm run store:win): the identity values and version are checked before anything is packaged
     const store = process.argv.includes('--store') ? storeWin().preflight({ root, pkg }) : null;
@@ -137,7 +139,14 @@ function zipWin(dir) {
     if (process.argv.includes('--installer')) await require('./installer-win').build({ root, pkg, appDir: dir });
     return;
   }
-  if (process.platform !== 'darwin') throw new Error('the macOS build needs macOS; on Windows use --win');
+  if (process.platform !== 'darwin') throw new Error('the macOS build and --release need macOS; on Windows use --win');
+  if (process.argv.includes('--release')) {
+    process.exitCode = await release().run({
+      appName: NAME, fileBase: FILE_BASE, tag: pkg.name, version: pkg.version, root,
+      entitlements: path.join(root, 'build', 'entitlements.mac.plist'), packageApp,
+    });
+    return;
+  }
   const universal = process.argv.includes('--universal');
   const app = await packageApp({ arch: universal ? 'universal' : 'arm64' });
   execFileSync('codesign', ['--force', '--deep', '-s', '-', app], { stdio: 'inherit' });

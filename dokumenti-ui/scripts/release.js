@@ -6,7 +6,9 @@
 // Details, one-time setup and the checklist: ../docs/RELEASING.md.
 //
 // Used by each app's scripts/build.js behind --release:
-//   release.run({ appName, version, root, entitlements, packageApp, argv })
+//   release.run({ appName, version, root, entitlements, packageApp, argv, fileBase, tag })
+//     fileBase: download file names (default appName; "XMLPrikaz" for "XML Prikaz": GitHub turns spaces into dots)
+//     tag: the release tag's app part (default appName lower-cased; "xmlviewer" for XML Prikaz)
 //     packageApp: async ({ arch, publicRelease }) => path of the packaged, NOT ad-hoc-signed App.app
 //   release.bundleMetadata(pkg, root) -> @electron/packager options for Info.plist (bundle id, versions, copyright, ...)
 //   Flags: --skip-notarize (sign + DMG only), --dry-run (no packaging; prints every command it would run against the
@@ -316,7 +318,8 @@ function notarise(sh, { file, auth, dryRun, label }) {
 // runtime, architectures) → [zip with ditto → notarise the app → staple + validate the app] → update ZIP of the (stapled)
 // app for the in-app updater → DMG from the (stapled) app → sign + verify the DMG → [notarise the DMG → staple + validate
 // the DMG] → Gatekeeper checks → paths, sizes, sha256 of the DMG and the ZIP.
-async function run({ appName, version, root, entitlements, packageApp, argv = process.argv, exec = null, spawn = spawnSync, env = process.env }) {
+async function run({ appName, version, root, entitlements, packageApp, argv = process.argv, exec = null, spawn = spawnSync, env = process.env,
+  fileBase = appName, tag = appName.toLowerCase() }) {
   const dryRun = argv.includes('--dry-run');
   const skipNotarize = argv.includes('--skip-notarize');
   const arch = argv.includes('--universal') ? 'universal' : 'arm64';
@@ -371,7 +374,7 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
     const dist = path.join(root, 'dist');
     // 4. notarise + staple the app itself, so the copy inside the DMG opens offline
     if (!skipNotarize) {
-      const zip = path.join(dist, `${appName}-${version}-${arch}-notarize.zip`);
+      const zip = path.join(dist, `${fileBase}-${version}-${arch}-notarize.zip`);
       sh('rm', ['-f', zip], 'removing an old notarisation zip');
       sh('ditto', ['-c', '-k', '--keepParent', app, zip], 'zipping the app for notarisation');
       notarisations.push({ what: 'app', ...notarise(sh, { file: zip, auth, dryRun, label: 'app' }) });
@@ -381,13 +384,13 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
     }
 
     // 5. the in-app updater's ZIP (Squirrel.Mac) from the same signed, notarised and stapled app as the DMG
-    const updZip = path.join(dist, zipName(appName, version, arch));
+    const updZip = path.join(dist, zipName(fileBase, version, arch));
     sh('rm', ['-f', updZip], 'removing an old update ZIP');
     sh('ditto', updateZipArgs(app, updZip), 'zipping the app for the in-app updater (Squirrel.Mac)');
 
     // 6. DMG from the (stapled) app
-    const dmg = path.join(dist, dmgName(appName, version, arch));
-    const stage = path.join(dist, `.dmg-${appName}`);
+    const dmg = path.join(dist, dmgName(fileBase, version, arch));
+    const stage = path.join(dist, `.dmg-${fileBase}`);
     sh('rm', ['-rf', stage, dmg], 'cleaning the DMG staging folder');
     sh('mkdir', ['-p', stage], 'creating the DMG staging folder');
     sh('ditto', [app, path.join(stage, `${appName}.app`)], 'copying the app into the DMG staging folder');
@@ -418,7 +421,7 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
       };
       console.log(`\nrelease: ${skipNotarize ? 'signed (NOT notarised)' : 'signed + notarised + stapled (app and DMG)'}\n${describe(dmg)}\n${describe(updZip)}  (update ZIP for the in-app updater)` +
         notarisations.map(n => `\n  notarisation ${n.what}: ${n.id} ${n.status}`).join(''));
-      console.log(`  publish: tag ${appName.toLowerCase()}-v${version}, upload both files (docs/RELEASING.md "Publishing")`);
+      console.log(`  publish: tag ${tag}-v${version}, upload both files (docs/RELEASING.md "Publishing")`);
     }
     return 0;
   } catch (e) {
@@ -451,7 +454,8 @@ async function selfTestFlow(assert) {
     ]) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); }
     return app;
   };
-  const scenario = async ({ argv, archs = 'arm64', notary = 'Accepted', historyStatus = 0, env = {} }) => {
+  const scenario = async ({ argv, archs = 'arm64', notary = 'Accepted', historyStatus = 0, env = {}, names = {} }) => {
+    const appName = names.appName || 'Fake';
     const root = fs.mkdtempSync(path.join(tmp, 'app-'));
     const calls = [];
     let packaged = null;
@@ -474,8 +478,8 @@ async function selfTestFlow(assert) {
     let code;
     try {
       code = await run({
-        appName: 'Fake', version: '9.9.9', root, entitlements: ent, argv: ['node', 'build.js', '--release', ...argv], exec, spawn,
-        env: { ...env }, packageApp: async ({ arch }) => (packaged = arch, mk(path.join(root, 'dist', `Fake-darwin-${arch}`, 'Fake.app'), arch)),
+        ...names, appName, version: '9.9.9', root, entitlements: ent, argv: ['node', 'build.js', '--release', ...argv], exec, spawn,
+        env: { ...env }, packageApp: async ({ arch }) => (packaged = arch, mk(path.join(root, 'dist', `${appName}-darwin-${arch}`, `${appName}.app`), arch)),
       });
     } finally { console.log = log; console.error = err; }
     return { code, calls, out: out.join('\n'), packaged, root };
@@ -543,6 +547,16 @@ async function selfTestFlow(assert) {
   assert.equal(r.code, 1);
   assert.match(r.out, /expected arm64 x86_64/);
   console.log('ok   --universal: packaged universal, DMG name, lipo check rejects a thin binary');
+
+  // a product name with a space: the app keeps it, the download files use fileBase, the tag uses tag
+  r = await scenario({ argv: ['--universal'], archs: 'x86_64 arm64', names: { appName: 'Fake App', fileBase: 'FakeApp', tag: 'fakeapp' } });
+  assert.equal(r.code, 0, r.out);
+  assert.ok(r.calls.some(x => /^ditto -c -k --sequesterRsrc --keepParent .*\/Fake App\.app \S*\/dist\/FakeApp-9\.9\.9-universal\.zip$/.test(x)), r.calls.join('\n'));
+  assert.ok(r.calls.some(x => /^ditto .*\/Fake App\.app \S*\/\.dmg-FakeApp\/Fake App\.app$/.test(x)), r.calls.join('\n'));
+  assert.ok(r.calls.some(x => /^xcrun notarytool submit \S*\/FakeApp-9\.9\.9-universal\.dmg /.test(x)), r.calls.join('\n'));
+  assert.ok(!r.calls.some(x => /Fake App-9\.9\.9/.test(x)), 'no file named after the product name with its space');
+  assert.match(r.out, /publish: tag fakeapp-v9\.9\.9,/);
+  console.log('ok   fileBase / tag: "Fake App.app" is released as FakeApp-<version>-universal.dmg/.zip, tag fakeapp-v<version>');
 
   // missing keychain profile: stops in preflight, nothing packaged, both ways to create it explained, no secrets asked
   r = await scenario({ argv: [], historyStatus: 69, env: { DOKUMENTI_NOTARY_PROFILE: 'no-such-profile-selftest' } });
