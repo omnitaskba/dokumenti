@@ -1,7 +1,8 @@
-# Releasing a Dokumenti app (Tabele, Slova, Skripta)
+# Releasing a Dokumenti app (Tabele, Slova, Skripta, XML Prikaz)
 
-The apps are developed directly in the `omnitaskba/dokumenti` repository (`tabele/`, `tekst/`, `skripta/` next to
-`dokumenti-ui/` and `server/`; Slova, called Tekst before 1.1.0, still lives in `tekst/`); there is no separate
+The apps are developed directly in the `omnitaskba/dokumenti` repository (`tabele/`, `tekst/`, `skripta/`,
+`xmlviewer/` next to `dokumenti-ui/` and `server/`; Slova, called Tekst before 1.1.0, still lives in `tekst/`; XML
+Prikaz lives in `xmlviewer/`, see "XML Prikaz" below); there is no separate
 working copy to copy from. Publishing a version is: build and check it (below), commit, push, then create the GitHub
 release with the files from `dist/` ("Publishing" below).
 
@@ -57,6 +58,7 @@ both ways to create the profile.
 cd ../tabele && npm run release          # dist/Tabele-<version>-arm64.dmg + dist/Tabele-<version>-arm64.zip
 cd ../tekst  && npm run release          # Slova: dist/Slova-<version>-arm64.dmg + dist/Slova-<version>-arm64.zip
 cd ../skripta && npm run release         # dist/Skripta-<version>-arm64.dmg + dist/Skripta-<version>-arm64.zip
+cd ../xmlviewer && npm run release       # dist/XMLPrikaz-<version>-arm64.dmg + dist/XMLPrikaz-<version>-arm64.zip
 npm run release -- --universal           # dist/<App>-<version>-universal.dmg + .zip (arm64 + x86_64, about 1.8x the size)
 npm run release -- --skip-notarize       # sign + DMG only, no upload (for testing the signed app)
 npm run release -- --dry-run             # print every command against the bundle already in dist/
@@ -130,6 +132,26 @@ decide the names:
       (`UPDATES_CACHE_SECONDS`, default 600), and its answers may be cached for another 5 minutes
       (`Cache-Control: public, max-age=300`, e.g. by Cloudflare). So within about 10 minutes, at most 15, an older
       version shows the new one under Check for Updates… (macOS app menu, Windows Help menu / Help tab).
+
+## XML Prikaz
+
+| | Value |
+| --- | --- |
+| Folder, app key, `package.json` name | `xmlviewer` |
+| Product name (app bundle, DMG volume, menus) | `XML Prikaz` (`XML Prikaz.app`) |
+| Bundle id | `app.omnitask.XMLPrikaz` |
+| Release tag | `xmlviewer-v<semver>` (first: `xmlviewer-v1.0.0`) |
+| Asset names | `XMLPrikaz-<version>-universal.dmg`, `XMLPrikaz-<version>-universal.zip` (no space: GitHub would turn it into a dot) |
+
+- `scripts/build.js` passes `fileBase: 'XMLPrikaz'` and `tag: 'xmlviewer'` to `release.js` `run()` (the other apps use
+  the defaults: the app name, and the app name lower-cased). The update server reads only assets starting with
+  `XMLPrikaz-` for this app (`server/src/updates.js` `ASSET_PREFIXES`).
+- **Windows: Microsoft Store only.** The GitHub releases carry the Mac files only (no setup.exe, no sha256 line for
+  it). Windows copies are Store copies, whose updater is off; a setup.exe copy asking `/api/updates/xmlviewer` gets
+  `update: false` (no release has an `.exe`). The landing page's Windows button for XML Prikaz goes to the Store page.
+  If a setup.exe is ever published, run the installer check below first.
+- Release notes: `xmlviewer/docs/RELEASE-NOTES-<version>.md`; the release body has the same form as the others, with
+  the Store link instead of the Windows download.
 
 ## Windows installer check (mandatory before publishing a setup.exe)
 
@@ -270,8 +292,8 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 ## Pre-flight checklist (before the first public release, and every release)
 
 - [ ] **Bundle identifier final** (`bundleId` in package.json: `app.omnitask.Tabele`, `app.omnitask.Tekst` (Slova keeps
-      it), `app.omnitask.Skripta`). It must never change after the first public release (settings, permissions and
-      updates are tied to it).
+      it), `app.omnitask.Skripta`, `app.omnitask.XMLPrikaz`). It must never change after the first public release
+      (settings, permissions and updates are tied to it).
 - [ ] **Source URL filled in**: package.json `repository.url` points to the public source of exactly this version
       (tag it). While it is empty, About and SOURCE.txt show a written offer ("available on request from OMNITASK
       d.o.o. Sarajevo"), which is a valid GPL route only if you can honour it for three years.
@@ -291,7 +313,7 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 ## Microsoft Store
 
 Tabele, Slova and Skripta are in the Microsoft Store, next to the direct downloads (setup.exe, zip, DMG); XML Prikaz
-(key `xmlviewer`) has its product reserved. Publisher: OMNITASK d.o.o. Sarajevo (verified Partner Center developer
+(key `xmlviewer`) is in the Store only on Windows. Publisher: OMNITASK d.o.o. Sarajevo (verified Partner Center developer
 account). Everything below is the same for all four apps; the shared code is `dokumenti-ui/scripts/store-win.js`.
 
 | App | Store ID | Store page | First Store version (live 2026-12-11) |
@@ -299,7 +321,7 @@ account). Everything below is the same for all four apps; the shared code is `do
 | Tabele | `9N4XXQHW7JCB` | https://apps.microsoft.com/detail/9N4XXQHW7JCB | 1.0.7 |
 | Slova | `9MZWB85HBBD1` | https://apps.microsoft.com/detail/9MZWB85HBBD1 | 1.1.1 |
 | Skripta | `9P3V3X2WBDMK` | https://apps.microsoft.com/detail/9P3V3X2WBDMK | 1.0.4 |
-| XML Prikaz | `9PDWGCZ4VXXW` | https://apps.microsoft.com/detail/9PDWGCZ4VXXW | 1.0.0 (submitted 2026-12-13, in certification) |
+| XML Prikaz | `9PDWGCZ4VXXW` | https://apps.microsoft.com/detail/9PDWGCZ4VXXW | 1.0.0 (submitted 2026-12-13) |
 
 **The Store does not pick up a GitHub release by itself.** Every new version needs its own Store submission with the
 new `.appx` ("Submitting an update" below); until then Store users stay on the previous version.

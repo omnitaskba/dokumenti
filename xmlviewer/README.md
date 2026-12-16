@@ -8,8 +8,10 @@ Dokumenti family (with Tabele, Slova and Skripta), by OMNITASK d.o.o. Sarajevo. 
 The internal key is `xmlviewer` (this folder, `package.json` name, release tag `xmlviewer-v…`, update and report app
 id). "XML Prikaz" is the product name everywhere the user sees it.
 
-**Platforms.** macOS 13 or later (not released yet; `npm run build` makes a local ad-hoc signed app). Windows 10/11
-x64: portable zip, per-user installer and a Microsoft Store package (Store ID `9PDWGCZ4VXXW`, in certification).
+**Platforms.** macOS 13 or later, Apple Silicon and Intel: a signed and notarised universal DMG on the GitHub releases
+page (tag `xmlviewer-v…`, files `XMLPrikaz-<version>-universal.dmg` / `.zip`). Windows 10/11 x64: the Microsoft Store
+(Store ID `9PDWGCZ4VXXW`), the only way it is distributed on Windows; the build also makes a portable zip and a
+per-user installer, which are not published.
 
 - **Electron 45**: native menu, one window per file, single instance, File ▸ Open Recent, drag a file onto a window or
   the Dock icon, "Open with" for `.xml` (never the default app on either platform).
@@ -60,6 +62,7 @@ npm test              # copies the shared files, fetches Electron's binary, runs
 npm start             # bundle the renderer and run in development
 npm run build         # macOS: dist/XML Prikaz-darwin-arm64/XML Prikaz.app (ad-hoc signed; local use)
 npm run smoke         # drives the packaged app (below)
+npm run release -- --universal   # signed, notarised: dist/XMLPrikaz-<v>-universal.dmg + .zip (../dokumenti-ui/docs/RELEASING.md)
 npm run build:win     # Windows x64 (also on a Mac): dist/XML Prikaz-win32-x64 and dist/XMLPrikaz-<v>-win-x64.zip
 npm run installer:win # the same plus the per-user installer dist/XMLPrikaz-<v>-win-x64-setup.exe (unsigned)
 npm run store:win     # on Windows: dist/XMLPrikaz-<v>-win-x64-store.appx (../dokumenti-ui/docs/RELEASING.md)
@@ -100,4 +103,5 @@ mac-native/    the original native macOS viewer this app was ported from (behavi
 - View only: no editing, no saving, no validation against a schema, no XPath queries.
 - DTDs are not loaded; only the internal subset's simple entities are expanded. External entities are never fetched.
 - Very large files are held in memory as text and as a tree; 512 MB is the hard limit.
-- The macOS version is not released yet; the Windows builds are unsigned (the Store package is signed by Microsoft).
+- The Windows setup.exe and zip are unsigned and not published; Windows users get the Store package (signed by
+  Microsoft). Release notes: `docs/RELEASE-NOTES-<version>.md`.

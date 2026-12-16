@@ -7,7 +7,7 @@ Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo.
 | **Tabele** | Opens, edits and saves Excel spreadsheets (`.xlsx`; imports `.xls`, `.csv`, `.tsv`) | Available |
 | **Slova** (formerly Tekst) | Opens, edits and saves Word documents (`.docx`; imports `.doc`) | Available |
 | **Skripta** | Writes screenplays in the standard layout; opens and saves Fountain files, imports and exports Final Draft (`.fdx`), exports PDF | Available |
-| **XML Prikaz** | Views large XML files as a tree of elements, values and attributes, with search and copying (view only) | Windows: Microsoft Store, in certification; no direct downloads yet. macOS: not released yet |
+| **XML Prikaz** | Views large XML files as a tree of elements, values and attributes, with search and copying (view only) | Available (Windows: Microsoft Store only) |
 
 The apps are in English and Bosnian.
 
@@ -23,6 +23,7 @@ Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
    - [Tabele 1.0.7](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.7/Tabele-1.0.7-universal.dmg)
    - [Slova 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.1/Slova-1.1.1-universal.dmg)
    - [Skripta 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.1/Skripta-1.1.1-universal.dmg)
+   - [XML Prikaz 1.0.0](https://github.com/omnitaskba/dokumenti/releases/download/xmlviewer-v1.0.0/XMLPrikaz-1.0.0-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
@@ -43,7 +44,7 @@ Requirements: Windows 10 or 11, 64-bit.
 - [Tabele in the Microsoft Store](https://apps.microsoft.com/detail/9N4XXQHW7JCB)
 - [Slova in the Microsoft Store](https://apps.microsoft.com/detail/9MZWB85HBBD1)
 - [Skripta in the Microsoft Store](https://apps.microsoft.com/detail/9P3V3X2WBDMK)
-- [XML Prikaz in the Microsoft Store](https://apps.microsoft.com/detail/9PDWGCZ4VXXW) (available once Microsoft's certification is complete)
+- [XML Prikaz in the Microsoft Store](https://apps.microsoft.com/detail/9PDWGCZ4VXXW) (XML Prikaz for Windows is available only from the Store)
 
 Or install without the Store:
 
