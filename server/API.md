@@ -385,7 +385,11 @@ as above; `400` with `field` on invalid input).
     `XMLPrikaz-1.0.1-universal.zip`, `XMLPrikaz-1.0.1-win-x64-setup.exe` (and the portable
     `XMLPrikaz-1.0.1-win-x64.zip`, which is not served). For this app only assets whose name starts with
     `XMLPrikaz-` are read (`ASSET_PREFIXES` in `src/updates.js`). Until the first `xmlviewer-v…` release exists,
-    `/api/updates/xmlviewer` answers `{"ok":true,"update":false}` and the Squirrel feed `204`.
+    `/api/updates/xmlviewer` answers `{"ok":true,"update":false}` and the Squirrel feed `204`. XML Prikaz for
+    Windows is distributed through the Microsoft Store (whose copies never ask), so its releases may carry the Mac
+    files only: with no `.exe` in any `xmlviewer-v…` release, a Windows copy of any version gets
+    `{"ok":true,"update":false,"latest":"<newest version>"}`, never a download. The landing page's Windows button for
+    XML Prikaz goes to its Store page while no release has an installer.
 - Which release is offered: the newest release that has an installer (dmg / exe) for the client's
   platform and arch. So a newest release without, say, the Windows installer does not hide the previous one
   from Windows clients, and an old arm64-only release is never offered to an x64 Mac. `auto` is taken from

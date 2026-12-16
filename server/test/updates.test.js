@@ -704,7 +704,9 @@ test('landing falls back to the releases page without data', async () => {
     const html = await (await s.req('/')).text();
     assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases">Download Tabele`));
     assert.match(html, new RegExp(`class="button" href="https://github.com/${REPO}/releases">Download Slova`));
-    assert.doesNotMatch(html, /for Windows/);
+    assert.doesNotMatch(html, /Download [^<]* for Windows/);
+    // the only Windows button without data is XML Prikaz's, to its Microsoft Store page
+    assert.deepEqual(html.match(/>[^<]* for Windows[^<]*</g), ['>Get XML Prikaz for Windows (Microsoft Store)<']);
   } finally { await s.close(); }
 });
 

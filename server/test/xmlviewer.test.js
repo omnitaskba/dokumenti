@@ -157,17 +157,48 @@ test('admin dashboard lists XML Prikaz with its release', async () => {
   } finally { await s.close(); }
 });
 
-test('landing lists XML Prikaz without a download: not available yet, Microsoft Store in certification', async () => {
-  const s = await start({ fetch: listFetch([xv101()]) });
+// The first GitHub release (xmlviewer-v1.0.0) has only the Mac files: Windows copies come from the Microsoft Store.
+const xv100mac = () => rel('xmlviewer-v1.0.0', ['XMLPrikaz-1.0.0-universal.dmg', 'XMLPrikaz-1.0.0-universal.zip'], {
+  body: '## English\n\n- First release\n\n## Bosanski\n\n- Prvo izdanje\n',
+});
+
+test('a Mac-only xmlviewer release: Macs get it, Windows copies are never offered a download', async () => {
+  const s = await start({ fetch: listFetch([xv100mac(), ...others()]) });
   try {
-    const en = await (await s.req('/')).text();
-    const card = en.slice(en.indexOf('app-xmlviewer'), en.indexOf('</article>', en.indexOf('app-xmlviewer')));
-    assert.match(card, /XML Prikaz/);
-    assert.match(card, /Not available yet/);
-    assert.match(card, /href="https:\/\/apps\.microsoft\.com\/detail\/9PDWGCZ4VXXW">Windows: in the Microsoft Store once certification is complete\. Mac: not released yet\./);
-    assert.doesNotMatch(card, /XMLPrikaz-1\.0\.1/, 'no download button until the app is marked available');
-    const bs = await (await s.req('/?lang=bs')).text();
-    assert.match(bs, /Preglednik XML datoteka/);
-    assert.match(bs, /čim se završi certifikacija/);
+    const older = await (await s.req('/api/updates/xmlviewer?version=0.9.0&platform=darwin&arch=arm64')).json();
+    assert.equal(older.update, true);
+    assert.equal(older.download, `${DL}/xmlviewer-v1.0.0/XMLPrikaz-1.0.0-universal.dmg`);
+    assert.equal(older.auto.kind, 'squirrel-mac');
+    const sq = await s.req('/api/updates/xmlviewer/squirrel?version=0.9.0&arch=x64');
+    assert.equal((await sq.json()).url, `${DL}/xmlviewer-v1.0.0/XMLPrikaz-1.0.0-universal.zip`);
+    assert.deepEqual(await (await s.req('/api/updates/xmlviewer?version=1.0.0&platform=darwin&arch=arm64')).json(), { ok: true, update: false, latest: '1.0.0' });
+    for (const version of ['1.0.0', '0.9.0']) {
+      const win = await (await s.req(`/api/updates/xmlviewer?version=${version}&platform=win32&arch=x64`)).json();
+      assert.deepEqual(win, { ok: true, update: false, latest: '1.0.0' }, version);
+    }
   } finally { await s.close(); }
+});
+
+test('landing: XML Prikaz for Mac from the release, for Windows from the Microsoft Store', async () => {
+  const s = await start({ fetch: listFetch([xv100mac()]) });
+  try {
+    const card = (h) => h.slice(h.indexOf('app-xmlviewer'), h.indexOf('</article>', h.indexOf('app-xmlviewer')));
+    const en = card(await (await s.req('/')).text());
+    assert.match(en, /XML Prikaz/);
+    assert.match(en, /href="https:\/\/github\.com\/omnitaskba\/dokumenti\/releases\/download\/xmlviewer-v1\.0\.0\/XMLPrikaz-1\.0\.0-universal\.dmg">Download XML Prikaz for Mac</);
+    assert.match(en, /href="https:\/\/apps\.microsoft\.com\/detail\/9PDWGCZ4VXXW">Get XML Prikaz for Windows \(Microsoft Store\)</);
+    assert.doesNotMatch(en, /Not available yet|certification/);
+    const bs = card(await (await s.req('/?lang=bs')).text());
+    assert.match(bs, /Preglednik XML datoteka/);
+    assert.match(bs, />Preuzmi XML Prikaz za Mac</);
+    assert.match(bs, /9PDWGCZ4VXXW">Preuzmi XML Prikaz za Windows \(Microsoft Store\)</);
+  } finally { await s.close(); }
+  // without a release (or with the feed down): the releases page, and still the Store for Windows
+  const s2 = await start({ fetch: listFetch([]) });
+  try {
+    const h = await (await s2.req('/')).text();
+    const c = h.slice(h.indexOf('app-xmlviewer'), h.indexOf('</article>', h.indexOf('app-xmlviewer')));
+    assert.match(c, /href="https:\/\/github\.com\/omnitaskba\/dokumenti\/releases">Download XML Prikaz</);
+    assert.match(c, /9PDWGCZ4VXXW">Get XML Prikaz for Windows/);
+  } finally { await s2.close(); }
 });
