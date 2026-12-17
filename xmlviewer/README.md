@@ -84,7 +84,9 @@ copies are used); `npm test` also takes `XMLVIEWER_SAMPLE`, `XMLVIEWER_SAMPLE2` 
 
 The Microsoft Store screenshots (`docs/store/en`, `docs/store/bs`, 1920×1080) come from the app itself:
 `XMLVIEWER_STORE_SHOTS_DIR=<dir> "<app exe>" --store-shots <catalog.xml> <large.xml>` with files from
-`node scripts/make-demo-files.js <dir> [--products n]` (made-up data only).
+`node scripts/make-demo-files.js <dir> [--products n]` (made-up data only). The Mac App Store screenshots
+(`docs/appstore/en`, `docs/appstore/bs`, 2560×1600) use the same mode with `XMLVIEWER_STORE_SHOTS_SIZE=1280x800
+XMLVIEWER_STORE_SHOTS_OUT=2560x1600`; the listing texts are in `docs/APP-STORE-LISTING.md`.
 
 ## Layout
 

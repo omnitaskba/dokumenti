@@ -1,5 +1,5 @@
 'use strict';
-// Hidden `--store-shots <catalog.xml> <large.xml>` mode: the Microsoft Store screenshots, 1920×1080 PNG, captured from
+// Hidden `--store-shots <catalog.xml> <large.xml>` mode: the store screenshots, PNG, captured from
 // the app's own window (webContents.capturePage, never the screen), in English and Bosnian, into
 // XMLVIEWER_STORE_SHOTS_DIR/<lang>/. Use only made-up data (scripts/make-demo-files.js). Runs like the smoke test:
 // a throwaway profile, a transparent window that takes no input or focus (main.js). Per language:
@@ -7,12 +7,16 @@
 //   2-search   a search with its highlights and "1 of N matches"
 //   3-large    a large file, Expand All, scrolled into the middle, a row selected
 //   4-dark     the catalogue in dark mode, a product open
+// Size: Microsoft Store 1920×1080 by default. XMLVIEWER_STORE_SHOTS_SIZE=<w>x<h> sets the window's content size and
+// XMLVIEWER_STORE_SHOTS_OUT=<w>x<h> the PNG size (default: the content size). Mac App Store: SIZE=1440x900 OUT=2880x1800,
+// captured at 2x on a Retina display (or scaled up to it on a 1x one).
 const { app, nativeTheme } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
-const W = 1920;
-const H = 1080;
+const size = (v, d) => { const m = /^(\d+)x(\d+)$/.exec(v || ''); return m ? [+m[1], +m[2]] : d; };
+const [W, H] = size(process.env.XMLVIEWER_STORE_SHOTS_SIZE, [1920, 1080]);
+const [OW, OH] = size(process.env.XMLVIEWER_STORE_SHOTS_OUT, [W, H]);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 async function runStoreShots({ files, openPath, applySettings }) {
@@ -41,7 +45,7 @@ async function runStoreShots({ files, openPath, applySettings }) {
         await settle(js);
         let img = await doc.win.webContents.capturePage();
         const s = img.getSize();
-        if (s.width !== W || s.height !== H) img = img.resize({ width: W, height: H, quality: 'best' });
+        if (s.width !== OW || s.height !== OH) img = img.resize({ width: OW, height: OH, quality: 'best' });
         const f = path.join(dir, name + '.png');
         fs.writeFileSync(f, img.toPNG());
         written.push(`${lang}/${name}.png (${s.width}×${s.height} captured)`);
