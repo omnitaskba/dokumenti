@@ -567,24 +567,24 @@ download release (`npm run release`) is unchanged.
   with `pkgutil --check-signature`. This is the file for App Store Connect. The `.app` inside does **not** run on this
   Mac: an Apple-distribution-signed app only runs once installed from the Mac App Store.
 
-### What you must provide (none of it exists yet)
+### Inputs (set up on 2026-12-17)
 
-1. **Mac Installer Distribution certificate** for team 22FX9VSZ3M, with its private key in the login keychain
-   (developer.apple.com → Certificates → + → "Mac Installer Distribution", or Xcode → Settings → Accounts → Manage
-   Certificates). In the keychain it is called `3rd Party Mac Developer Installer: OMNITASK d.o.o. Sarajevo (22FX9VSZ3M)`;
-   check with `security find-identity -v -p basic`. The **Apple Distribution** certificate (app signing) is already
-   there.
-2. **App ID** `app.omnitask.XMLPrikaz` (explicit, macOS) under Identifiers, and a **Mac App Store distribution
-   provisioning profile** ("Mac App Store Connect") for it with the Apple Distribution certificate. Download it and pass
-   it as `DOKUMENTI_MAS_PROFILE=/path/XMLPrikaz_MAS.provisionprofile` or `--profile <path>`; without either, the build
-   uses the newest fitting profile in `~/Library/MobileDevice/Provisioning Profiles` or Xcode's
-   `~/Library/Developer/Xcode/UserData/Provisioning Profiles`. The build refuses a profile that is not macOS, not for
-   this app id and team, expired, or a development / Developer ID profile.
-3. **App Store Connect app record**: My Apps → + → New App, platform macOS, bundle id `app.omnitask.XMLPrikaz`, SKU,
-   primary language; privacy policy URL (`https://dokumenti.omnitask.ba/privacy`), App Privacy answers (opt-in
-   diagnostics and the report form send data: declare them), category, age rating, screenshots, description.
-4. For uploading: the **Transporter** app (Mac App Store) signed in with an Apple ID of the team, or an **App Store
-   Connect API key** (Users and Access → Integrations → Team Keys, role App Manager or higher) for command-line upload.
+1. **App Store Connect API key** "Dokumenti App Store": key id `86WJ2A4LB9`, issuer id
+   `e4abaeb3-8e16-4b3d-a3b2-61404621957c`, private key at `~/.appstoreconnect/private_keys/AuthKey_86WJ2A4LB9.p8`.
+   Used for upload, listing and submission.
+2. **Certificates** in the login keychain (check with `security find-identity -v -p basic`): app signing with
+   `Apple Distribution: OMNITASK d.o.o. Sarajevo (22FX9VSZ3M)`; the installer with
+   `3rd Party Mac Developer Installer: OMNITASK d.o.o. Sarajevo (22FX9VSZ3M)` (expires 2027-12-17).
+3. **App identifier** `app.omnitask.XMLPrikaz` and the provisioning profile "XML Prikaz Mac App Store" at
+   `~/.appstoreconnect/profiles/XMLPrikaz_MAS.provisionprofile` (expires 2027-12-14). Pass it as
+   `DOKUMENTI_MAS_PROFILE=<path>` or `--profile <path>`; without either, the build uses the newest fitting profile in
+   `~/Library/MobileDevice/Provisioning Profiles` or Xcode's `~/Library/Developer/Xcode/UserData/Provisioning Profiles`.
+   The build refuses a profile that is not macOS, not for this app id and team, expired, or a development / Developer
+   ID profile.
+4. **App Store Connect app record**: Apple ID `6848573804`, SKU `xmlprikaz-mac`.
+
+For each further app: register the bundle id and create a `MAC_APP_STORE` profile (both possible through the API with
+this key), and create the app record in the App Store Connect web page (the API cannot create apps).
 
 Optional, for a sandbox test with the store's full entitlements: a **macOS App Development** provisioning profile for
 `app.omnitask.XMLPrikaz` that lists this Mac (System Information → Hardware → Provisioning UDID), passed as
@@ -598,12 +598,14 @@ Other inputs: `DOKUMENTI_TEAM_ID` (default 22FX9VSZ3M); `DOKUMENTI_MAS_APP_IDENT
 ```bash
 cd xmlviewer
 npm run store:mac -- --dry-run              # checks every input, prints the Info.plist additions and entitlements
-npm run store:mac                           # universal .app + signed .pkg (needs items 1 and 2 above)
+DOKUMENTI_MAS_PROFILE=~/.appstoreconnect/profiles/XMLPrikaz_MAS.provisionprofile npm run store:mac
+                                            # universal .app + signed .pkg
 npm run store:mac:sandbox-test              # arm64 sandboxed copy signed with Apple Development, no .pkg
 ```
 
 A missing certificate or profile stops the build before anything is packaged, with `missing:` / `fix:` lines (as
-`npm run release` does); the exit code is 1.
+`npm run release` does); the exit code is 1. The script embeds the profile as 0644 and fails if any file in the app is
+owner-only (Apple rejects those with error 90255).
 
 ### Sandbox test (runs on this Mac)
 
@@ -618,10 +620,13 @@ Prikaz`).
 
 Tested on 2026-12-17 (macOS 27.0.1, Electron 45.5.0, no profile): built, signed and verified; one launch ran
 sandboxed (`AppSandbox request successful` for the app, the renderer, the GPU and network helpers), created its
-container and group container, logged no errors and no file sandbox denials, and quit on SIGTERM. **Not tested**: the
-Open dialog, opening a file by drag and drop or from the Finder, Open Recent after a restart (security-scoped
-bookmarks), the report form and diagnostics over the network, and anything with a development profile. Try those by
-hand in the sandbox test copy before the first submission.
+container and group container, logged no errors and no file sandbox denials, and quit on SIGTERM.
+
+Before each submission, by hand in the sandbox test copy: File ▸ Open (through the dialog), check the file shows,
+quit, start again, File ▸ Open Recent opens the same file. This passed on 2026-12-17. **Not tested**: drag and drop
+onto the window, opening from the Finder, sending diagnostics from the sandboxed copy, and anything with a development
+profile. No other XML Prikaz copy may run during the test (same bundle id). The store-signed copy itself cannot be
+started on this Mac.
 
 ### In the app: Mac App Store copies
 
@@ -637,15 +642,28 @@ hand in the sandbox test copy before the first submission.
   that fails inside the sandbox would quit every start). The page never sees the bookmarks.
 - Settings, the diagnostics queue and temporary files are inside the container (`app.getPath` already points there).
 
-### Submitting (untested: nothing has been uploaded yet)
+### Submitting
 
-1. `npm run store:mac` → `dist/XMLPrikaz-<version>-mas.pkg`.
-2. Transporter → add the .pkg → Deliver; or with an API key
-   `xcrun altool --upload-package dist/XMLPrikaz-<version>-mas.pkg --type macos --apple-id <app's Apple ID number>
-   --bundle-id app.omnitask.XMLPrikaz --bundle-version <CFBundleVersion> --bundle-short-version-string <version>
-   --apiKey <key id> --apiIssuer <issuer id>` *(unverified flags; Transporter is the documented path)*.
-3. App Store Connect → the app → the macOS version → Build → pick it, fill in the review notes ("view-only XML viewer;
-   File ▸ Open to try it; a sample file is attached"), submit.
+Done this way for XML Prikaz 1.0.0 (build 202612170949), submitted on 2026-12-17 and waiting for review.
+
+1. Sandbox test (above), then `npm run store:mac` with the profile → `dist/XMLPrikaz-<version>-mas.pkg`.
+2. Validate, then upload:
+   ```bash
+   xcrun altool --validate-app -f dist/XMLPrikaz-<version>-mas.pkg -t macos \
+     --apiKey 86WJ2A4LB9 --apiIssuer e4abaeb3-8e16-4b3d-a3b2-61404621957c
+   xcrun altool --upload-app   -f dist/XMLPrikaz-<version>-mas.pkg -t macos \
+     --apiKey 86WJ2A4LB9 --apiIssuer e4abaeb3-8e16-4b3d-a3b2-61404621957c
+   ```
+3. Listing through the API: texts in `xmlviewer/docs/APP-STORE-LISTING.md`, screenshots in `xmlviewer/docs/appstore/`
+   (made with the app's `--store-shots` mode, 1280x800 window → 2560x1600). Apple has no Bosnian: the Bosnian text goes
+   under Croatian (`hr`). App Privacy answers and the App Review contact details can only be entered in the web page.
+4. Availability: leave **China mainland** out. With it included, submission is blocked by two compliance forms
+   (security assessment, AI-generated content declaration).
+5. Submit through the API: create a `reviewSubmission` (platform `MAC_OS`), add the `appStoreVersion` as a
+   `reviewSubmissionItem`, then PATCH the submission with `submitted: true`. The review detail needs
+   `demoAccountRequired: false`.
+6. Afterwards delete the `dist/` output and the sandbox test copy. The sandbox container under `~/Library/Containers`
+   cannot be deleted from the shell (macOS protects it).
 
 ### Pre-submission checklist
 
@@ -654,8 +672,7 @@ hand in the sandbox test copy before the first submission.
       the Dock icon; double-click one in the Finder (Open With); quit, start again, open it from File ▸ Open Recent;
       Help ▸ Report a problem sends; About shows "Installed from the Mac App Store"; no "Check for Updates…" anywhere.
 - [ ] `CFBundleVersion` is the UTC build number `YYYYMMDDHHmm` (12 digits). App Store Connect requires it to increase
-      for every upload of a version *(unverified: whether it accepts a 12-digit integer; if it is refused, switch the
-      MAS build to a shorter scheme)*.
+      for every upload of a version; the 12-digit number was accepted for 1.0.0.
 - [ ] The app's licence is GPL-3.0-only. OMNITASK holds the copyright of the app's own code, so it can publish it under
       Apple's terms; any outside contribution needs the contributor's agreement first. Business decision, not a build
       step.
