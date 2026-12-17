@@ -421,13 +421,14 @@ const throwsXml = (src, reason, line, column) => {
     const schema = require('../src/main/settings-schema');
     const d = { ...schema.BASE, language: 'en' };
     const s = schema.sanitize({ language: 'de', nameColumn: 5, recent: ['/a.xml', 3], foo: 1 }, d);
-    assert.deepStrictEqual(Object.keys(s).sort(), ['attrColumns', 'diagnostics', 'language', 'nameColumn', 'recent', 'updates']);
+    assert.deepStrictEqual(Object.keys(s).sort(), ['attrColumns', 'bookmarks', 'diagnostics', 'language', 'nameColumn', 'recent', 'updates']);
+    assert.deepStrictEqual(s.bookmarks, {});
     assert.strictEqual(s.language, 'en');
     assert.strictEqual(s.nameColumn, 120);
     assert.deepStrictEqual(s.recent, ['/a.xml']);
     assert.strictEqual(schema.sanitize(null, d).nameColumn, 420);
     // the three-column split: settings from before it existed keep everything and get the default
-    const old = { language: 'bs', nameColumn: 512, recent: ['/x/a.xml'], diagnostics: s.diagnostics, updates: s.updates };
+    const old = { language: 'bs', nameColumn: 512, recent: ['/x/a.xml'], diagnostics: s.diagnostics, updates: s.updates, bookmarks: {} };
     const migrated = schema.sanitize(old, d);
     assert.deepStrictEqual(migrated.attrColumns, { name: 0.4, attrs: 0.35 });
     assert.strictEqual(migrated.nameColumn, 512);
@@ -526,6 +527,143 @@ const throwsXml = (src, reason, line, column) => {
     const pre = sw.preflight({ root, pkg: require('../package.json'), env: { DOKUMENTI_STORE_IDENTITY_FILE: path.join(tmp, 'none.json'), DOKUMENTI_STORE_IDENTITY_NAME: 'Test.XMLPrikaz', DOKUMENTI_STORE_PUBLISHER: 'CN=TEST', DOKUMENTI_STORE_PUBLISHER_DISPLAY_NAME: 'Test', DOKUMENTI_STORE_DISPLAY_NAME: 'XML Prikaz – Reserved' } });
     const c = sw.config({ root, pkg: require('../package.json'), outDir: '/o', buildResources: '/b', id: pre.id, fileTypes: pre.fileTypes });
     assert.deepStrictEqual([pre.version, c.appx.applicationId, c.appx.displayName, c.appx.artifactName], ['1.0.0.0', 'XMLPrikaz', 'XML Prikaz – Reserved', 'XMLPrikaz-1.0.0-win-x64-store.${ext}']);
+  });
+
+  await test('Mac App Store copy (process.mas): the shared updater is off, About names the Mac App Store, no single-instance lock; store:mac wired', () => {
+    const core = require('../src/main/generated/update-core');
+    const mas = { platform: 'darwin', mas: true };
+    assert.strictEqual(core.isStoreCopy(mas), true);
+    assert.strictEqual(core.storeKind(mas), 'mac');
+    for (const p of [{ platform: 'darwin' }, { platform: 'darwin', mas: false }, { platform: 'win32', mas: true }]) assert.strictEqual(core.isStoreCopy(p), false, JSON.stringify(p));
+    // the macOS app menu then has no "Check for Updates…" (updater.menuItem() is null), the Help tab none either
+    const { menuTemplate } = require('../src/main/menu');
+    const actions = { send: c => () => c, about() {}, settings() {}, open() {}, close() {} };
+    const appMenu = menuTemplate({ platform: 'darwin', t: k => k, actions, report: { id: 'reportProblem', label: 'r' }, update: null })[0];
+    assert.deepStrictEqual(appMenu.submenu.filter(i => i.id).map(i => i.id), ['about', 'settings']);
+    const withUpdate = menuTemplate({ platform: 'darwin', t: k => k, actions, update: { id: 'checkForUpdates', label: 'u' } })[0];
+    assert.deepStrictEqual(withUpdate.submenu.filter(i => i.id).map(i => i.id), ['about', 'checkForUpdates', 'settings'], 'the direct-download app keeps it');
+    const tab = require('../src/renderer/src/help-card').helpClusters({ updatesInApp: false }).flat().map(i => i.command);
+    assert.ok(!tab.includes('checkUpdates'));
+    // About: each store names only itself (never the Microsoft Store in a Mac copy)
+    const Module = require('module');
+    const load = Module._load;
+    Module._load = function (r, ...a) { return r === 'electron' ? { app: {}, BrowserWindow: function () {}, ipcMain: { handle() {} } } : load.call(this, r, ...a); };
+    let about;
+    try { about = require('../src/main/generated/about-main'); } finally { Module._load = load; }
+    assert.strictEqual(about.installSource('en', mas), 'Installed from the Mac App Store');
+    assert.strictEqual(about.installSource('bs', mas), 'Instalirano iz trgovine Mac App Store');
+    assert.strictEqual(about.installSource('en', { platform: 'win32', windowsStore: true }), 'Installed from the Microsoft Store');
+    assert.strictEqual(about.installSource('en', { platform: 'darwin' }), null);
+    // single-instance lock: everywhere but a MAS copy
+    const platform = require('../src/main/platform');
+    assert.strictEqual(platform.useSingleInstanceLock({ mas: true }), false);
+    assert.strictEqual(platform.useSingleInstanceLock({ mas: undefined }), true);
+    assert.strictEqual(platform.useSingleInstanceLock(), true);
+    const main = read('src/main/main.js');
+    assert.match(main, /const MAS = process\.mas === true;/);
+    assert.match(main, /if \(!SMOKE && platform\.useSingleInstanceLock\(\{ mas: MAS \}\)\) \{/);
+    assert.match(main, /securityScopedBookmarks: MAS,/);
+    assert.match(main, /bookmarks\.withAccess\(settings\.load\(\)\.bookmarks, file, \(\) => openFile\.readXml\(file\), bm => app\.startAccessingSecurityScopedResource\(bm\)\)/);
+    // the page never sees the bookmarks, and cannot set them
+    assert.match(main, /ipcMain\.handle\('settings:get', \(\) => forPage\(settings\.load\(\)\)\);/);
+    assert.match(main, /const \{ bookmarks: _b, \.\.\.rest \} = patch \|\| \{\};/);
+    // npm run store:mac (+ the sandbox test) through the shared store-mac.js
+    const scripts = require('../package.json').scripts;
+    assert.strictEqual(scripts['store:mac'], 'node scripts/build.js --mas');
+    assert.strictEqual(scripts['store:mac:sandbox-test'], 'node scripts/build.js --mas --sandbox-test');
+    assert.match(read('scripts/build.js'), /storeMac\(\)\.run\(\{ appName: NAME, fileBase: FILE_BASE, root, pkg, packageApp \}\)/);
+  });
+
+  await test('Mac App Store: security-scoped bookmarks for Open Recent (pure parts)', () => {
+    const b = require('../src/main/bookmarks');
+    const bm = Buffer.from('bookmark-bytes-for-a').toString('base64');
+    const bm2 = Buffer.from('bookmark-bytes-for-b!').toString('base64');
+    assert.ok(b.isBookmark(bm) && !b.isBookmark('') && !b.isBookmark('not base64!') && !b.isBookmark(null) && !b.isBookmark('A'.repeat(b.MAX_LEN + 4)));
+    // only entries for paths on Open Recent, only well-formed ones
+    assert.deepStrictEqual(b.sanitize({ '/x/a.xml': bm, '/x/gone.xml': bm, '/x/b.xml': 'nope!' }, ['/x/a.xml', '/x/b.xml']), { '/x/a.xml': bm });
+    for (const bad of [null, [], 'x', 3]) assert.deepStrictEqual(b.sanitize(bad, ['/x/a.xml']), {});
+    // remember: the dialog's '' (a failed bookmark) never replaces a good one; pruned to the list
+    assert.deepStrictEqual(b.remember({}, '/x/a.xml', bm, ['/x/a.xml']), { '/x/a.xml': bm });
+    assert.deepStrictEqual(b.remember({ '/x/a.xml': bm }, '/x/a.xml', '', ['/x/a.xml']), { '/x/a.xml': bm });
+    assert.deepStrictEqual(b.remember({ '/x/a.xml': bm }, '/x/b.xml', bm2, ['/x/b.xml']), { '/x/b.xml': bm2 });
+    assert.deepStrictEqual(b.forget({ '/x/a.xml': bm, '/x/b.xml': bm2 }, '/x/a.xml'), { '/x/b.xml': bm2 });
+    // withAccess: start(bookmark) before the read, stop() after it, also when the read throws; no bookmark: plain read
+    const calls = [];
+    const start = m => { calls.push('start:' + m); return () => calls.push('stop'); };
+    assert.strictEqual(b.withAccess({ '/x/a.xml': bm }, '/x/a.xml', () => { calls.push('read'); return 7; }, start), 7);
+    assert.deepStrictEqual(calls, ['start:' + bm, 'read', 'stop']);
+    calls.length = 0;
+    assert.throws(() => b.withAccess({ '/x/a.xml': bm }, '/x/a.xml', () => { calls.push('read'); throw new Error('EPERM'); }, start), /EPERM/);
+    assert.deepStrictEqual(calls, ['start:' + bm, 'read', 'stop']);
+    calls.length = 0;
+    assert.strictEqual(b.withAccess({}, '/x/a.xml', () => 'plain', start), 'plain');
+    assert.strictEqual(b.withAccess({ '/x/a.xml': bm }, '/x/a.xml', () => 'no start', null), 'no start');
+    assert.strictEqual(b.withAccess({ '/x/a.xml': bm }, '/x/a.xml', () => 'stale', () => { throw new Error('stale'); }), 'stale', 'a stale bookmark still tries the read');
+    assert.deepStrictEqual(calls, []);
+    // settings.json: bookmarks follow Open Recent (clearing or forgetting a file drops its bookmark)
+    const schema = require('../src/main/settings-schema');
+    const d = { ...schema.BASE, language: 'en' };
+    const s = schema.sanitize({ recent: ['/x/a.xml', '/x/b.xml'], bookmarks: { '/x/a.xml': bm, '/x/b.xml': bm2 } }, d);
+    assert.deepStrictEqual(s.bookmarks, { '/x/a.xml': bm, '/x/b.xml': bm2 });
+    assert.deepStrictEqual(schema.sanitize({ ...s, recent: ['/x/b.xml'] }, d).bookmarks, { '/x/b.xml': bm2 });
+    assert.deepStrictEqual(schema.sanitize({ ...s, recent: [] }, d).bookmarks, {});
+  });
+
+  await test('Mac App Store build: entitlements (app: sandbox, user-selected, bookmarks, network client; helpers: sandbox + inherit), inputs, profile checks', () => {
+    const plist = require('plist');
+    const sm = require('../../dokumenti-ui/scripts/store-mac');
+    const app = plist.parse(read('build/entitlements.mas.plist'));
+    assert.deepStrictEqual(Object.keys(app).sort(), ['com.apple.security.app-sandbox', 'com.apple.security.files.bookmarks.app-scope',
+      'com.apple.security.files.user-selected.read-write', 'com.apple.security.network.client']);
+    assert.ok(Object.values(app).every(v => v === true));
+    assert.deepStrictEqual(plist.parse(read('build/entitlements.mas.inherit.plist')), { 'com.apple.security.app-sandbox': true, 'com.apple.security.inherit': true });
+    // the store build adds the application group and the two identifier keys; a sandbox test without a profile only the group
+    const ids = { teamId: 'TEAM123456', bundleId: 'app.omnitask.XMLPrikaz' };
+    const full = sm.appEntitlements(app, { ...ids, restricted: true });
+    assert.deepStrictEqual(full['com.apple.security.application-groups'], ['TEAM123456.app.omnitask.XMLPrikaz']);
+    assert.strictEqual(full['com.apple.application-identifier'], 'TEAM123456.app.omnitask.XMLPrikaz');
+    assert.strictEqual(full['com.apple.developer.team-identifier'], 'TEAM123456');
+    const test = sm.appEntitlements(app, { ...ids, restricted: false });
+    assert.ok(!('com.apple.application-identifier' in test) && !('com.apple.developer.team-identifier' in test) && test['com.apple.security.application-groups']);
+    assert.throws(() => sm.appEntitlements({ 'com.apple.security.network.client': true }, { ...ids, restricted: true }), /app-sandbox/);
+    assert.throws(() => sm.appEntitlements({ ...app, 'com.apple.security.cs.allow-jit': true }, { ...ids, restricted: true }), /do not belong/);
+    assert.deepStrictEqual(sm.infoPlist({ teamId: 'TEAM123456' }), { ElectronTeamID: 'TEAM123456', ITSAppUsesNonExemptEncryption: false });
+    assert.strictEqual(sm.pkgName('XMLPrikaz', '1.0.0', 'universal'), 'XMLPrikaz-1.0.0-mas.pkg');
+    assert.strictEqual(sm.pkgName('XMLPrikaz', '1.0.0', 'arm64'), 'XMLPrikaz-1.0.0-mas-arm64.pkg');
+    // modes and inputs
+    assert.deepStrictEqual(sm.options({ argv: ['--mas'], env: {} }), { mode: 'store', arch: 'universal', dryRun: false, teamId: '22FX9VSZ3M', profile: null, appIdentity: '', installerIdentity: '' });
+    assert.strictEqual(sm.options({ argv: ['--mas', '--profile', '/p/x.provisionprofile'], env: { DOKUMENTI_MAS_PROFILE: '/env.provisionprofile' } }).profile, '/p/x.provisionprofile');
+    assert.strictEqual(sm.options({ argv: ['--mas'], env: { DOKUMENTI_MAS_PROFILE: '/env.provisionprofile' } }).profile, '/env.provisionprofile');
+    const st = sm.options({ argv: ['--mas', '--sandbox-test'], env: { DOKUMENTI_MAS_PROFILE: '/store.provisionprofile', DOKUMENTI_MAS_DEV_PROFILE: '/dev.provisionprofile' } });
+    assert.deepStrictEqual([st.mode, st.arch, st.profile, st.installerIdentity], ['sandbox-test', 'arm64', '/dev.provisionprofile', null]);
+    assert.strictEqual(sm.options({ argv: ['--mas', '--arm64'], env: {} }).arch, 'arm64');
+    // identities: exactly one per role and team, or the one named
+    const H = c => c.repeat(40);
+    const out = `  1) ${H('A')} "Developer ID Application: Org (TEAM123456)"\n  2) ${H('B')} "Apple Distribution: Org (TEAM123456)"\n` +
+      `  3) ${H('C')} "Apple Development: Someone (PERSON1234)"\n  4) ${H('D')} "3rd Party Mac Developer Installer: Org (TEAM123456)"\n` +
+      `  5) ${H('E')} "Apple Distribution: Other (OTHER12345)"\n  2) ${H('B')} "Apple Distribution: Org (TEAM123456)"\n     5 valid identities found`;
+    assert.strictEqual(sm.parseIdentities(out).length, 5);
+    assert.strictEqual(sm.pickIdentity(out, 'app', 'TEAM123456').identity.hash, H('B'));
+    assert.strictEqual(sm.pickIdentity(out, 'installer', 'TEAM123456').identity.hash, H('D'));
+    assert.strictEqual(sm.pickIdentity(out, 'dev', 'TEAM123456').identity.hash, H('C'));
+    assert.match(sm.pickIdentity(out.replace(/.*Installer.*\n/, ''), 'installer', 'TEAM123456').problem, /no Mac App Store installer signing identity/);
+    assert.match(sm.pickIdentity(out, 'app', 'TEAM123456', H('A')).problem, /not a valid/);
+    assert.strictEqual(sm.pickIdentity(out, 'app', 'TEAM123456', 'Apple Distribution: Org (TEAM123456)').identity.hash, H('B'));
+    // provisioning profiles: macOS, this app id and team, not expired, the right kind (and this Mac for development)
+    const now = new Date('2026-12-17T00:00:00Z');
+    const profile = (extra = {}) => sm.profileInfo({ Name: 'XML Prikaz MAS', UUID: 'u', Platform: ['OSX'], TeamIdentifier: ['TEAM123456'],
+      ExpirationDate: new Date('2027-12-01T00:00:00Z'), Entitlements: { 'com.apple.application-identifier': 'TEAM123456.app.omnitask.XMLPrikaz' }, ...extra });
+    const want = { ...ids, kind: 'app-store', now };
+    assert.deepStrictEqual(sm.profileProblems(profile(), want), []);
+    assert.strictEqual(profile().kind, 'app-store');
+    assert.match(sm.profileProblems(profile({ Platform: ['iOS'] }), want).join(), /not a macOS profile/);
+    assert.match(sm.profileProblems(profile({ ExpirationDate: new Date('2026-01-01T00:00:00Z') }), want).join(), /expired on 2026-01-01/);
+    assert.match(sm.profileProblems(profile({ Entitlements: { 'com.apple.application-identifier': 'TEAM123456.other' } }), want).join(), /not TEAM123456\.app\.omnitask\.XMLPrikaz/);
+    assert.match(sm.profileProblems(profile({ ProvisionedDevices: ['MAC-1'] }), want).join(), /development profile, not a Mac App Store distribution/);
+    assert.match(sm.profileProblems(profile({ ProvisionsAllDevices: true }), want).join(), /developer-id/);
+    const dev = profile({ ProvisionedDevices: ['MAC-1'] });
+    assert.deepStrictEqual(sm.profileProblems(dev, { ...want, kind: 'development', deviceId: 'MAC-1' }), []);
+    assert.match(sm.profileProblems(dev, { ...want, kind: 'development', deviceId: 'MAC-2' }).join(), /does not list this Mac/);
   });
 
   await test('notices: what ships is the app\'s own code, Electron and the Lucide-based icons; no exceptions needed', async () => {

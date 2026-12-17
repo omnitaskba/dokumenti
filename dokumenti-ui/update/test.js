@@ -647,17 +647,24 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     }
   });
 
-  await test('store: isStoreCopy only for process.windowsStore === true on Windows', () => {
+  await test('store: isStoreCopy for process.windowsStore === true on Windows and process.mas === true on macOS only', () => {
     assert.strictEqual(core.isStoreCopy({ platform: 'win32', windowsStore: true }), true);
+    assert.strictEqual(core.storeKind({ platform: 'win32', windowsStore: true }), 'microsoft');
+    // the Mac App Store build of Electron (the MAS variant) sets process.mas = true
+    assert.strictEqual(core.isStoreCopy({ platform: 'darwin', mas: true }), true);
+    assert.strictEqual(core.storeKind({ platform: 'darwin', mas: true }), 'mac');
     for (const p of [{ platform: 'win32' }, { platform: 'win32', windowsStore: false }, { platform: 'win32', windowsStore: 'true' },
-      { platform: 'win32', windowsStore: 1 }, { platform: 'darwin', windowsStore: true }, { platform: 'darwin', mas: true }, {}, null, undefined]) {
+      { platform: 'win32', windowsStore: 1 }, { platform: 'darwin', windowsStore: true }, { platform: 'win32', mas: true },
+      { platform: 'darwin' }, { platform: 'darwin', mas: false }, { platform: 'darwin', mas: 'true' }, { platform: 'darwin', mas: 1 },
+      { platform: 'linux', mas: true }, {}, null, undefined]) {
       assert.strictEqual(core.isStoreCopy(p), false, JSON.stringify(p));
+      assert.strictEqual(core.storeKind(p), null, JSON.stringify(p));
     }
     // this test run itself (plain Node on the Mac or Windows): never a Store copy
     assert.strictEqual(core.isStoreCopy(), false);
   });
 
-  await test('update-main: a Store copy has no updater (no request, no count flags, no window, no menu item, nothing after launch)', async () => {
+  for (const [platform, proc] of [['win32', { platform: 'win32', windowsStore: true }], ['darwin', { platform: 'darwin', mas: true }]]) await test(`update-main: a Store copy (${JSON.stringify(proc)}) has no updater (no request, no count flags, no window, no menu item, nothing after launch)`, async () => {
     const h = loadMain();
     let store = { auto: true, skipped: null, prompted: null, counted: { first: false, day: null },
       pending: { from: '1.0.1', to: '1.0.2', at: Date.parse('2026-12-02T10:00:00Z') } };
@@ -671,7 +678,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
     global.setTimeout = (fn, ms) => { timers.push(ms); return { unref() {} }; };
     let u;
     try {
-      u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform: 'win32', proc: { platform: 'win32', windowsStore: true },
+      u = h.createUpdater({ app: 'tabele', pkg: { productName: 'Tabele' }, platform, proc,
         env: { DOKUMENTI_SERVER: '' }, clock: () => Date.parse('2026-12-02T11:00:00Z'),
         settings: { get: () => store, set: s => { store = s; } }, saveAll: async () => ({ errors: [] }) });
       h.setFocused(h.docWin);
@@ -702,7 +709,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-update-test-'));
   });
 
   await test('update-main: outside the Store (Mac, setup.exe, zip) the updater is as before', async () => {
-    for (const proc of [{ platform: 'darwin' }, { platform: 'win32' }, { platform: 'win32', windowsStore: false }]) {
+    for (const proc of [{ platform: 'darwin' }, { platform: 'darwin', mas: false }, { platform: 'win32' }, { platform: 'win32', windowsStore: false }]) {
       const h = loadMain();
       let store = null;
       const urls = [];

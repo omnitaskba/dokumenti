@@ -31,6 +31,15 @@ function argvFiles(argv, { cwd, isFile, platform = process.platform }) {
     .filter(f => { try { return isFile(f); } catch (e) { return false; } });
 }
 
+/**
+ * Whether to take Electron's single-instance lock. Not in a Mac App Store copy (mas: process.mas === true): on macOS
+ * LaunchServices already keeps one instance for every Finder, Dock and `open` start and hands further files to it
+ * (open-file), and in the App Sandbox the lock's socket lives in the container's temporary folder, where a lock that
+ * cannot be taken would make every start exit at once. Everywhere else the lock forwards a second start's files
+ * (Windows "Open with", a second `electron .`) to the running instance.
+ */
+const useSingleInstanceLock = ({ mas = false } = {}) => mas !== true;
+
 /** macOS apps keep running without windows; on Windows/Linux closing the last window quits. */
 const quitWhenAllWindowsClosed = platform => !isMac(platform);
 
@@ -45,4 +54,4 @@ function windowTitle({ platform = process.platform, name, dirty = false, appName
   return (dirty ? '*' : '') + name + ' - ' + appName;
 }
 
-module.exports = { isMac, argValue, argvFiles, quitWhenAllWindowsClosed, menuLabel, windowTitle };
+module.exports = { isMac, argValue, argvFiles, useSingleInstanceLock, quitWhenAllWindowsClosed, menuLabel, windowTitle };

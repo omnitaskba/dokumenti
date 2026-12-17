@@ -7,3 +7,5 @@ generated/
 dokumenti-ui/store-identity.json
 # Swift build cache of the native Mac original of XML Viewer
 .build/
+# Apple provisioning profiles (Mac App Store builds, dokumenti-ui/scripts/store-mac.js): pass their path, never commit them
+*.provisionprofile

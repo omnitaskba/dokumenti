@@ -33,8 +33,9 @@
 // in a packaged app signed with a Developer ID; anything else gets "Download…" only. Windows downloads the setup .exe
 // (sha256 required) and runs it after saving and quitting.
 //
-// Microsoft Store copies (update-core isStoreCopy: process.windowsStore, set by Electron in an MSIX/AppX package) get
-// their updates from the Store, so there the updater is off entirely: menuItem() is null, afterLaunch() starts nothing
+// Store copies (update-core isStoreCopy: process.windowsStore, set by Electron in an MSIX/AppX package from the
+// Microsoft Store, or process.mas, set by Electron's Mac App Store build) get their updates from the store, so there the
+// updater is off entirely (a MAS build has no autoUpdater module at all): menuItem() is null, afterLaunch() starts nothing
 // (no automatic checks, no "update was not installed" message, no cleanup of installer downloads), checkNow() /
 // autoCheck() / install() never send a request or open a window, no count flags are sent or stored, Settings gets
 // { store: true } (update-settings.js then shows no Updates block) and the renderer's synchronous 'update:in-app'
@@ -64,7 +65,7 @@ module.exports = function createUpdater(opts) {
   const name = pkg.productName || electronApp.getName();
   const t = (key, vars) => translate(lang(), key, { app: name, ...(vars || {}) });
   const platform = opts.platform || process.platform;
-  const store = core.isStoreCopy(opts.proc || process); // Microsoft Store copy: no in-app updater (see above)
+  const store = core.isStoreCopy(opts.proc || process); // Microsoft Store or Mac App Store copy: no in-app updater (see above)
   const current = () => electronApp.getVersion();
   const allowNet = () => server.networkAllowed({ testMode, env });
   const clock = () => (typeof opts.clock === 'function' ? opts.clock() : Date.now()); // injectable for tests

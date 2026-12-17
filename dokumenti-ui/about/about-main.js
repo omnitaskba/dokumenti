@@ -11,14 +11,23 @@
 // Strings (src/i18n/<lang>.json): about.title, about.version, about.version.dev, about.licence, about.source.url,
 // about.source.offer, about.button.licence, about.button.notices, about.viewer.licence, about.viewer.notices,
 // about.viewer.missing. Values: {app}, {version}, {build}, {url}, {file}.
-// A Microsoft Store copy (update-core.js isStoreCopy) also shows its install source under the version (INSTALL_SOURCE,
-// kept here rather than in every app's i18n files).
+// A store copy (update-core.js storeKind: 'microsoft' or 'mac') also shows its install source under the version
+// (INSTALL_SOURCE, kept here rather than in every app's i18n files). Each copy names only its own store: a Mac App
+// Store copy never mentions the Microsoft Store (App Review guideline 2.3.10), and the other way round.
 const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('fs');
 const path = require('path');
 // update-core.js sits next to this file in the apps' generated/ folders, and in ../update/ in dokumenti-ui
-const { isStoreCopy } = (() => { try { return require('./update-core'); } catch (e) { return require('../update/update-core'); } })();
-const INSTALL_SOURCE = { store: { en: 'Installed from the Microsoft Store', bs: 'Instalirano iz trgovine Microsoft Store' } };
+const { storeKind } = (() => { try { return require('./update-core'); } catch (e) { return require('../update/update-core'); } })();
+const INSTALL_SOURCE = {
+  microsoft: { en: 'Installed from the Microsoft Store', bs: 'Instalirano iz trgovine Microsoft Store' },
+  mac: { en: 'Installed from the Mac App Store', bs: 'Instalirano iz trgovine Mac App Store' },
+};
+/** The About line for a store copy, or null; `proc` is injectable for tests. */
+function installSource(lang, proc = process) {
+  const kind = storeKind(proc);
+  return kind ? INSTALL_SOURCE[kind][lang === 'bs' ? 'bs' : 'en'] : null;
+}
 
 const WIDTH = 440;
 const TEXTS = { licence: 'LICENSE', notices: 'THIRD-PARTY-NOTICES.txt' };
@@ -70,7 +79,7 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
         licenceButton: t('about.button.licence', v),
         noticesButton: t('about.button.notices', v),
         reportButton: report ? report.label() : null,
-        installSource: isStoreCopy() ? INSTALL_SOURCE.store[lang === 'bs' ? 'bs' : 'en'] : null,
+        installSource: installSource(lang),
       },
     };
   }
@@ -184,3 +193,6 @@ module.exports = function createAbout({ t, pkg, root, dataApp = '', smoke = fals
 
   return { open: () => openWindow('about'), refresh, smokeCheck, info, text, windows };
 };
+// for tests (plain Node): the store line About shows
+module.exports.installSource = installSource;
+module.exports.INSTALL_SOURCE = INSTALL_SOURCE;

@@ -538,3 +538,148 @@ it. The API works on an app only after its first submission was made in Partner 
       with the pinned Start entry. No request to `/api/updates/` reaches the server (its logs) *(optional)*.
 - [ ] Settings of a Store copy are kept apart from a setup.exe copy on the same PC: Windows redirects a packaged app's
       writes under `%APPDATA%` to `%LOCALAPPDATA%\Packages\<PFN>\LocalCache\Roaming\` *(unverified for these apps)*.
+
+## Mac App Store (pilot: XML Prikaz)
+
+Only XML Prikaz has a Mac App Store build so far (`npm run store:mac` in `xmlviewer/`); Tabele, Slova and Skripta
+follow once the open points for them (end of this section) are done. The build is `scripts/build.js --mas`, which uses
+the shared `../dokumenti-ui/scripts/store-mac.js`. Nothing in it uploads, notarises or contacts Apple; the direct
+download release (`npm run release`) is unchanged.
+
+### What it builds
+
+- `dist/XML Prikaz-mas-universal/XML Prikaz.app`: Electron's **Mac App Store variant** (`@electron/packager` with
+  `platform: 'mas'`; it has no Squirrel and no crash reporter, and `process.mas` is `true` in it), universal
+  (arm64 + x86_64; `--arm64` for arm64 only). Info.plist as in the direct-download app (bundle id, version, build
+  number, copyright, `LSApplicationCategoryType` productivity, `LSMinimumSystemVersion` from Electron, `.xml` as
+  Viewer / Alternate), plus `ElectronTeamID` and `ITSAppUsesNonExemptEncryption` = false (HTTPS only).
+- Signed with `@electron/osx-sign` (the signer `@electron/packager` itself depends on; Electron's Mac App Store
+  Submission Guide uses it): the **Apple Distribution** identity, the App Store provisioning profile embedded as
+  `Contents/embedded.provisionprofile`, no hardened runtime. Entitlements:
+  - the app: `build/entitlements.mas.plist` (app-sandbox, files.user-selected.read-write, files.bookmarks.app-scope,
+    network.client) plus, written to `dist/mas/entitlements.app.plist`, `com.apple.security.application-groups`
+    `[22FX9VSZ3M.app.omnitask.XMLPrikaz]`, `com.apple.application-identifier` `22FX9VSZ3M.app.omnitask.XMLPrikaz` and
+    `com.apple.developer.team-identifier` `22FX9VSZ3M`;
+  - every helper, the login helper and the framework: `build/entitlements.mas.inherit.plist` (app-sandbox + inherit).
+  The script then checks the signature (`codesign --verify --deep --strict`), the signed entitlements of the app and of
+  every helper, the embedded profile and the architectures.
+- `dist/XMLPrikaz-<version>-mas.pkg`: `productbuild --component … /Applications --sign "<installer identity>"`, checked
+  with `pkgutil --check-signature`. This is the file for App Store Connect. The `.app` inside does **not** run on this
+  Mac: an Apple-distribution-signed app only runs once installed from the Mac App Store.
+
+### What you must provide (none of it exists yet)
+
+1. **Mac Installer Distribution certificate** for team 22FX9VSZ3M, with its private key in the login keychain
+   (developer.apple.com → Certificates → + → "Mac Installer Distribution", or Xcode → Settings → Accounts → Manage
+   Certificates). In the keychain it is called `3rd Party Mac Developer Installer: OMNITASK d.o.o. Sarajevo (22FX9VSZ3M)`;
+   check with `security find-identity -v -p basic`. The **Apple Distribution** certificate (app signing) is already
+   there.
+2. **App ID** `app.omnitask.XMLPrikaz` (explicit, macOS) under Identifiers, and a **Mac App Store distribution
+   provisioning profile** ("Mac App Store Connect") for it with the Apple Distribution certificate. Download it and pass
+   it as `DOKUMENTI_MAS_PROFILE=/path/XMLPrikaz_MAS.provisionprofile` or `--profile <path>`; without either, the build
+   uses the newest fitting profile in `~/Library/MobileDevice/Provisioning Profiles` or Xcode's
+   `~/Library/Developer/Xcode/UserData/Provisioning Profiles`. The build refuses a profile that is not macOS, not for
+   this app id and team, expired, or a development / Developer ID profile.
+3. **App Store Connect app record**: My Apps → + → New App, platform macOS, bundle id `app.omnitask.XMLPrikaz`, SKU,
+   primary language; privacy policy URL (`https://dokumenti.omnitask.ba/privacy`), App Privacy answers (opt-in
+   diagnostics and the report form send data: declare them), category, age rating, screenshots, description.
+4. For uploading: the **Transporter** app (Mac App Store) signed in with an Apple ID of the team, or an **App Store
+   Connect API key** (Users and Access → Integrations → Team Keys, role App Manager or higher) for command-line upload.
+
+Optional, for a sandbox test with the store's full entitlements: a **macOS App Development** provisioning profile for
+`app.omnitask.XMLPrikaz` that lists this Mac (System Information → Hardware → Provisioning UDID), passed as
+`DOKUMENTI_MAS_DEV_PROFILE`.
+
+Other inputs: `DOKUMENTI_TEAM_ID` (default 22FX9VSZ3M); `DOKUMENTI_MAS_APP_IDENTITY`, `DOKUMENTI_MAS_INSTALLER_IDENTITY`,
+`DOKUMENTI_MAS_DEV_IDENTITY` (SHA-1 or full name) only when several identities of one kind are in the keychain.
+
+### Commands
+
+```bash
+cd xmlviewer
+npm run store:mac -- --dry-run              # checks every input, prints the Info.plist additions and entitlements
+npm run store:mac                           # universal .app + signed .pkg (needs items 1 and 2 above)
+npm run store:mac:sandbox-test              # arm64 sandboxed copy signed with Apple Development, no .pkg
+```
+
+A missing certificate or profile stops the build before anything is packaged, with `missing:` / `fix:` lines (as
+`npm run release` does); the exit code is 1.
+
+### Sandbox test (runs on this Mac)
+
+`npm run store:mac:sandbox-test` builds `dist/XML Prikaz-mas-arm64/XML Prikaz.app` from the same MAS variant and
+entitlements, signed with the `Apple Development: …` identity and **without** a secure timestamp. Without a development
+profile it leaves out the two keys only a profile can grant (`com.apple.application-identifier`,
+`com.apple.developer.team-identifier`); the sandbox, the application group and the other entitlements are the store's.
+Run it with `open -n "dist/XML Prikaz-mas-arm64/XML Prikaz.app"`. Its data is in
+`~/Library/Containers/app.omnitask.XMLPrikaz/` and `~/Library/Group Containers/22FX9VSZ3M.app.omnitask.XMLPrikaz/`
+(delete both to start afresh; they are separate from the direct-download copy's `~/Library/Application Support/XML
+Prikaz`).
+
+Tested on 2026-12-17 (macOS 27.0.1, Electron 45.5.0, no profile): built, signed and verified; one launch ran
+sandboxed (`AppSandbox request successful` for the app, the renderer, the GPU and network helpers), created its
+container and group container, logged no errors and no file sandbox denials, and quit on SIGTERM. **Not tested**: the
+Open dialog, opening a file by drag and drop or from the Finder, Open Recent after a restart (security-scoped
+bookmarks), the report form and diagnostics over the network, and anything with a development profile. Try those by
+hand in the sandbox test copy before the first submission.
+
+### In the app: Mac App Store copies
+
+- `update-core.js isStoreCopy()` is true for `process.mas === true` (as for `process.windowsStore` on Windows): no
+  update checks, no count flags, no update window, no "Check for Updates…" in the app menu or the Help tab, no Updates
+  block in Settings. Opt-in diagnostics and the report form stay. About says "Installed from the Mac App Store" (never
+  the Microsoft Store).
+- XML Prikaz (`src/main/main.js`, `src/main/bookmarks.js`): the Open dialog asks for security-scoped bookmarks, kept in
+  settings.json `bookmarks` next to Open Recent, and a file from Open Recent is read between
+  `app.startAccessingSecurityScopedResource` and its stop function. Electron makes bookmarks only through the Open
+  (and Save) dialog, so files that came by double-click, drag and drop or the Dock go on the system's recent list
+  (Dock menu) but not on the in-app Open Recent. No single-instance lock (LaunchServices keeps one instance; a lock
+  that fails inside the sandbox would quit every start). The page never sees the bookmarks.
+- Settings, the diagnostics queue and temporary files are inside the container (`app.getPath` already points there).
+
+### Submitting (untested: nothing has been uploaded yet)
+
+1. `npm run store:mac` → `dist/XMLPrikaz-<version>-mas.pkg`.
+2. Transporter → add the .pkg → Deliver; or with an API key
+   `xcrun altool --upload-package dist/XMLPrikaz-<version>-mas.pkg --type macos --apple-id <app's Apple ID number>
+   --bundle-id app.omnitask.XMLPrikaz --bundle-version <CFBundleVersion> --bundle-short-version-string <version>
+   --apiKey <key id> --apiIssuer <issuer id>` *(unverified flags; Transporter is the documented path)*.
+3. App Store Connect → the app → the macOS version → Build → pick it, fill in the review notes ("view-only XML viewer;
+   File ▸ Open to try it; a sample file is attached"), submit.
+
+### Pre-submission checklist
+
+- [ ] `npm test` passes; `npm run store:mac -- --dry-run` lists no `missing:`.
+- [ ] Sandbox test copy: File ▸ Open an .xml from Documents and from an external disk; drop one on the window and on
+      the Dock icon; double-click one in the Finder (Open With); quit, start again, open it from File ▸ Open Recent;
+      Help ▸ Report a problem sends; About shows "Installed from the Mac App Store"; no "Check for Updates…" anywhere.
+- [ ] `CFBundleVersion` is the UTC build number `YYYYMMDDHHmm` (12 digits). App Store Connect requires it to increase
+      for every upload of a version *(unverified: whether it accepts a 12-digit integer; if it is refused, switch the
+      MAS build to a shorter scheme)*.
+- [ ] The app's licence is GPL-3.0-only. OMNITASK holds the copyright of the app's own code, so it can publish it under
+      Apple's terms; any outside contribution needs the contributor's agreement first. Business decision, not a build
+      step.
+
+### Open points for Tabele, Slova and Skripta
+
+The same build works for them once each has `build/entitlements.mas*.plist`, a `--mas` branch in `scripts/build.js`
+and the items below (found by the sandbox audit of XML Prikaz; not fixed yet):
+
+- **Saving** writes a temporary file next to the target and renames it (`.name.tabele-tmp`, `.name.tekst-<pid>.tmp`,
+  `.name.skripta-<pid>.tmp`). The sandbox grants the picked file, not its folder, so this fails in a MAS copy: write in
+  place there (or into the container and copy over).
+- **Access must last while a document is open** (they save later, not only read once): start the bookmark's access on
+  open and stop it when the window closes; ask for bookmarks in the Save dialog too.
+- Open Recent filters with `fs.existsSync`, which is false for every file outside the container after a restart: use
+  the bookmarks as XML Prikaz does.
+- `requestSingleInstanceLock` (with `--save-all-and-quit` data): skip it in MAS copies as XML Prikaz does; the
+  save-all-and-quit path exists for the updaters and is not needed there.
+- Printing (`webContents.print`) needs `com.apple.security.print` in their app entitlements.
+- Untitled documents saved without a dialog into `app.getPath('documents')` (save-all): inside the container in a MAS
+  copy, where the user will not find them.
+- Slova: `/usr/bin/textutil` (.doc/.rtf → .docx, output in the temporary folder) and `/usr/bin/id -F` (the user's
+  full name) run as child processes inside the sandbox: try them in a sandbox test copy, fall back to
+  `os.userInfo()` for the name; the Tekst → Slova self-rename (`legacy.renamePlan`) must be off in a MAS copy (the
+  "Slova for Windows opens .docx files only" message is Windows-only already).
+- Skripta: the AI features send text to `dokumenti-ai.dokumenti-ai.workers.dev`; App Review (guideline 5.1.2) wants the
+  user told, and asked, before personal data goes to a third-party AI service. Check the existing notice against it.

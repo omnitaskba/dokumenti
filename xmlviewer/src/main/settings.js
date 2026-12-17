@@ -1,8 +1,12 @@
 'use strict';
 // Persistent app settings: <userData>/settings.json, e.g.
 // { "language": "bs", "nameColumn": 420, "diagnostics": { "asked": true, "enabled": false, "installId": null },
-//   "updates": { "auto": true, "skipped": null, "prompted": null }, "recent": [...] }.
+//   "updates": { "auto": true, "skipped": null, "prompted": null }, "recent": [...], "bookmarks": {} }
+// (bookmarks: Mac App Store copies only, see bookmarks.js).
 // Add new settings to BASE and validate them in settings-schema.js sanitize().
+// In a Mac App Store copy (App Sandbox) <userData> is inside the app's container
+// (~/Library/Containers/<bundle id>/Data/Library/Application Support/XML Prikaz), so it never sees the settings of a
+// direct-download copy (~/Library/Application Support/XML Prikaz) and the other way round.
 const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');

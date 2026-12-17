@@ -5,7 +5,7 @@
      const block = DokumentiUpdate.mountUpdates(el, invoke)   the Settings "Updates" block in `el`: the installed
                                                               version, "Check for updates automatically" (default on)
                                                               and "Check Now"; block.refresh() after a language change.
-                                                              A Microsoft Store copy (update:settings:get -> store: true,
+                                                              A Microsoft Store or Mac App Store copy (update:settings:get -> store: true,
                                                               update-main.js) gets no block: `el` is emptied and hidden
 
    `invoke(channel, ...args)` is the app's own ipcRenderer.invoke bridge (channels update:*, handled by update-main.js).

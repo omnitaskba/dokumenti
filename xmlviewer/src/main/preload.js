@@ -5,7 +5,7 @@ const EVENTS = new Set(['menu', 'settings:changed']);
 
 contextBridge.exposeInMainWorld('xmlviewer', {
   platform: process.platform, // shortcut labels and keys differ on Windows (src/shared/shortcuts.js)
-  // false only in a Microsoft Store copy, which the Store updates: the Help tab then has no "Check for updates…"
+  // false only in a Microsoft Store or Mac App Store copy, which the store updates: the Help tab then has no "Check for updates…"
   // (answered by the shared updater, update-main.js 'update:in-app'; the decision is update-core.js isStoreCopy)
   updatesInApp: ipcRenderer.sendSync('update:in-app'),
   invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),

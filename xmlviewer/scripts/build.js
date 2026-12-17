@@ -11,6 +11,12 @@
 //        node scripts/build.js --release [--skip-notarize] [--dry-run] [--universal]   (npm run release): Developer ID
 //        signature + hardened runtime, signed DMG, notarised and stapled, via ../dokumenti-ui/scripts/release.js
 //        (../dokumenti-ui/docs/RELEASING.md): dist/XMLPrikaz-<version>-<arm64|universal>.dmg + .zip, tag xmlviewer-v<version>.
+//        node scripts/build.js --mas [--arm64] [--profile <path>] [--dry-run]   (npm run store:mac): the Mac App Store
+//        build: Electron's MAS variant, universal, sandboxed (build/entitlements.mas*.plist), signed with Apple
+//        Distribution + the App Store provisioning profile, and dist/XMLPrikaz-<version>-mas.pkg signed with the Mac
+//        Installer Distribution identity, via ../dokumenti-ui/scripts/store-mac.js (RELEASING.md "Mac App Store").
+//        node scripts/build.js --mas --sandbox-test [--universal] [--dry-run]   (npm run store:mac:sandbox-test): the
+//        same, signed with Apple Development, arm64, no .pkg: a sandboxed copy that runs on this Mac.
 // Download files (dmg, zip, setup.exe, .appx) are named after FILE_BASE, the product name without spaces ("XMLPrikaz"):
 // GitHub turns spaces in release asset names into dots. The app itself keeps its name ("XML Prikaz.app",
 // "XML Prikaz.exe", the zip's top folder).
@@ -37,13 +43,15 @@ const pkg = require('../package.json');
 const release = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'));
 const notices = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'notices.js'));
 const storeWin = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-win.js'));
+const storeMac = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-mac.js'));
 
 const IGNORE = [/^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build($|\/)/, /^\/docs($|\/)/, /^\/samples($|\/)/, /^\/mac-native($|\/)/,
   /^\/src\/renderer\/src($|\/)/, /^\/README\.md$/, /^\/\.DS_Store$/, /^\/\.gitignore$/];
 
-// arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release,
-// which refuses licences that block one (scripts/licence-review.json).
-async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
+// arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release or a store
+// build, which refuses licences that block one (scripts/licence-review.json). platform: 'darwin' (default) | 'mas'
+// (Electron's Mac App Store variant; extendInfo: its Info.plist additions from store-mac.js).
+async function packageApp({ arch = 'arm64', publicRelease = false, platform = 'darwin', extendInfo = {} } = {}) {
   if (!fs.existsSync(icns)) execFileSync(process.execPath, [path.join(__dirname, 'make-icon.js')], { stdio: 'inherit' });
   const bundled = await bundle();
   // THIRD-PARTY-NOTICES.txt + SOURCE.txt from what the bundle contains: a licence problem stops the build here
@@ -53,7 +61,7 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
   const [outDir] = await packager({
     dir: root,
     name: NAME,
-    platform: 'darwin',
+    platform,
     arch,
     out: path.join(root, 'dist'),
     overwrite: true,
@@ -61,13 +69,13 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
     prune: true,
     icon: icns,
     ...meta,
-    extendInfo: { ...meta.extendInfo, CFBundleDocumentTypes: docTypes, NSHighResolutionCapable: true },
+    extendInfo: { ...meta.extendInfo, CFBundleDocumentTypes: docTypes, NSHighResolutionCapable: true, ...extendInfo },
     ignore: IGNORE,
   });
   const app = path.join(outDir, NAME + '.app');
   notices().installLegal(app, { root, noticesText: legal.text, sourceText: legal.source });
   const v = notices().verifyPackaged(app, legal.entries, root);
-  console.log(`packaged ${app} (${arch}, build ${meta.buildVersion}); legal files in Resources, ${v.shipped} packages in app.asar all listed in the notices`);
+  console.log(`packaged ${app} (${platform}-${arch}, build ${meta.buildVersion}); legal files in Resources, ${v.shipped} packages in app.asar all listed in the notices`);
   return app;
 }
 
@@ -140,6 +148,10 @@ function zipWin(dir) {
     return;
   }
   if (process.platform !== 'darwin') throw new Error('the macOS build and --release need macOS; on Windows use --win');
+  if (process.argv.includes('--mas')) {
+    process.exitCode = await storeMac().run({ appName: NAME, fileBase: FILE_BASE, root, pkg, packageApp });
+    return;
+  }
   if (process.argv.includes('--release')) {
     process.exitCode = await release().run({
       appName: NAME, fileBase: FILE_BASE, tag: pkg.name, version: pkg.version, root,

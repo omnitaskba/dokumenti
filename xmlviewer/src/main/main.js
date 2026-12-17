@@ -8,6 +8,7 @@ const path = require('path');
 const i18n = require('../i18n');
 const settings = require('./settings');
 const recent = require('./recent');
+const bookmarks = require('./bookmarks');
 const platform = require('./platform');
 const openFile = require('./open-file');
 const { menuTemplate } = require('./menu');
@@ -20,6 +21,11 @@ app.setName('XML Prikaz');
 if (process.platform === 'win32' && !require('./generated/update-core').isStoreCopy()) app.setAppUserModelId(pkg.bundleId);
 
 const OPENABLE = ['xml']; // the Open dialog's filter; any file can still be opened ("All Files", drag and drop, Open With)
+// A Mac App Store copy: Electron's MAS build (process.mas), running in the App Sandbox. It may read a file outside its
+// container only once the user picked, dropped or opened it; Open Recent keeps security-scoped bookmarks for after a
+// restart (bookmarks.js). Everything else behaves as in the direct-download app; the shared updater is off
+// (update-core.js isStoreCopy).
+const MAS = process.mas === true;
 const STORE_SHOTS = process.argv.includes('--store-shots'); // the Microsoft Store screenshots (src/main/store-shots.js)
 const SMOKE = process.argv.includes('--smoke-test') || STORE_SHOTS;
 const TEST_MODE = SMOKE;
@@ -73,7 +79,8 @@ function argvFiles(argv, cwd = process.cwd()) {
 }
 
 // ------------------------------------------------------------------ single instance
-if (!SMOKE) {
+// (not in a Mac App Store copy: LaunchServices keeps one instance there, see platform.useSingleInstanceLock)
+if (!SMOKE && platform.useSingleInstanceLock({ mas: MAS })) {
   if (!app.requestSingleInstanceLock()) { secondary = true; app.exit(0); }
 }
 app.on('second-instance', (_e, argv, cwd) => {
@@ -166,7 +173,9 @@ async function openFilesNow(files) {
 // THE way a file is opened, for every route (File ▸ Open, command line, second launch, macOS open-file / Dock, drag and
 // drop, Open Recent): readXml (open-file.js). A file that cannot be read shows the friendly message with its name only,
 // opens no window and leaves Open Recent. Whether it is XML the page decides (and shows the reason and line).
-async function openPath(file, { smokeDialog = null } = {}) {
+// bookmark: the Open dialog's security-scoped bookmark for this file (Mac App Store copies only; kept for Open Recent).
+// In a Mac App Store copy a file with a stored bookmark is read inside start/stop access (bookmarks.withAccess).
+async function openPath(file, { smokeDialog = null, bookmark = null } = {}) {
   file = path.resolve(file);
   for (const d of docs.values()) {
     if (d.filePath === file && !d.win.isDestroyed()) { reveal(d.win); return d; }
@@ -174,7 +183,9 @@ async function openPath(file, { smokeDialog = null } = {}) {
   const t0 = Date.now();
   let bytes;
   try {
-    bytes = openFile.readXml(file);
+    bytes = MAS
+      ? bookmarks.withAccess(settings.load().bookmarks, file, () => openFile.readXml(file), bm => app.startAccessingSecurityScopedResource(bm))
+      : openFile.readXml(file);
     support.fileEvent({ action: 'open', format: file, ok: true, size: bytes.length });
   } catch (e) {
     support.fileEvent({ action: 'open', format: file, ok: false, error: e, size: 0 });
@@ -185,7 +196,7 @@ async function openPath(file, { smokeDialog = null } = {}) {
     if (smokeDialog) smokeDialog(box); else if (!TEST_MODE) await dialog.showMessageBox(box);
     return null;
   }
-  noteRecent(file);
+  noteRecent(file, bookmark);
   console.log('[xmlviewer] opened', file);
   const reuse = replaceable();
   const doc = createWindow(file, bytes);
@@ -198,8 +209,9 @@ async function openDialog(win) {
   const r = await dialog.showOpenDialog(win || undefined, {
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: t('filter.xml'), extensions: OPENABLE }, { name: t('filter.all'), extensions: ['*'] }],
+    securityScopedBookmarks: MAS, // Mac App Store copies: one bookmark per path, for Open Recent after a restart
   });
-  if (!r.canceled) for (const f of r.filePaths) await openPath(f);
+  if (!r.canceled) for (const [i, f] of r.filePaths.entries()) await openPath(f, { bookmark: (r.bookmarks || [])[i] || null });
 }
 
 function docWindow() {
@@ -214,11 +226,20 @@ function focusedDoc() {
 
 // ------------------------------------------------------------------ open recent
 
-function noteRecent(file) {
+// A Mac App Store copy lists only files it can open again after a restart: those with a bookmark from the Open dialog
+// (now or earlier). A file that came by double-click, drag and drop or open-file still goes on the system's recent list
+// (app.addRecentDocument: the Dock menu, which keeps its own bookmarks).
+function noteRecent(file, bookmark = null) {
   if (TEST_MODE && !process.env.XMLVIEWER_TEST_RECENT) return;
-  const next = recent.addRecent(settings.load().recent, file, { tmpDirs: [os.tmpdir(), app.getPath('temp')] });
-  if (JSON.stringify(next) === JSON.stringify(settings.load().recent)) return;
-  settings.update({ recent: next });
+  const s = settings.load();
+  if (MAS && !bookmarks.isBookmark(bookmark) && !bookmarks.isBookmark(s.bookmarks[path.resolve(file)])) {
+    if (!TEST_MODE) app.addRecentDocument(file);
+    return;
+  }
+  const next = recent.addRecent(s.recent, file, { tmpDirs: [os.tmpdir(), app.getPath('temp')] });
+  const marks = MAS ? bookmarks.remember(s.bookmarks, path.resolve(file), bookmark, next) : s.bookmarks;
+  if (JSON.stringify(next) === JSON.stringify(s.recent) && JSON.stringify(marks) === JSON.stringify(s.bookmarks)) return;
+  settings.update({ recent: next, bookmarks: marks }); // settings-schema.js drops bookmarks of files no longer listed
   if (!TEST_MODE) app.addRecentDocument(file);
   buildMenu();
 }
@@ -239,7 +260,10 @@ function clearRecent() {
 }
 
 function recentSubmenu() {
-  const list = recent.existingRecent(settings.load().recent, f => fs.existsSync(f));
+  // a Mac App Store copy cannot even look at a file outside its container without the bookmark's access: an entry with
+  // a bookmark is listed, and opening it reports a file that has gone (openPath)
+  const s = settings.load();
+  const list = recent.existingRecent(s.recent, MAS ? f => bookmarks.isBookmark(s.bookmarks[f]) : f => fs.existsSync(f));
   const names = list.map(f => path.basename(f));
   const items = list.map((f, i) => ({
     label: names.filter(n => n === names[i]).length > 1 ? `${names[i]} — ${path.basename(path.dirname(f))}` : names[i],
@@ -316,9 +340,15 @@ function applySettings(patch) {
   updater.refresh();
   for (const d of docs.values()) {
     updateTitle(d);
-    if (!d.win.isDestroyed()) d.win.webContents.send('settings:changed', s);
+    if (!d.win.isDestroyed()) d.win.webContents.send('settings:changed', forPage(s));
   }
   return s;
+}
+
+// What a page sees of the settings: everything but the security-scoped bookmarks (main.js alone uses those)
+function forPage(s) {
+  const { bookmarks: _b, ...rest } = s || {};
+  return rest;
 }
 
 // ------------------------------------------------------------------ IPC
@@ -383,8 +413,9 @@ function registerIpc() {
     if (TEST_MODE) { console.error('[xmlviewer] alert:', message, detail || ''); return null; }
     return dialog.showMessageBox(doc.win, { type: 'warning', message, detail });
   });
-  ipcMain.handle('settings:get', () => settings.load());
-  ipcMain.handle('settings:set', (_e, patch) => applySettings(patch));
+  ipcMain.handle('settings:get', () => forPage(settings.load()));
+  // the page may change its own settings, never the bookmarks
+  ipcMain.handle('settings:set', (_e, patch) => { const { bookmarks: _b, ...rest } = patch || {}; return forPage(applySettings(rest)); });
 }
 
 // Fully offline in the windows: nothing may leave the machine from a page (the shared support and update modules use
