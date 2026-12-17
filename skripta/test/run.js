@@ -1919,7 +1919,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.deepStrictEqual((main.match(/readFileSync\([^)]*\)/g) || []).sort(), ["readFileSync(path.join(__dirname, '..', 'renderer', 'generated', 'tokens.css')", "readFileSync(resultPath, 'utf8')"].sort(), 'no other file reads in main.js');
     assert.ok(!/fdxLib|fdx\.parse/.test(main));
     assert.match(read('src/main/preload.js'), /openDropped: \(files\) => ipcRenderer\.invoke\('file:open-dropped'/);
-    assert.match(read('src/renderer/src/app.js'), /if \(window\.skripta\.openDropped\) window\.skripta\.openDropped\(e\.dataTransfer\.files\);/);
+    assert.match(read('src/renderer/src/app.js'), /if \(window\.skripta\.openDropped\) window\.skripta\.openDropped\(\[\.\.\.e\.dataTransfer\.files\]\);/);
     // refused: no window, no Open Recent entry (noteRecent comes after the check), friendly message
     assert.match(main, /return null;\n  \}\n  noteRecent\(file\);/);
   });

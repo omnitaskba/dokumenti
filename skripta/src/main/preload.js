@@ -9,7 +9,8 @@ contextBridge.exposeInMainWorld('skripta', {
   // (answered by the shared updater, update-main.js 'update:in-app'; the decision is update-core.js isStoreCopy)
   updatesInApp: ipcRenderer.sendSync('update:in-app'),
   invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),
-  // files dropped onto the window: their paths, opened by main (openPath -> open-file.js, like every other route)
+  // files dropped onto the window (an Array of File objects, app.js): their paths, opened by main (openPath -> open-file.js,
+  // like every other route)
   openDropped: (files) => ipcRenderer.invoke('file:open-dropped', [...files].map(f => { try { return webUtils.getPathForFile(f); } catch (e) { return ''; } }).filter(Boolean)),
   on: (channel, fn) => {
     if (!EVENTS.has(channel)) throw new Error('Unknown event ' + channel);

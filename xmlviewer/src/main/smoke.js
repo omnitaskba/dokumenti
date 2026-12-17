@@ -9,8 +9,8 @@
 //  3. the status-bar path, Copy (the Edit menu's copy) of a value and of XML, ⌥⌘C path, the context menu's
 //     Copy XML / Expand / Collapse Children (menu stubbed), the disclosure triangle, arrow keys, the column divider;
 //  4. the sample (no attributes) with search active: light and dark screenshots; Bosnian and back; the malformed file shows its
-//     reason and line; a missing file is refused; About, the report form and the updater (shared smoke checks against
-//     local stubs only).
+//     reason and line; a missing file is refused; a file dropped on the window (DevTools protocol drag events) opens;
+//     About, the report form and the updater (shared smoke checks against local stubs only).
 // Prints `SMOKE DATA {json}` (timings) and one `SMOKE OK: …` / `SMOKE FAIL: …` line, then exits.
 const { app, Menu, clipboard, ClipboardItem, nativeTheme } = require('electron');
 const fs = require('fs');
@@ -101,6 +101,26 @@ async function wheelCheck(wc, label) {
   out.rebuiltTotal = s1.rebuilt - s0.rebuilt;
   out.windowRows = await js('window.__xv.domRowCount()');
   return out;
+}
+
+// A real drop of files from outside onto the window: the DevTools protocol's drag events (dragEnter, dragOver, drop)
+// go into this page only, never to the OS; the page gets a DataTransfer with real File objects, as from Finder / Explorer.
+// Returns the page's console errors meanwhile.
+async function dropFiles(wc, files) {
+  const errors = [];
+  const onConsole = (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); };
+  wc.on('console-message', onConsole);
+  wc.debugger.attach('1.3');
+  try {
+    const [x, y] = await wc.executeJavaScript('[Math.round(innerWidth / 2), Math.round(innerHeight / 2)]');
+    const data = { items: [], files, dragOperationsMask: 1 }; // 1: copy
+    for (const type of ['dragEnter', 'dragOver', 'drop']) await wc.debugger.sendCommand('Input.dispatchDragEvent', { type, x, y, data });
+    await wait(300);
+  } finally {
+    wc.debugger.detach();
+    wc.off('console-message', onConsole);
+  }
+  return errors;
 }
 
 const twoFrames = wc => wc.executeJavaScript('new Promise(r => { const t = setTimeout(() => r(false), 2000); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); })); })');
@@ -526,6 +546,20 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       const boxes = [];
       const missing = await openPath(path.join(path.dirname(badFile), 'does-not-exist.xml'), { smokeDialog: b => boxes.push(b) });
       check('missing file: refused with a message, no window', missing === null && boxes.length === 1 && /no longer exists/.test(boxes[0].detail), boxes);
+    });
+
+    await step('drag and drop onto the window', async () => {
+      const dropped = path.join(path.dirname(badFile), 'dropped.xml');
+      fs.writeFileSync(dropped, '<?xml version="1.0"?>\n<dropped>\n  <item>one</item>\n  <item>two</item>\n</dropped>\n');
+      const real = fs.realpathSync(dropped);
+      const errors = await dropFiles(wc, [dropped]);
+      const find = () => [...docs.values()].find(d => d.filePath && !d.win.isDestroyed() && fs.realpathSync(d.filePath) === real);
+      const end = Date.now() + 5000;
+      let ddoc = find();
+      while (!ddoc && Date.now() < end) { await wait(50); ddoc = find(); }
+      const dr = ddoc ? await Promise.race([ddoc.ready, wait(10000).then(() => null)]) : null;
+      check('drag and drop: a file dropped on the window opens in a window of its own, no page error', !!(dr && dr.nodes > 0) && errors.length === 0, { report: dr, errors });
+      if (ddoc) ddoc.win.close();
     });
 
     await step('About, report form, updater (shared)', async () => {

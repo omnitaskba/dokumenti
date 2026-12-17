@@ -7,7 +7,7 @@
 //  2. type a short scene with real key events, checking the Tab/Enter flow and the autocomplete popup;
 //  3. dual dialogue (⌘D) side by side; navigator scene move + undo; find; statistics; rename character;
 //  4. Save As to <out>.fountain, Export as PDF to <out>.pdf, Save As <out>.fdx, then open that .fdx again;
-//  5. Bosnian UI and back; About; AI "Suggest summary" against a local mock service; the close prompt (dialog stubbed).
+//  5. Bosnian UI and back; refused files; a file dropped on the window (DevTools protocol drag events) opens; About; AI "Suggest summary" against a local mock service; the close prompt (dialog stubbed).
 // Prints one `SMOKE OK: …` / `SMOKE FAIL: …` line (plus `SMOKE DATA {json}` for test/smoke.js) and exits.
 const { app, Menu } = require('electron');
 const fs = require('fs');
@@ -601,6 +601,9 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const openErr = await openRefusedCheck({ openPath, docs, js, dir: path.dirname(out) });
     if (!openErr.ok) return fail('refused files: ' + openErr.report);
     notes.openErr = openErr.report;
+    const dropOpen = await dropOpenCheck({ wc, docs, dir: path.dirname(out) });
+    if (!dropOpen.ok) return fail('drag and drop: ' + dropOpen.report);
+    notes.dropOpen = dropOpen.report;
     const undoFocus = await undoFocusCheck({ wc, js });
     if (!undoFocus.ok) return fail('undo outside the editor: ' + undoFocus.report);
     notes.undoFocus = undoFocus.report;
@@ -617,7 +620,7 @@ async function runSmoke({ files, openPath, docs, createWindow, applySettings, ab
     const ok = errors.length === 0 && doc.blocked.length === 0;
     finish(ok, `opened ${path.basename(input)} in ${notes.readyMs} ms, ${pag.pageCount} pages (sheets ${shapes.heights.join('/')} px); typed a scene (${notes.flow.length} flow checks, autocomplete ${notes.replyPopup.join('>')}); ` +
       `dual side by side; scene move + undo; find ${finds.join('/')}; statistics ${st.pages} pages ${st.scenes} scenes ${st.words} words; rename ${renamed}; saved ${out}; PDF ${doc.lastPrint.pages} sheets; ` +
-      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; desk: ${notes.desk}; help: ${notes.help}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; AI summaries (${notes.ai}); bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
+      `FDX round trip ${notes.fdx.blocks} elements; support: ${notes.support}; update: ${notes.update}; toolbar: ${notes.toolbar}; dialogs: ${notes.fit}; desk: ${notes.desk}; help: ${notes.help}; treatment view (card added, typed, reordered, undone), summaries hidden in the script and edited in the Scenes panel, Export treatment button, treatment PDF ${notes.treatmentPdf.pages} sheets; AI summaries (${notes.ai}); bs/en UI; A4 ${a4.pag.pageCount} pages; about ok; close prompt ok; ${notes.untitled}; ${notes.undoFocus}; ${notes.openErr}; ${notes.dropOpen}; blocked network ${doc.blocked.length}; renderer errors ${errors.length}` + (errors.length ? ' ' + JSON.stringify(errors) : ''));
   } catch (e) {
     finish(false, 'exception: ' + (e && e.stack || e) + '; errors: ' + JSON.stringify(errors));
   }
@@ -1370,6 +1373,45 @@ async function openRefusedCheck({ openPath, docs, js, dir }) {
     dialog.showOpenDialog = origOpen;
   }
   return { ok: !fails.length, report: 'refused files (truncated, binary, html, 0 bytes) via command line and File ▸ Open: ' + shown + (fails.length ? ' -> FAIL ' + fails.join('; ') : '') };
+}
+
+// A real drop of a file from outside onto the window: the DevTools protocol's drag events (dragEnter, dragOver, drop)
+// go into this page only, never to the OS; the page gets a DataTransfer with real File objects, as from Finder /
+// Explorer. The file must open in a window of its own (renderer drop handler -> preload openDropped -> main openPath).
+async function dropOpenCheck({ wc, docs, dir }) {
+  const fails = [];
+  const errors = [];
+  const onConsole = (e) => { if (e.level === 'error' || e.level === 3) errors.push(e.message); };
+  const f = path.join(fs.mkdtempSync(path.join(dir, 'dropped-')), 'dropped.fountain');
+  fs.writeFileSync(f, 'INT. DROPPED ROOM - DAY\n\nA file dropped on the window.\n');
+  const real = fs.realpathSync(f);
+  wc.on('console-message', onConsole);
+  try {
+    wc.debugger.attach('1.3');
+    try {
+      const [x, y] = await wc.executeJavaScript('[Math.round(innerWidth / 2), Math.round(innerHeight / 2)]');
+      const data = { items: [], files: [f], dragOperationsMask: 1 }; // 1: copy
+      for (const type of ['dragEnter', 'dragOver', 'drop']) await wc.debugger.sendCommand('Input.dispatchDragEvent', { type, x, y, data });
+    } finally { wc.debugger.detach(); }
+    const find = () => [...docs.values()].find(d => d.filePath && !d.win.isDestroyed() && fs.realpathSync(d.filePath) === real);
+    let d = null;
+    for (let i = 0; i < 50 && !d; i++) { await wait(100); d = find(); }
+    if (!d) fails.push('no window opened for the dropped file');
+    else {
+      await Promise.race([d.ready, wait(15000)]);
+      let scenes = 0;
+      for (let i = 0; i < 50 && !scenes; i++) { await wait(100); scenes = await d.win.webContents.executeJavaScript("window.__skripta && window.__skripta.isReady() ? window.__skripta.blocks().filter(b => b.type === 'scene').length : 0"); }
+      if (scenes !== 1) fails.push(`the dropped file opened with ${scenes} scenes`);
+      d.forceClose = true; d.win.close();
+      await wait(300);
+    }
+  } catch (e) {
+    fails.push('exception ' + (e && e.message));
+  } finally {
+    wc.off('console-message', onConsole);
+  }
+  if (errors.length) fails.push('page errors ' + JSON.stringify(errors));
+  return { ok: !fails.length, report: 'a dropped .fountain opened in its own window' + (fails.length ? ' -> FAIL ' + fails.join('; ') : '') };
 }
 
 // AI "Suggest summary" end to end against a local mock of the AI service (DOKUMENTI_AI_URL; never the real one):

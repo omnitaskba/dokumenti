@@ -707,7 +707,8 @@ window.addEventListener('drop', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
   e.stopPropagation();
-  if (api.openDropped) api.openDropped(e.dataTransfer.files);
+  // an Array of the File objects: a FileList reaches the preload (contextBridge) as a plain, non-iterable copy
+  if (api.openDropped) api.openDropped([...e.dataTransfer.files]);
 }, true);
 
 // ------------------------------------------------------------------ settings

@@ -1571,7 +1571,8 @@ window.addEventListener('drop', (e) => {
   if (!hasFiles(e)) return;
   e.preventDefault();
   e.stopPropagation();
-  if (window.skripta.openDropped) window.skripta.openDropped(e.dataTransfer.files);
+  // an Array of the File objects: a FileList reaches the preload (contextBridge) as a plain, non-iterable copy
+  if (window.skripta.openDropped) window.skripta.openDropped([...e.dataTransfer.files]);
 }, true);
 
 api.on('menu', (cmd) => { Promise.resolve(command(cmd)).catch(e => console.error('[skripta] menu command failed: ' + describe(e))); });
