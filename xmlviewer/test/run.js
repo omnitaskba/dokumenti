@@ -630,6 +630,16 @@ const throwsXml = (src, reason, line, column) => {
     assert.deepStrictEqual(sm.infoPlist({ teamId: 'TEAM123456' }), { ElectronTeamID: 'TEAM123456', ITSAppUsesNonExemptEncryption: false });
     assert.strictEqual(sm.pkgName('XMLPrikaz', '1.0.0', 'universal'), 'XMLPrikaz-1.0.0-mas.pkg');
     assert.strictEqual(sm.pkgName('XMLPrikaz', '1.0.0', 'arm64'), 'XMLPrikaz-1.0.0-mas-arm64.pkg');
+    // files only their owner can read are refused by App Store Connect (90255): the build finds them
+    {
+      const fsx = require('fs'), osx = require('os'), px = require('path');
+      const d = fsx.mkdtempSync(px.join(osx.tmpdir(), 'mas-perm-'));
+      fsx.mkdirSync(px.join(d, 'Contents'));
+      fsx.writeFileSync(px.join(d, 'Contents', 'ok'), 'x'); fsx.chmodSync(px.join(d, 'Contents', 'ok'), 0o644);
+      fsx.writeFileSync(px.join(d, 'Contents', 'embedded.provisionprofile'), 'x'); fsx.chmodSync(px.join(d, 'Contents', 'embedded.provisionprofile'), 0o600);
+      assert.deepStrictEqual(sm.ownerOnlyFiles(d).map(f => px.relative(d, f)), [px.join('Contents', 'embedded.provisionprofile')]);
+      fsx.rmSync(d, { recursive: true, force: true });
+    }
     // modes and inputs
     assert.deepStrictEqual(sm.options({ argv: ['--mas'], env: {} }), { mode: 'store', arch: 'universal', dryRun: false, teamId: '22FX9VSZ3M', profile: null, appIdentity: '', installerIdentity: '' });
     assert.strictEqual(sm.options({ argv: ['--mas', '--profile', '/p/x.provisionprofile'], env: { DOKUMENTI_MAS_PROFILE: '/env.provisionprofile' } }).profile, '/p/x.provisionprofile');

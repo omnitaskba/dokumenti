@@ -191,6 +191,22 @@ function infoPlist({ teamId }) {
   };
 }
 
+/** Files and folders under `dir` that are not readable by others (directories also need search), symlinks skipped. */
+function ownerOnlyFiles(dir) {
+  const out = [];
+  const walk = d => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isSymbolicLink()) continue;
+      const mode = fs.statSync(f).mode;
+      if (!(mode & 0o004) || (e.isDirectory() && !(mode & 0o001))) out.push(f);
+      if (e.isDirectory()) walk(f);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
 const pkgName = (fileBase, version, arch) => `${fileBase}-${version}-mas${arch === 'universal' ? '' : '-' + arch}.pkg`;
 
 // ---------------------------------------------------------------- run
@@ -305,6 +321,14 @@ async function run({ appName, fileBase = appName, root, pkg, packageApp, argv = 
     fs.mkdirSync(masDir, { recursive: true });
     const appEnt = path.join(masDir, 'entitlements.app.plist');
     fs.writeFileSync(appEnt, plist.build(ent));
+    // the profile is embedded by copying, which keeps its mode: a downloaded profile kept 0600 would land in the app
+    // readable only by its owner, and App Store Connect rejects such a package (90255, files only root can read)
+    let profileFile = pf.profile ? pf.profile.file : undefined;
+    if (profileFile) {
+      profileFile = path.join(masDir, 'embedded.provisionprofile');
+      fs.copyFileSync(pf.profile.file, profileFile);
+      fs.chmodSync(profileFile, 0o644);
+    }
 
     // 4. sign: inherit entitlements for everything inside, the app's own for the bundle
     const { sign, flat } = await loadOsxSign(root);
@@ -315,7 +339,7 @@ async function run({ appName, fileBase = appName, root, pkg, packageApp, argv = 
       platform: 'mas',
       type: opts.mode === 'store' ? 'distribution' : 'development',
       identity: pf.identity.hash,
-      provisioningProfile: pf.profile ? pf.profile.file : undefined,
+      provisioningProfile: profileFile,
       preEmbedProvisioningProfile: !!pf.profile,
       preAutoEntitlements: false, // entitlements and ElectronTeamID are set above, explicitly
       optionsForFile: file => ({
@@ -339,6 +363,8 @@ async function run({ appName, fileBase = appName, root, pkg, packageApp, argv = 
     }
     const embedded = path.join(app, 'Contents', 'embedded.provisionprofile');
     if (pf.profile && !fs.existsSync(embedded)) fail('the provisioning profile was not embedded');
+    const unreadable = ownerOnlyFiles(app);
+    if (unreadable.length) fail(`files in the app that other users cannot read (App Store Connect rejects them, 90255): ${unreadable.map(f => path.relative(app, f)).join(', ')}`);
     const archs = { arm64: 'arm64', universal: 'arm64 x86_64' }[opts.arch];
     const release = require('./release');
     for (const bin of release.archTargets(app)) {
@@ -372,6 +398,6 @@ async function run({ appName, fileBase = appName, root, pkg, packageApp, argv = 
 }
 
 module.exports = {
-  run, options, parseIdentities, pickIdentity, profileInfo, profileProblems, appEntitlements, infoPlist, pkgName, preflight,
+  run, options, parseIdentities, pickIdentity, profileInfo, profileProblems, appEntitlements, infoPlist, pkgName, preflight, ownerOnlyFiles,
   provisioningUdid, PROFILE_DIRS, ROLES, DEFAULT_TEAM_ID, MasError,
 };
