@@ -541,12 +541,12 @@ it. The API works on an app only after its first submission was made in Partner 
 
 ## Mac App Store (pilot: XML Prikaz)
 
-XML Prikaz (submitted), Tabele and Slova (builds ready; their store identifiers do not exist yet) have a Mac App Store
-build (`npm run store:mac` in `xmlviewer/`, `tabele/`, `tekst/`); Skripta follows once the open points for it (end of
-this section) are done. The build is `scripts/build.js --mas`, which uses the shared `../dokumenti-ui/scripts/store-mac.js`
+XML Prikaz (submitted), Tabele, Slova and Skripta (builds ready; their store identifiers do not exist yet) have a Mac
+App Store build (`npm run store:mac` in `xmlviewer/`, `tabele/`, `tekst/`, `skripta/`). The build is `scripts/build.js --mas`, which uses the shared `../dokumenti-ui/scripts/store-mac.js`
 (app-agnostic: name, file base, package.json `bundleId` and version come from the app). Examples below use XML Prikaz;
 for Tabele read `Tabele` / `app.omnitask.Tabele` (`dist/Tabele-mas-universal/Tabele.app`, `dist/Tabele-<version>-mas.pkg`),
-for Slova `Slova` / `app.omnitask.Tekst` (`dist/Slova-mas-universal/Slova.app`, `dist/Slova-<version>-mas.pkg`).
+for Slova `Slova` / `app.omnitask.Tekst` (`dist/Slova-mas-universal/Slova.app`, `dist/Slova-<version>-mas.pkg`),
+for Skripta `Skripta` / `app.omnitask.Skripta` (`dist/Skripta-mas-universal/Skripta.app`, `dist/Skripta-<version>-mas.pkg`).
 Nothing in it uploads, notarises or contacts Apple; the direct download release (`npm run release`) is unchanged.
 
 ### What it builds
@@ -601,6 +601,13 @@ Prikaz), a "Mac App Store Connect" profile for it with the Apple Distribution ce
 `DOKUMENTI_MAS_PROFILE=~/.appstoreconnect/profiles/Slova_MAS.provisionprofile`), and the app record named Slova
 (suggested SKU `slova-mac`). `npm run store:mac -- --dry-run` in `tekst/` on 2026-12-18: both certificates found, only
 the profile missing.
+
+**Skripta (not created yet):** App ID `app.omnitask.Skripta` (explicit, macOS; capabilities as for XML Prikaz), a
+"Mac App Store Connect" profile for it with the Apple Distribution certificate (pass it as
+`DOKUMENTI_MAS_PROFILE=~/.appstoreconnect/profiles/Skripta_MAS.provisionprofile`), and the app record (suggested SKU
+`skripta-mac`). `npm run store:mac -- --dry-run` in `skripta/` on 2026-12-18: both certificates found, only the profile
+missing. App Privacy in App Store Connect: Skripta's AI summaries send user content (scene text, a script sample) to a
+third party (Anthropic) when the user turns them on; answer the questionnaire accordingly.
 
 Optional, for a sandbox test with the store's full entitlements: a **macOS App Development** provisioning profile for
 `app.omnitask.XMLPrikaz` that lists this Mac (System Information → Hardware → Provisioning UDID), passed as
@@ -660,6 +667,16 @@ access released with the window. No `deny` lines for Slova in the log. **Not tes
 Open / Save dialogs (bookmarks, Open Recent after a restart, Save As, Save of an untitled or converted document),
 Insert ▸ Image's file chooser and Print with the system dialog — by hand before the first submission.
 
+Skripta, tested on 2026-12-18 (macOS 27.0.1, Electron 45.5.0, no profile): built, signed and verified (4 helpers with
+sandbox + inherit), then its Mac App Store smoke run once, the same way: `open -n -g -W --stdout <log> -a
+dist/Skripta-mas-arm64/Skripta.app <dir>/skripta-smoke-mas.fountain --args --smoke-test` (a copy of `sample.fountain`).
+Result `SMOKE OK`: sandboxed (container `app.omnitask.Skripta`), no lock and no save-all, updater off, About's install
+source, no AI request possible from a test run, the file's folder refused a new file (EPERM), Save in place wrote the
+edit (read back, same inode), Export as PDF, access released with the window. The log showed no `deny` lines for Skripta
+(nor any other line about it). **Not tested** for Skripta: the Open / Save dialogs (bookmarks, Open Recent after a
+restart, Save As, Print), a file dropped on the window (does the drop's grant allow writing? if not, Save falls back to
+the Save dialog), and a real AI request from the sandboxed copy (network.client) — do them before the first submission.
+
 Before each submission, by hand in the sandbox test copy: File ▸ Open (through the dialog), check the file shows,
 quit, start again, File ▸ Open Recent opens the same file. This passed on 2026-12-17. **Not tested**: drag and drop
 onto the window, opening from the Finder, sending diagnostics from the sandboxed copy, and anything with a development
@@ -704,6 +721,23 @@ started on this Mac.
   temporary folder and converted there by `/usr/bin/textutil`; the author name is `/usr/bin/id -F`, else the account
   name. No drop target on the window (as in every copy); Insert ▸ Image uses Chromium's file chooser (the system grants
   the picked file).
+
+- Skripta (`src/main/main.js` `MAS`, the same shared `mas-files.js`): as Tabele, with:
+  - **Save and Export as PDF write in place** (`write-file.js` `writeInPlace` via `writerFor({ mas })`, instead of
+    `.name.skripta-<pid>.tmp` + rename); a write refused for lack of access (EPERM / EACCES, e.g. a file dropped on the
+    window if the drop granted reading only) asks once with the Save dialog.
+  - Bookmarks in the Open and Save dialogs (not in Export as PDF), access held per window and released when it closes and
+    at quit, Open Recent by bookmarks (`recentVisible`; settings `bookmarks` pruned with the list, hidden from pages and
+    refused from `settings:set`); a file from the Finder, the Dock or a drop on the window gets no bookmark.
+  - No lock, no `--save-all-and-quit`; save-all (`save-target.js` `mas`) saves only in place and reports untitled and
+    unkept Final Draft scripts; the Save / Export dialogs of an untitled script get only the file name.
+  - Skripta's own code starts no child process and makes no `shell.*` call; no autosave, recovery or backup files. The
+    shared code's `shell.openExternal` (report form links, allow-listed) opens URLs, which the sandbox allows; the
+    updater's `codesign` check never runs with the updater off. Print with `print`.
+  - **AI (guideline 5.1.2)**: summaries are off by default; the first suggest command asks first (Enable / Cancel), and
+    the dialog and the Settings hint name what is sent (the scene's heading and text and a short sample of the script's
+    action and dialogue), to whom (the Dokumenti AI service) and the third-party AI (Anthropic's Claude), and that the
+    scene text and the sample are not stored. Same wording in every copy (en + bs).
 - Settings, the diagnostics queue and temporary files are inside the container (`app.getPath` already points there).
 
 ### Submitting
@@ -741,18 +775,16 @@ Done this way for XML Prikaz 1.0.0 (build 202612170949), submitted on 2026-12-17
       Apple's terms; any outside contribution needs the contributor's agreement first. Business decision, not a build
       step.
 
-### Open points for Skripta
+### Further apps
 
-Tabele and Slova are done (above); follow them. Each app needs `build/entitlements.mas.plist` (Tabele's, with the app's comment;
+Tabele, Slova and Skripta are done (above); a further app follows them. Each app needs `build/entitlements.mas.plist` (Tabele's, with the app's comment;
 `print` only if it prints) and `build/entitlements.mas.inherit.plist` (unchanged), a `--mas` branch in
 `scripts/build.js` (`packageApp({ arch, publicRelease, platform, extendInfo })`, `storeMac().run({ appName, fileBase,
 root, pkg, packageApp })`, entitlements files kept out of the app), `store:mac` / `store:mac:sandbox-test` in
 package.json, `mas/mas-files.js` in its `scripts/sync-ui.js` MAIN_FILES, and in `src/main/main.js` the Tabele items:
 in-place saving, bookmarks in Open and Save, access held per window, Open Recent by bookmarks (settings `bookmarks`,
 hidden from pages), no lock / no save-all-and-quit, no dialog-less save of untitled documents, no default save folder in
-the container. Their own points:
+the container, and:
 
-- **Saving** writes a temporary file next to the target and renames it (`.name.skripta-<pid>.tmp`): in a MAS copy write
-  the finished bytes in place, as Tabele's `Book.save` `inPlace` and Slova's `writeDocx` `inPlace`.
-- Skripta: the AI features send text to `dokumenti-ai.dokumenti-ai.workers.dev`; App Review (guideline 5.1.2) wants the
-  user told, and asked, before personal data goes to a third-party AI service. Check the existing notice against it.
+- **Saving** in place in a MAS copy: the finished bytes over the target, as Tabele's `Book.save` `inPlace`, Slova's
+  `writeDocx` `inPlace` and Skripta's `write-file.js` `writeInPlace` (no temporary file next to it).
