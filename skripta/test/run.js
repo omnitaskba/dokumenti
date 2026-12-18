@@ -759,6 +759,14 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Anthropic/);
     assert.match(i18n.DICTIONARIES.en['ai.consent.body'], /Your scene text is not stored/);
     assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Tekst scene se ne čuva\./);
+    // App Review 5.1.2: before the first send, all of what goes out (heading, text, the script sample), to whom (the
+    // Dokumenti AI service) and the third-party AI (Anthropic's Claude); the Settings hint says the same
+    for (const k of ['ai.consent.body', 'ai.settings.hint']) {
+      assert.match(i18n.DICTIONARIES.en[k], /heading and text[\s\S]*short sample of the script's action and dialogue[\s\S]*Dokumenti AI service[\s\S]*Anthropic's Claude/, 'en ' + k);
+      assert.match(i18n.DICTIONARIES.bs[k], /zaglavljem i kratak uzorak radnje i dijaloga[\s\S]*Dokumenti AI servisu[\s\S]*Claude kompanije Anthropic/, 'bs ' + k);
+      assert.ok(!/only that scene|samo tekst/.test(i18n.DICTIONARIES.en[k] + i18n.DICTIONARIES.bs[k]), k);
+    }
+    // only the scene text is not stored (the service keeps scrambled identifiers for the daily limit): no broader claim
     // only the scene text is not stored (the service keeps scrambled identifiers for the daily limit): no broader claim
     for (const k of ['ai.consent.body', 'ai.settings.hint']) {
       assert.match(i18n.DICTIONARIES.en[k], /our scene text is not stored/, k);
