@@ -87,10 +87,73 @@ test('privacy says the website is served through Cloudflare, which sees visitors
   } finally { await s.close(); }
 });
 
+test('terms render in both languages with licence, warranty, services, law and contact', async () => {
+  const s = await start();
+  try {
+    const enRes = await s.req('/terms');
+    assert.equal(enRes.status, 200);
+    assert.equal(enRes.headers.get('content-language'), 'en');
+    const en = await enRes.text();
+    assert.match(en, /<html lang="en">/);
+    assert.match(en, /<h1>Terms of use<\/h1>/);
+    assert.match(en, /Last updated: 18 December 2026/);
+    assert.match(en, /GPL-3\.0-only/);
+    assert.match(en, /AGPL-3\.0-only/);
+    assert.match(en, /Nothing in these terms restricts any right the licence gives you\. Where these terms and the licence differ about the software, the licence prevails\./);
+    assert.match(en, /provided “as is”, without any warranty, to the extent the law allows/);
+    assert.match(en, /Nothing in these terms limits the rights you have as a consumer under the mandatory law of your country/);
+    assert.match(en, /currently 500 suggestions per install and 1,000 per IP address a day/);
+    assert.match(en, /can be wrong or incomplete/);
+    assert.match(en, /that store’s terms also apply/);
+    assert.match(en, /law of Bosnia and Herzegovina, and the courts in Sarajevo/);
+    assert.match(en, /About ▸ Third-party notices/);
+    assert.match(en, /href="\/privacy"/);
+
+    const bsRes = await s.req('/terms?lang=bs');
+    assert.equal(bsRes.status, 200);
+    const bs = await bsRes.text();
+    assert.match(bs, /<html lang="bs">/);
+    assert.match(bs, /<h1>Uslovi korištenja<\/h1>/);
+    assert.match(bs, /Posljednja izmjena: 18\. 12\. 2026\./);
+    assert.match(bs, /Gdje se ovi uslovi i licenca razlikuju u pogledu softvera, vrijedi licenca\./);
+    assert.match(bs, /„takvi kakvi jesu“, bez ikakve garancije/);
+    assert.match(bs, /obaveznim propisima svoje zemlje/);
+    assert.match(bs, /trenutno 500 prijedloga po instalaciji i 1\.000 po IP adresi dnevno/);
+    assert.match(bs, /pravo Bosne i Hercegovine, a nadležni su sudovi u Sarajevu/);
+    assert.match(bs, /O aplikaciji ▸ Napomene o softveru trećih strana/);
+    assert.match(bs, /href="\/privacy\?lang=bs"/);
+    assert.match(bs, /href="\/terms\?lang=en"/);
+
+    for (const body of [en, bs]) {
+      assert.match(body, /hello@omnitask\.ba/);
+      assert.match(body, /href="https:\/\/github\.com\/omnitaskba\/dokumenti\/blob\/main\/LICENSE"/);
+      assert.match(body, /href="https:\/\/github\.com\/omnitaskba\/dokumenti\/blob\/main\/tekst\/LICENSE"/);
+    }
+    assert.equal((await s.req('/terms', { method: 'POST' })).status, 405);
+  } finally { await s.close(); }
+});
+
+test('terms are linked from the landing page, nav, footer and privacy page', async () => {
+  const s = await start();
+  try {
+    const count = (body, re) => (body.match(re) || []).length;
+    const en = await (await s.req('/')).text();
+    assert.ok(count(en, /href="\/terms">Terms of use</g) >= 2, 'landing: links list, footer');
+    assert.match(en, /<nav class="topnav">.*href="\/terms">Terms</);
+    const bs = await (await s.req('/?lang=bs')).text();
+    assert.ok(count(bs, /href="\/terms\?lang=bs">Uslovi korištenja</g) >= 2);
+    assert.match(bs, /<nav class="topnav">.*href="\/terms\?lang=bs">Uslovi</);
+    const pEn = await (await s.req('/privacy')).text();
+    assert.match(pEn, /See also the <a href="\/terms">Terms of use<\/a>/);
+    const pBs = await (await s.req('/privacy?lang=bs')).text();
+    assert.match(pBs, /Pogledajte i <a href="\/terms\?lang=bs">Uslove korištenja<\/a>/);
+  } finally { await s.close(); }
+});
+
 test('security headers on pages, API and errors; no CORS; no inline script', async () => {
   const s = await start();
   try {
-    for (const [path, init] of [['/', {}], ['/healthz', {}], ['/nope', {}], ['/api/feedback', { method: 'POST', body: '{}' }], ['/admin/login', {}]]) {
+    for (const [path, init] of [['/', {}], ['/terms', {}], ['/healthz', {}], ['/nope', {}], ['/api/feedback', { method: 'POST', body: '{}' }], ['/admin/login', {}]]) {
       const r = await s.req(path, init);
       const csp = r.headers.get('content-security-policy');
       assert.ok(csp.includes("frame-ancestors 'none'"), path);

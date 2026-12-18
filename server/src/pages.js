@@ -1,4 +1,4 @@
-// Public pages: landing (/) and privacy (/privacy), English and Bosnian.
+// Public pages: landing (/), privacy (/privacy) and terms (/terms), English and Bosnian.
 
 import { html, page } from './html.js';
 import { sendHtml } from './http.js';
@@ -37,7 +37,7 @@ export function pickLang(url, req) {
 const T = {
   en: {
     switchTo: 'Bosanski', switchLang: 'bs',
-    privacy: 'Privacy', home: 'Dokumenti',
+    privacy: 'Privacy', terms: 'Terms of use', termsShort: 'Terms', home: 'Dokumenti',
     lead: 'Free desktop apps for everyday office files, by OMNITASK d.o.o. Sarajevo. In English and Bosnian, open source.',
     tabele: 'Opens, edits and saves Excel spreadsheets (.xlsx). Imports .xls, .csv and .tsv.',
     tekst: 'Opens, edits and saves Word documents (.docx). Imports .doc.',
@@ -60,7 +60,7 @@ const T = {
   },
   bs: {
     switchTo: 'English', switchLang: 'en',
-    privacy: 'Privatnost', home: 'Dokumenti',
+    privacy: 'Privatnost', terms: 'Uslovi korištenja', termsShort: 'Uslovi', home: 'Dokumenti',
     lead: 'Besplatne aplikacije za svakodnevne kancelarijske datoteke, od OMNITASK d.o.o. Sarajevo. Na bosanskom i engleskom jeziku, otvorenog koda.',
     tabele: 'Otvara, uređuje i sprema Excel tabele (.xlsx). Uvozi .xls, .csv i .tsv.',
     tekst: 'Otvara, uređuje i sprema Word dokumente (.docx). Uvozi .doc.',
@@ -83,14 +83,18 @@ const T = {
   },
 };
 
+/** Same-site link that keeps the Bosnian choice: /privacy or /privacy?lang=bs. */
+const local = (lang, path) => `${path}${lang === 'bs' ? '?lang=bs' : ''}`;
+
 function nav(lang, path) {
   const t = T[lang];
   const other = t.switchLang;
-  return html`<nav class="topnav"><a href="/privacy${lang === 'bs' ? '?lang=bs' : ''}">${t.privacy}</a><a href="${path}?lang=${other}" lang="${other}" hreflang="${other}">${t.switchTo}</a></nav>`;
+  return html`<nav class="topnav"><a href="${local(lang, '/privacy')}">${t.privacy}</a><a href="${local(lang, '/terms')}">${t.termsShort}</a><a href="${path}?lang=${other}" lang="${other}" hreflang="${other}">${t.switchTo}</a></nav>`;
 }
 
 function footer(lang) {
-  return html`<footer class="foot">${T[lang].footer} · <a href="${SOURCE}">GitHub</a> · <a href="/privacy${lang === 'bs' ? '?lang=bs' : ''}">${T[lang].privacy}</a></footer>`;
+  const t = T[lang];
+  return html`<footer class="foot">${t.footer} · <a href="${SOURCE}">GitHub</a> · <a href="${local(lang, '/privacy')}">${t.privacy}</a> · <a href="${local(lang, '/terms')}">${t.terms}</a></footer>`;
 }
 
 const APPS = [
@@ -139,7 +143,8 @@ ${APPS.map(
   <ul class="links">
     <li><a href="${RELEASES}">${t.allReleases}</a></li>
     <li><a href="${SOURCE}">${t.source}</a></li>
-    <li><a href="/privacy${lang === 'bs' ? '?lang=bs' : ''}">${t.privacy}</a></li>
+    <li><a href="${local(lang, '/privacy')}">${t.privacy}</a></li>
+    <li><a href="${local(lang, '/terms')}">${t.terms}</a></li>
   </ul>
   <p class="muted">${t.problems.split('GitHub')[0]}<a href="${ISSUES}">GitHub</a>${t.problems.split('GitHub')[1]}</p>
 </section>
@@ -201,6 +206,7 @@ function privacyBody(lang, days) {
 
 <h2>Kontakt</h2>
 <p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
+<p>Pogledajte i <a href="/terms?lang=bs">Uslove korištenja</a>.</p>
 </article>`;
   }
   return html`
@@ -252,6 +258,7 @@ function privacyBody(lang, days) {
 
 <h2>Contact</h2>
 <p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
+<p>See also the <a href="/terms">Terms of use</a>.</p>
 </article>`;
 }
 
@@ -260,10 +267,115 @@ export function renderPrivacy(lang, days) {
   return page({ lang, title: lang === 'bs' ? 'Privatnost · Dokumenti' : 'Privacy · Dokumenti', body, nav: nav(lang, '/privacy') });
 }
 
+// The AI limits quoted on the terms page are the live values in ai-relay/wrangler.toml (INSTALL_DAILY, IP_DAILY);
+// update both together.
+const GPL = `${SOURCE}/blob/main/LICENSE`;
+const AGPL = `${SOURCE}/blob/main/tekst/LICENSE`;
+
+function termsBody(lang) {
+  const mail = html`<!--email_off--><a href="mailto:${CONTACT}">${CONTACT}</a><!--/email_off-->`;
+  if (lang === 'bs') {
+    return html`
+<article class="card prose">
+<h1>Uslovi korištenja</h1>
+<p class="lead">Aplikacije Dokumenti su besplatne i slobodan softver. Ovi uslovi objašnjavaju nekoliko pravila za njihovo korištenje i za online servise koji idu uz njih.</p>
+<p class="muted">Posljednja izmjena: 18. 12. 2026.</p>
+
+<h2>Ko smo mi</h2>
+<p>Ove uslove daje OMNITASK d.o.o. Sarajevo, Bosna i Hercegovina („mi“), koji objavljuje aplikacije Dokumenti (Tabele, Slova, Skripta i XML Prikaz) i vodi ovu web stranicu.</p>
+
+<h2>Aplikacije su slobodan softver</h2>
+<p>Aplikacije su besplatne. Tabele, Skripta, XML Prikaz i njihov zajednički kod objavljeni su pod licencom <a href="${GPL}">GNU General Public License, verzija 3</a> (GPL-3.0-only), a Slova pod licencom <a href="${AGPL}">GNU Affero General Public License, verzija 3</a> (AGPL-3.0-only). Licenca uređuje kopiranje, mijenjanje i dalje dijeljenje softvera; izvorni kod je na <a href="${SOURCE}">GitHubu</a>. Ništa u ovim uslovima ne ograničava nijedno pravo koje vam licenca daje. Gdje se ovi uslovi i licenca razlikuju u pogledu softvera, vrijedi licenca.</p>
+<p>Aplikacije sadrže komponente otvorenog koda drugih autora, pod njihovim licencama. Napomene o njima su u svakoj aplikaciji, pod O aplikaciji ▸ Napomene o softveru trećih strana.</p>
+
+<h2>Bez garancije</h2>
+<p>Aplikacije i servisi se daju „takvi kakvi jesu“, bez ikakve garancije, u mjeri u kojoj to zakon dozvoljava. Ne obećavamo da su bez grešaka, da će svaku datoteku ispravno otvoriti i spremiti, niti da odgovaraju nekoj posebnoj namjeni. Za svoje datoteke i njihove sigurnosne kopije odgovorni ste vi: čuvajte kopije važnih datoteka.</p>
+
+<h2>Ograničenje odgovornosti</h2>
+<p>U mjeri u kojoj to zakon dozvoljava, ne odgovaramo za štetu nastalu korištenjem aplikacija ili servisa ili nemogućnošću da ih koristite, uključujući izgubljene ili oštećene podatke, izgubljeni rad i izgubljenu dobit.</p>
+<p>Ništa u ovim uslovima ne ograničava prava koja kao potrošač imate po obaveznim propisima svoje zemlje.</p>
+
+<h2>Online servisi</h2>
+<p>Aplikacije rade bez interneta. Neke funkcije koriste naše servere: provjera novih verzija (samo u primjercima preuzetim s ove stranice ili s GitHuba), dijagnostika ako na nju pristanete, „Prijavi problem“ i, u Skripti, AI prijedlozi. Svi su neobavezni i besplatni. Možemo ih kad god promijeniti, ograničiti ili ugasiti i ne garantujemo da će biti dostupni.</p>
+<p>Koristite ih pošteno: ne koristite ih automatizovano, ne šaljite im više nego što traži uobičajeno korištenje, ne zaobilazite njihova ograničenja i ne koristite ih da naštetite drugima ili servisu. Ono što pošaljete kroz „Prijavi problem“ postaje javni issue na GitHubu, pa šaljite samo ono što smijete objaviti.</p>
+<p>Kako ovi servisi postupaju s podacima opisano je na stranici <a href="/privacy?lang=bs">Privatnost</a>.</p>
+
+<h2>AI prijedlozi u Skripti</h2>
+<p>AI prijedlozi su isključeni dok ih ne uključite. Kad zatražite prijedlog, scenu i kratak uzorak scenarija obrađuje Claude kompanije Anthropic. Prijedlozi su besplatni uz dnevno ograničenje: trenutno 500 prijedloga po instalaciji i 1.000 po IP adresi dnevno, uz ukupno ograničenje za cijeli servis. Ograničenja se poništavaju u ponoć po UTC vremenu; kad se dostignu, prijedlozi su nedostupni do sljedećeg dana. Ograničenja možemo promijeniti.</p>
+<p>Prijedloge piše umjetna inteligencija i mogu biti pogrešni ili nepotpuni: pročitajte ih prije nego što ih zadržite. Za ono što zadržite u scenariju odgovorni ste vi. Šaljite samo tekst koji smijete poslati.</p>
+
+<h2>Primjerci iz prodavnica aplikacija</h2>
+<p>Ako aplikaciju instalirate iz Microsoft Storea ili Mac App Storea, za preuzimanje i za ažuriranja koja daje prodavnica vrijede i uslovi te prodavnice.</p>
+
+<h2>Nazivi i logotipi</h2>
+<p>Nazivi Dokumenti, Tabele, Slova, Skripta, XML Prikaz i OMNITASK i njihovi logotipi su naši; licence pokrivaju kod, ne nazive i logotipe.</p>
+
+<h2>Izmjene ovih uslova</h2>
+<p>Ove uslove možemo izmijeniti. Tada ažuriramo ovu stranicu i datum na njenom vrhu.</p>
+
+<h2>Mjerodavno pravo</h2>
+<p>Na ove uslove primjenjuje se pravo Bosne i Hercegovine, a nadležni su sudovi u Sarajevu. To vam ne oduzima zaštitu koju vam daju obavezni propisi o zaštiti potrošača u vašoj zemlji.</p>
+
+<h2>Kontakt</h2>
+<p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
+</article>`;
+  }
+  return html`
+<article class="card prose">
+<h1>Terms of use</h1>
+<p class="lead">The Dokumenti apps are free of charge and free software. These terms explain the few rules for using them and the online services that come with them.</p>
+<p class="muted">Last updated: 18 December 2026.</p>
+
+<h2>Who we are</h2>
+<p>These terms are from OMNITASK d.o.o. Sarajevo, Bosnia and Herzegovina (“we”), which publishes the Dokumenti apps (Tabele, Slova, Skripta and XML Prikaz) and runs this website.</p>
+
+<h2>The apps are free software</h2>
+<p>The apps are free of charge. Tabele, Skripta, XML Prikaz and the code they share are licensed under the <a href="${GPL}">GNU General Public License, version 3</a> (GPL-3.0-only), and Slova under the <a href="${AGPL}">GNU Affero General Public License, version 3</a> (AGPL-3.0-only). The licence governs copying, modifying and redistributing the software; the source code is on <a href="${SOURCE}">GitHub</a>. Nothing in these terms restricts any right the licence gives you. Where these terms and the licence differ about the software, the licence prevails.</p>
+<p>The apps include open-source components by other authors, under their own licences. Their notices are in each app, under About ▸ Third-party notices.</p>
+
+<h2>No warranty</h2>
+<p>The apps and services are provided “as is”, without any warranty, to the extent the law allows. We do not promise that they are free of errors, that they will open and save every file correctly, or that they suit any particular purpose. You are responsible for your files and their backups: keep copies of important files.</p>
+
+<h2>Limitation of liability</h2>
+<p>To the extent the law allows, we are not liable for any damage caused by using the apps or services or by being unable to use them, including lost or damaged data, lost work and lost profit.</p>
+<p>Nothing in these terms limits the rights you have as a consumer under the mandatory law of your country.</p>
+
+<h2>Online services</h2>
+<p>The apps work without an internet connection. Some features use our servers: the update check (only in copies downloaded from this website or from GitHub), diagnostics if you agree to them, “Report a problem” and, in Skripta, AI suggestions. All of them are optional and free. We may change, limit or stop them at any time, and we do not guarantee that they are available.</p>
+<p>Use them fairly: do not use them in an automated way, do not send them more than normal use needs, do not get around their limits, and do not use them to harm others or the service. What you send through “Report a problem” becomes a public GitHub issue, so send only what you may publish.</p>
+<p>How these services handle data is described on the <a href="/privacy">Privacy</a> page.</p>
+
+<h2>AI suggestions in Skripta</h2>
+<p>AI suggestions are off until you turn them on. When you ask for a suggestion, the scene and a short sample of the script are processed by Anthropic’s Claude. Suggestions are free within a daily limit: currently 500 suggestions per install and 1,000 per IP address a day, with an overall limit for the whole service. The limits reset at midnight UTC; when one is reached, suggestions are unavailable until the next day. We may change the limits.</p>
+<p>The suggestions are written by AI and can be wrong or incomplete: read them before you keep them. You are responsible for what you keep in your script. Send only text you are allowed to send.</p>
+
+<h2>Copies from an app store</h2>
+<p>If you install an app from the Microsoft Store or the Mac App Store, that store’s terms also apply to the download and to the updates the store provides.</p>
+
+<h2>Names and logos</h2>
+<p>The names Dokumenti, Tabele, Slova, Skripta, XML Prikaz and OMNITASK and their logos are ours; the licences cover the code, not the names and logos.</p>
+
+<h2>Changes to these terms</h2>
+<p>We may change these terms. When we do, we update this page and the date at its top.</p>
+
+<h2>Governing law</h2>
+<p>These terms are governed by the law of Bosnia and Herzegovina, and the courts in Sarajevo have jurisdiction. This does not take away the protection that the mandatory consumer law of your country gives you.</p>
+
+<h2>Contact</h2>
+<p>OMNITASK d.o.o. Sarajevo, ${mail}.</p>
+</article>`;
+}
+
+export function renderTerms(lang) {
+  const body = html`${termsBody(lang)}${footer(lang)}`;
+  return page({ lang, title: lang === 'bs' ? 'Uslovi korištenja · Dokumenti' : 'Terms of use · Dokumenti', body, nav: nav(lang, '/terms') });
+}
+
 export async function servePage(ctx, req, res, url, which) {
   const lang = pickLang(url, req);
   let out;
   if (which === 'privacy') out = renderPrivacy(lang, ctx.config.retentionDays);
+  else if (which === 'terms') out = renderTerms(lang);
   else {
     const downloads = {};
     try {

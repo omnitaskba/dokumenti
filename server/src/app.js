@@ -89,9 +89,9 @@ export function createApp({ db, config, fetch = globalThis.fetch, now = () => ne
     if (path === '/favicon.ico') return redirect(res, '/static/favicon.svg');
 
     // ----- public pages -----
-    if (path === '/' || path === '/privacy') {
+    if (path === '/' || path === '/privacy' || path === '/terms') {
       if (!isGet) return methodNotAllowed(res, 'GET, HEAD');
-      return servePage(ctx, req, res, url, path === '/' ? 'landing' : 'privacy');
+      return servePage(ctx, req, res, url, path === '/' ? 'landing' : path.slice(1));
     }
 
     // ----- admin -----

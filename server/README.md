@@ -8,7 +8,7 @@ Companion web service for the Dokumenti apps (Tabele, Slova (formerly Tekst), Sk
 - `GET /api/updates/<app>`, `GET /api/updates/<app>/squirrel` — update feed from the GitHub releases
   (stores only anonymous daily totals of new and active installs, from the checks' `first=1` / `daily=1` flags;
   no identifier).
-- `GET /`, `GET /privacy` — public landing and privacy pages (English and Bosnian).
+- `GET /`, `GET /privacy`, `GET /terms` — public landing, privacy and terms pages (English and Bosnian).
 - `GET /admin` — dashboard for the maintainers (password login).
 - `GET /healthz`.
 
@@ -92,7 +92,7 @@ calls Forge, which runs this script.
 After a deploy, check:
 
 - `curl https://dokumenti.omnitask.ba/healthz` → `{"ok":true}`;
-- `https://dokumenti.omnitask.ba/privacy` loads;
+- `https://dokumenti.omnitask.ba/privacy` and `/terms` load;
 - an update check per app (`tabele`, `tekst`, `skripta`, `xmlviewer`), e.g.
   `curl 'https://dokumenti.omnitask.ba/api/updates/tabele?version=0.0.1&platform=darwin&arch=arm64'`;
 - optionally log in at `/admin` (the Installs section shows new and active installs from update checks and GitHub's
@@ -174,7 +174,7 @@ src/diagnostics.js  /api/diagnostics: validation, scrubbing, grouping, storage, 
 src/updates.js      /api/updates: GitHub releases cache, version/asset selection, Squirrel feed, install counting
 src/admin.js        login/logout, dashboard, error detail
 src/auth.js         scrypt hashes, sessions, CSRF
-src/pages.js        landing and privacy pages (en/bs)
+src/pages.js        landing, privacy and terms pages (en/bs)
 src/html.js         escaping, layout, inline-SVG charts
 src/db.js           schema
 static/             style.css, favicon.svg
