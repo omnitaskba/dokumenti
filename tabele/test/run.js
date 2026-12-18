@@ -1762,7 +1762,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
   });
 
   await test('release: shared release.js self-test (step order, credentials, universal, build numbers)', () => {
-    if (process.platform !== 'darwin') return; // the signed/notarised release is macOS-only (Apple tools, POSIX paths)
+    if (WIN) return skippedOnWindows('the signed and notarised macOS release (Apple tools, POSIX paths)');
     const args = ['--self-test', ...(fs.existsSync(builtApp) ? [builtApp] : [])];
     const out = execFileSyncNode(path.join(appRoot, '..', 'dokumenti-ui', 'scripts', 'release.js'), args);
     assert.match(out, /ok {3}release order: sign app → zip → notarise app → staple app → DMG/);

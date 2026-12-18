@@ -50,6 +50,8 @@ async function test(name, fn) {
   });
 
   await test('textutil converts .rtf → .docx (conversion path used for .doc/.rtf/.odt)', async () => {
+    // Windows has no textutil: Slova refuses .doc/.rtf/.odt there (platform.js formats())
+    if (WIN) return skippedOnWindows('macOS textutil (the .doc/.rtf/.odt conversion is macOS only)');
     const txt = path.join(tmp, 'in.txt');
     fs.writeFileSync(txt, 'RTF probe čćžšđ ČĆŽŠĐ\nSecond line\n');
     const rtf = path.join(tmp, 'in.rtf');
@@ -657,6 +659,7 @@ async function test(name, fn) {
   });
 
   await test('release: shared release.js self-test (step order, credentials, universal, build numbers)', () => {
+    if (WIN) return skippedOnWindows('the signed and notarised macOS release (Apple tools, POSIX paths)');
     const out = runNode(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'), ['--self-test', ...(fs.existsSync(builtApp) ? [builtApp] : [])]);
     assert.match(out, /ok {3}release order: sign app → zip → notarise app → staple app → DMG/);
     assert.match(out, /update ZIP \(ditto --sequesterRsrc --keepParent\) of the stapled app before the DMG/);
@@ -1678,7 +1681,8 @@ async function test(name, fn) {
     const d = tb.drawingXml({ box: { x: 100, y: 200, w: 240, h: 96 }, id: 7 });
     const xml = tb.toXml(d);
     const ns = 'xmlns:w="w" xmlns:wp="wp" xmlns:wps="wps"';
-    execFileSync('/usr/bin/xmllint', ['--noout', '-'], { input: `<r ${ns}>${xml}</r>` });
+    if (WIN) skippedOnWindows('well-formedness by macOS /usr/bin/xmllint; the markup is checked');
+    else execFileSync('/usr/bin/xmllint', ['--noout', '-'], { input: `<r ${ns}>${xml}</r>` });
     assert.ok(/<wp:positionH relativeFrom="page"><wp:posOffset>952500<\/wp:posOffset><\/wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>1905000<\/wp:posOffset>/.test(xml));
     assert.ok(/<wp:extent cx="2286000" cy="914400"\/>/.test(xml) && /<a:ext cx="2286000" cy="914400"\/>/.test(xml));
     assert.ok(/<wp:wrapNone\/>/.test(xml) && /behindDoc="0"/.test(xml) && /<wp:docPr id="7" name="Text Box 7"\/>/.test(xml));
