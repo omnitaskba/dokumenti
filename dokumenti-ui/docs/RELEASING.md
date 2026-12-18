@@ -744,6 +744,13 @@ started on this Mac.
 
 Done this way for XML Prikaz 1.0.0 (build 202612170949), submitted on 2026-12-17 and waiting for review.
 
+Tabele (Apple ID 6849051172, SKU `tabele-mac`), Slova (6849057445, `slova-mac`, App Store name "Slova: Word Processor",
+Croatian "Slova: obrada teksta") and Skripta (6849051601, `skripta-mac`): app records created on 2026-12-18; their
+listings (texts, categories, age rating, price, availability without China mainland, review detail with the same
+contact as XML Prikaz, screenshots) were set through the API the same day, from `<app>/docs/APP-STORE-LISTING.md` and
+`<app>/docs/appstore/`. Not yet done for them: the build upload, App Privacy (answers in each listing file) and the
+submission.
+
 1. Sandbox test (above), then `npm run store:mac` with the profile → `dist/XMLPrikaz-<version>-mas.pkg`.
 2. Validate, then upload:
    ```bash
