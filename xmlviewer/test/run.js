@@ -21,6 +21,9 @@ const HAVE_SAMPLES = !!SAMPLE1 && !!SAMPLE2 && fs.existsSync(SAMPLE1) && fs.exis
 const tmp = fs.mkdtempSync(path.join(process.env.XMLVIEWER_TMP || os.tmpdir(), 'xmlviewer-test-'));
 let failed = 0;
 let passed = 0;
+// a check that only means something on macOS / POSIX: said on the test's output, never a silent pass
+const WIN = process.platform === 'win32';
+const skippedOnWindows = reason => console.log('     skipped on Windows: ' + reason);
 
 async function test(name, fn) {
   try {
@@ -463,7 +466,10 @@ const throwsXml = (src, reason, line, column) => {
     for (const f of MAIN_FILES) assert.ok(fs.readFileSync(path.join(UI, f)).equals(fs.readFileSync(path.join(MAIN_TARGET, copyName(f)))), f);
     const skriptaSync = require('../../skripta/scripts/sync-ui');
     assert.deepStrictEqual(FILES, skriptaSync.FILES, 'the same shared renderer files as Skripta');
-    assert.deepStrictEqual(MAIN_FILES, skriptaSync.MAIN_FILES, 'the same shared main-process files as Skripta');
+    // except the shared Mac App Store helpers: XML Prikaz (their pilot) keeps its own copy of the bookmark part,
+    // src/main/bookmarks.js (dokumenti-ui/mas/mas-files.js says so)
+    assert.deepStrictEqual(MAIN_FILES, skriptaSync.MAIN_FILES.filter(f => f !== 'mas/mas-files.js'), 'the same shared main-process files as Skripta');
+    assert.ok(fs.existsSync(path.join(root, 'src', 'main', 'bookmarks.js')), 'its own bookmark helpers');
     const html = read('src/renderer/index.html');
     assert.match(html, /<html lang="en" class="dk-root dk-window" data-app="xmlviewer">/);
     const order = ['generated/tokens.css', 'generated/components.css', 'style.css', 'generated/icons.js', 'generated/toolbar.js', 'generated/filemenu.js', 'generated/support-settings.js', 'generated/update-settings.js', 'build/app.js'].map(f => `"${f}"`);
@@ -631,7 +637,8 @@ const throwsXml = (src, reason, line, column) => {
     assert.strictEqual(sm.pkgName('XMLPrikaz', '1.0.0', 'universal'), 'XMLPrikaz-1.0.0-mas.pkg');
     assert.strictEqual(sm.pkgName('XMLPrikaz', '1.0.0', 'arm64'), 'XMLPrikaz-1.0.0-mas-arm64.pkg');
     // files only their owner can read are refused by App Store Connect (90255): the build finds them
-    {
+    if (WIN) skippedOnWindows('owner-only files by mode 0600 (POSIX permission bits; the Mac App Store build runs on macOS only)');
+    else {
       const fsx = require('fs'), osx = require('os'), px = require('path');
       const d = fsx.mkdtempSync(px.join(osx.tmpdir(), 'mas-perm-'));
       fsx.mkdirSync(px.join(d, 'Contents'));

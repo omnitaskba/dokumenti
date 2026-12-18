@@ -26,6 +26,9 @@ async function test(name, fn) {
 }
 
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
+// a check that only means something on macOS / POSIX: said on the test's output, never a silent pass
+const WIN = process.platform === 'win32';
+const skippedOnWindows = reason => console.log('     skipped on Windows: ' + reason);
 
 (async () => {
   const fountain = require('../src/shared/fountain');
@@ -1202,23 +1205,27 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 
   await test('Open Recent: newest first, unique, max 10, no temporary files', () => {
     const r = require('../src/main/recent');
+    const mac = { pathImpl: path.posix }; // macOS paths on every platform (the Windows rules: 'windows: …' tests)
     let list = [];
-    for (let i = 1; i <= 12; i++) list = r.addRecent(list, `/Users/x/Documents/s${i}.fountain`);
+    for (let i = 1; i <= 12; i++) list = r.addRecent(list, `/Users/x/Documents/s${i}.fountain`, mac);
     assert.strictEqual(list.length, 10);
     assert.strictEqual(list[0], '/Users/x/Documents/s12.fountain');
-    list = r.addRecent(list, '/Users/x/Documents/s5.fountain');
+    list = r.addRecent(list, '/Users/x/Documents/s5.fountain', mac);
     assert.strictEqual(list[0], '/Users/x/Documents/s5.fountain');
-    assert.strictEqual(r.addRecent([], path.join(os.tmpdir(), 'a.fountain')).length, 0);
-    assert.strictEqual(r.addRecent([], '/Users/x/skripta-smoke-1/a.fountain').length, 0);
+    for (const t of ['/var/folders/xy/T/a.fountain', '/private/var/folders/xy/T/a.fountain', '/tmp/a.fountain', '/Users/x/skripta-smoke-1/a.fountain']) assert.strictEqual(r.addRecent([], t, mac).length, 0, t);
+    // this machine's temp folder, as main.js passes it (on macOS it is also one of the built-in folders)
+    assert.strictEqual(r.addRecent([], path.join(os.tmpdir(), 'a.fountain'), { tmpDirs: [os.tmpdir()] }).length, 0);
+    if (!WIN) assert.strictEqual(r.addRecent([], path.join(os.tmpdir(), 'a.fountain')).length, 0);
   });
 
   await test('save-all targets: Fountain in place; an .fdx not kept as .fdx and untitled scripts get a new .fountain', () => {
     const { saveTarget, untitledName } = require('../src/main/save-target');
     const exists = f => ['/w/Draft.fountain', '/docs/' + untitledName(new Date(2026, 0, 2, 3, 4, 5)) + '.fountain'].includes(f);
-    assert.strictEqual(saveTarget({ filePath: '/w/a.fountain', canSaveInPlace: true }, { exists }), '/w/a.fountain');
-    assert.strictEqual(saveTarget({ filePath: '/w/Draft.fdx', canSaveInPlace: false }, { exists }), '/w/Draft 2.fountain');
-    assert.strictEqual(saveTarget({ filePath: '/w/Kept.fdx', canSaveInPlace: true }, { exists }), '/w/Kept.fdx');
-    assert.strictEqual(saveTarget({ filePath: null }, { documentsDir: '/docs', now: new Date(2026, 0, 2, 3, 4, 5), exists }), '/docs/Untitled 2026-01-02 030405 2.fountain');
+    const pathImpl = path.posix; // macOS paths on every platform (the Windows rules: 'windows: …' tests)
+    assert.strictEqual(saveTarget({ filePath: '/w/a.fountain', canSaveInPlace: true }, { exists, pathImpl }), '/w/a.fountain');
+    assert.strictEqual(saveTarget({ filePath: '/w/Draft.fdx', canSaveInPlace: false }, { exists, pathImpl }), '/w/Draft 2.fountain');
+    assert.strictEqual(saveTarget({ filePath: '/w/Kept.fdx', canSaveInPlace: true }, { exists, pathImpl }), '/w/Kept.fdx');
+    assert.strictEqual(saveTarget({ filePath: null }, { documentsDir: '/docs', now: new Date(2026, 0, 2, 3, 4, 5), exists, pathImpl }), '/docs/Untitled 2026-01-02 030405 2.fountain');
   });
 
   await test('settings: show title page and show summaries default on, saved and read back; bad values fall back', () => {
@@ -2008,7 +2015,8 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const asar = require('@electron/asar');
     const listing = asar.listPackage(path.join(dir, 'resources', 'app.asar')).map(f => f.replace(/\\/g, '/'));
     assert.ok(listing.some(f => /src\/renderer\/build\/fonts\/courier-prime-latin-ext-400-normal-.*\.woff2$/.test(f)), 'Courier Prime in the bundle');
-    const css = asar.extractFile(path.join(dir, 'resources', 'app.asar'), 'src/renderer/build/app.css').toString();
+    // asar looks a file up by the platform's separator (backslashes on Windows)
+    const css = asar.extractFile(path.join(dir, 'resources', 'app.asar'), path.join('src', 'renderer', 'build', 'app.css')).toString();
     assert.ok(/url\("?\.\/fonts\//.test(css) && !/file:|\/Users\//.test(css), 'fonts referenced relatively');
     assert.match(read(path.join('dist', 'Skripta-win32-x64', 'resources', 'THIRD-PARTY-NOTICES.txt')), /resources/);
     assert.ok(listing.includes('/src/main/generated/win-installer.js') && listing.includes('/src/main/generated/update-main.js'), 'updater in the Windows build');
@@ -2085,16 +2093,17 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const { saveDialogOptions } = require('../src/main/save-dialog');
     const exists = () => false;
     const docsDir = '/Users/x/Documents';
-    assert.equal(saveTarget({ filePath: '/a/b.fountain', canSaveInPlace: true }, { documentsDir: docsDir, exists, mas: true }), '/a/b.fountain');
-    assert.equal(saveTarget({ filePath: '/a/b.fdx', canSaveInPlace: true }, { documentsDir: docsDir, exists, mas: true }), '/a/b.fdx');
-    for (const d of [{ filePath: null }, { filePath: '/a/b.fdx', canSaveInPlace: false }]) assert.equal(saveTarget(d, { documentsDir: docsDir, exists, mas: true }), null, JSON.stringify(d));
+    const pathImpl = path.posix; // a Mac App Store copy runs on macOS only: its paths on every platform
+    assert.equal(saveTarget({ filePath: '/a/b.fountain', canSaveInPlace: true }, { documentsDir: docsDir, exists, mas: true, pathImpl }), '/a/b.fountain');
+    assert.equal(saveTarget({ filePath: '/a/b.fdx', canSaveInPlace: true }, { documentsDir: docsDir, exists, mas: true, pathImpl }), '/a/b.fdx');
+    for (const d of [{ filePath: null }, { filePath: '/a/b.fdx', canSaveInPlace: false }]) assert.equal(saveTarget(d, { documentsDir: docsDir, exists, mas: true, pathImpl }), null, JSON.stringify(d));
     // other copies unchanged
-    assert.equal(saveTarget({ filePath: '/a/b.fdx', canSaveInPlace: false }, { documentsDir: docsDir, exists }), '/a/b.fountain');
-    assert.match(saveTarget({ filePath: null }, { documentsDir: docsDir, exists }), /^\/Users\/x\/Documents\/Untitled /);
+    assert.equal(saveTarget({ filePath: '/a/b.fdx', canSaveInPlace: false }, { documentsDir: docsDir, exists, pathImpl }), '/a/b.fountain');
+    assert.match(saveTarget({ filePath: null }, { documentsDir: docsDir, exists, pathImpl }), /^\/Users\/x\/Documents\/Untitled /);
     // an untitled script's Save / Export dialog in a MAS copy (documentsDir ''): the file name only
-    assert.equal(saveDialogOptions({ kind: 'script', doc: {}, untitledName: 'Untitled 2', documentsDir: '' }).defaultPath, 'Untitled 2.fountain');
-    assert.equal(saveDialogOptions({ kind: 'pdf', doc: {}, untitledName: 'Untitled', documentsDir: '' }).defaultPath, 'Untitled.pdf');
-    assert.equal(saveDialogOptions({ kind: 'script', doc: { filePath: '/a/b.fountain' }, documentsDir: '' }).defaultPath, '/a/b.fountain');
+    assert.equal(saveDialogOptions({ kind: 'script', doc: {}, untitledName: 'Untitled 2', documentsDir: '', pathImpl }).defaultPath, 'Untitled 2.fountain');
+    assert.equal(saveDialogOptions({ kind: 'pdf', doc: {}, untitledName: 'Untitled', documentsDir: '', pathImpl }).defaultPath, 'Untitled.pdf');
+    assert.equal(saveDialogOptions({ kind: 'script', doc: { filePath: '/a/b.fountain' }, documentsDir: '', pathImpl }).defaultPath, '/a/b.fountain');
   });
 
   await test('Mac App Store copy: writeInPlace writes the same file without a temporary file next to it (works in a folder it may not write)', () => {
@@ -2106,15 +2115,19 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     const file = path.join(dir, 'script.fountain');
     writeAtomic(file, 'first\n');
     const ino = fs.statSync(file).ino;
-    fs.chmodSync(dir, 0o555); // like the sandbox: the file may be written, its folder may not
+    // like the sandbox: the file may be written, its folder may not (a folder's mode bits mean nothing on Windows)
+    if (WIN) skippedOnWindows('a read-only folder by mode 0555 (POSIX permission bits); the in-place write is checked');
+    else fs.chmodSync(dir, 0o555);
     try {
-      assert.throws(() => writeAtomic(file, 'second\n'), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
-      assert.equal(fs.readFileSync(file, 'utf8'), 'first\n');
+      if (!WIN) {
+        assert.throws(() => writeAtomic(file, 'second\n'), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
+        assert.equal(fs.readFileSync(file, 'utf8'), 'first\n');
+      }
       writeInPlace(file, Buffer.from('second\n'));
       assert.equal(fs.readFileSync(file, 'utf8'), 'second\n');
       assert.equal(fs.statSync(file).ino, ino, 'same file (its bookmark stays valid)');
       assert.deepEqual(fs.readdirSync(dir), ['script.fountain']);
-    } finally { fs.chmodSync(dir, 0o755); }
+    } finally { if (!WIN) fs.chmodSync(dir, 0o755); }
   });
 
   await test('Mac App Store copy: settings keep bookmarks (validated, only for Open Recent entries, only in a MAS copy), pages never see them', () => {

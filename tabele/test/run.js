@@ -24,6 +24,11 @@ async function test(name, fn) {
     process.exitCode = 1;
   }
 }
+// a check that only means something on macOS / POSIX: said on the test's output, never a silent pass
+const WIN = process.platform === 'win32';
+const skippedOnWindows = reason => console.log('       skipped on Windows: ' + reason);
+// a path written with '/' in this platform's form (savetarget.js joins with the platform's path rules)
+const P = s => s.split('/').join(path.sep);
 // runs a Node script, returns stdout (throws with its output on a non-zero exit)
 function execFileSyncNode(script, args) {
   return require('child_process').execFileSync(process.execPath, [script, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -466,15 +471,15 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
 
   await test('save-all targets: xlsx in place, others -> .xlsx next to them, untitled -> Documents, never overwrite', () => {
     const { saveAllTarget, stamp } = require('../src/core/savetarget');
-    const existing = new Set(['/d/data.xlsx', '/d/data 2.xlsx', '/docs/Untitled 2026-12-01 093005.xlsx']);
-    const opts = { documentsDir: '/docs', now: new Date(2026, 11, 1, 9, 30, 5), exists: p => existing.has(p) };
-    assert.equal(saveAllTarget({ filePath: '/d/book.xlsx', sourceFormat: 'xlsx' }, opts), '/d/book.xlsx', 'xlsx saved in place even though it exists');
-    assert.equal(saveAllTarget({ filePath: '/d/data.csv', sourceFormat: 'csv' }, opts), '/d/data 3.xlsx', 'suffix skips existing data.xlsx and data 2.xlsx');
-    assert.equal(saveAllTarget({ filePath: '/d/old.xls', sourceFormat: 'xls' }, opts), '/d/old.xlsx');
-    assert.equal(saveAllTarget({ filePath: '/d/m.xlsm', sourceFormat: 'xlsm' }, opts), '/d/m.xlsx', 'macros can only be saved as .xlsx');
-    assert.equal(saveAllTarget({ filePath: '/d/t.tsv', sourceFormat: 'tsv' }, opts), '/d/t.xlsx');
-    assert.equal(saveAllTarget({ filePath: null, sourceFormat: 'xlsx' }, opts), '/docs/Untitled 2026-12-01 093005 2.xlsx');
-    assert.equal(saveAllTarget({ filePath: null, sourceFormat: 'xlsx' }, Object.assign({}, opts, { exists: () => false })), '/docs/Untitled 2026-12-01 093005.xlsx');
+    const existing = new Set(['/d/data.xlsx', '/d/data 2.xlsx', '/docs/Untitled 2026-12-01 093005.xlsx'].map(P));
+    const opts = { documentsDir: P('/docs'), now: new Date(2026, 11, 1, 9, 30, 5), exists: p => existing.has(p) };
+    assert.equal(saveAllTarget({ filePath: P('/d/book.xlsx'), sourceFormat: 'xlsx' }, opts), P('/d/book.xlsx'), 'xlsx saved in place even though it exists');
+    assert.equal(saveAllTarget({ filePath: P('/d/data.csv'), sourceFormat: 'csv' }, opts), P('/d/data 3.xlsx'), 'suffix skips existing data.xlsx and data 2.xlsx');
+    assert.equal(saveAllTarget({ filePath: P('/d/old.xls'), sourceFormat: 'xls' }, opts), P('/d/old.xlsx'));
+    assert.equal(saveAllTarget({ filePath: P('/d/m.xlsm'), sourceFormat: 'xlsm' }, opts), P('/d/m.xlsx'), 'macros can only be saved as .xlsx');
+    assert.equal(saveAllTarget({ filePath: P('/d/t.tsv'), sourceFormat: 'tsv' }, opts), P('/d/t.xlsx'));
+    assert.equal(saveAllTarget({ filePath: null, sourceFormat: 'xlsx' }, opts), P('/docs/Untitled 2026-12-01 093005 2.xlsx'));
+    assert.equal(saveAllTarget({ filePath: null, sourceFormat: 'xlsx' }, Object.assign({}, opts, { exists: () => false })), P('/docs/Untitled 2026-12-01 093005.xlsx'));
     assert.equal(stamp(new Date(2026, 0, 2, 3, 4, 5)), '2026-01-02 030405');
   });
 
@@ -2278,14 +2283,14 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
   await test('Mac App Store copy: save-all saves in place only; untitled and converted documents need the Save dialog', () => {
     const { saveAllTarget } = require('../src/core/savetarget');
     const exists = () => false;
-    const docs = '/Users/x/Documents';
-    assert.equal(saveAllTarget({ filePath: '/a/b.xlsx', sourceFormat: 'xlsx' }, { documentsDir: docs, exists, mas: true }), '/a/b.xlsx');
-    for (const d of [{ filePath: null }, { filePath: '/a/b.csv', sourceFormat: 'csv' }, { filePath: '/a/b.xls', sourceFormat: 'xls' }]) {
+    const docs = P('/Users/x/Documents');
+    assert.equal(saveAllTarget({ filePath: P('/a/b.xlsx'), sourceFormat: 'xlsx' }, { documentsDir: docs, exists, mas: true }), P('/a/b.xlsx'));
+    for (const d of [{ filePath: null }, { filePath: P('/a/b.csv'), sourceFormat: 'csv' }, { filePath: P('/a/b.xls'), sourceFormat: 'xls' }]) {
       assert.equal(saveAllTarget(d, { documentsDir: docs, exists, mas: true }), null, JSON.stringify(d));
     }
     // other copies unchanged
-    assert.equal(saveAllTarget({ filePath: '/a/b.csv', sourceFormat: 'csv' }, { documentsDir: docs, exists }), '/a/b.xlsx');
-    assert.match(saveAllTarget({ filePath: null }, { documentsDir: docs, exists }), /^\/Users\/x\/Documents\/Untitled /);
+    assert.equal(saveAllTarget({ filePath: P('/a/b.csv'), sourceFormat: 'csv' }, { documentsDir: docs, exists }), P('/a/b.xlsx'));
+    assert.ok(saveAllTarget({ filePath: null }, { documentsDir: docs, exists }).startsWith(P('/Users/x/Documents/Untitled ')));
   });
 
   await test('Mac App Store copy: Book.save inPlace writes the same file without a temporary file next to it (works in a folder it may not write)', async () => {
@@ -2295,23 +2300,27 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     b.setCellInput(0, 0, 0, 'first');
     await b.save(file);
     const ino = fs.statSync(file).ino;
-    fs.chmodSync(dir, 0o555); // like the sandbox: the file may be written, its folder may not
+    // like the sandbox: the file may be written, its folder may not (a folder's mode bits mean nothing on Windows)
+    if (WIN) skippedOnWindows('read-only folders by mode 0555 (POSIX permission bits); the in-place saves are checked');
+    else fs.chmodSync(dir, 0o555);
     try {
       b.setCellInput(0, 0, 0, 'second');
-      await assert.rejects(b.save(file), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
-      assert.ok(b.dirty);
+      if (!WIN) {
+        await assert.rejects(b.save(file), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
+        assert.ok(b.dirty);
+      }
       await b.save(file, { inPlace: true });
       assert.ok(!b.dirty);
       assert.equal(fs.statSync(file).ino, ino, 'same file (its bookmark stays valid)');
       assert.deepEqual(fs.readdirSync(dir), ['book.xlsx']);
       const re = await Book.open(file);
       assert.equal(re.getInput(0, 0, 0), 'second');
-    } finally { fs.chmodSync(dir, 0o755); }
+    } finally { if (!WIN) fs.chmodSync(dir, 0o755); }
     const dir2 = fs.mkdtempSync(path.join(tmp, 'inplace-csv-'));
     const csvFile = path.join(dir2, 'data.csv');
     fs.writeFileSync(csvFile, 'old\n');
     const ino2 = fs.statSync(csvFile).ino;
-    fs.chmodSync(dir2, 0o555);
+    if (!WIN) fs.chmodSync(dir2, 0o555);
     try {
       const c = Book.create();
       c.setCellInput(0, 0, 0, 'a');
@@ -2321,7 +2330,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
       assert.match(fs.readFileSync(csvFile, 'utf8'), /a,b/);
       assert.equal(c.sourceFormat, 'csv');
       assert.deepEqual(fs.readdirSync(dir2), ['data.csv']);
-    } finally { fs.chmodSync(dir2, 0o755); }
+    } finally { if (!WIN) fs.chmodSync(dir2, 0o755); }
   });
 
   await test('Mac App Store copy: settings keep bookmarks (validated; only in a MAS copy), pages never see or set them', () => {

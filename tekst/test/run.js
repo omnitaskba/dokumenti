@@ -13,6 +13,11 @@ const root = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tekst-test-'));
 let failed = 0;
 let passed = 0;
+// a check that only means something on macOS / POSIX: said on the test's output, never a silent pass
+const WIN = process.platform === 'win32';
+const skippedOnWindows = reason => console.log('     skipped on Windows: ' + reason);
+// a path written with '/' in this platform's form (save-target.js joins with the platform's path rules)
+const P = s => s.split('/').join(path.sep);
 
 async function test(name, fn) {
   try {
@@ -115,17 +120,17 @@ async function test(name, fn) {
 
   await test('save-all targets: .docx in place, converted/untitled get a new non-overwriting .docx', () => {
     const { saveTarget, untitledName } = require('../src/main/save-target');
-    const existing = new Set(['/w/Report.docx', '/w/Notes.docx', '/w/Notes 2.docx', '/d/Untitled 2026-03-04 050607.docx']);
+    const existing = new Set(['/w/Report.docx', '/w/Notes.docx', '/w/Notes 2.docx', '/d/Untitled 2026-03-04 050607.docx'].map(P));
     const exists = p => existing.has(p);
     const now = new Date(2026, 2, 4, 5, 6, 7);
-    const o = { documentsDir: '/d', now, exists };
+    const o = { documentsDir: P('/d'), now, exists };
     assert.strictEqual(untitledName(now), 'Untitled 2026-03-04 050607');
-    assert.strictEqual(saveTarget({ filePath: '/w/Report.docx', canSaveInPlace: true }, o), '/w/Report.docx');
-    assert.strictEqual(saveTarget({ filePath: '/w/Letter.rtf', canSaveInPlace: false }, o), '/w/Letter.docx');
-    assert.strictEqual(saveTarget({ filePath: '/w/Report.odt', canSaveInPlace: false }, o), '/w/Report 2.docx');
-    assert.strictEqual(saveTarget({ filePath: '/w/Notes.DOC', canSaveInPlace: false }, o), '/w/Notes 3.docx');
-    assert.strictEqual(saveTarget({ filePath: null, canSaveInPlace: false }, o), '/d/Untitled 2026-03-04 050607 2.docx');
-    assert.strictEqual(saveTarget({ filePath: null }, { ...o, now: new Date(2026, 11, 31, 23, 59, 1) }), '/d/Untitled 2026-12-31 235901.docx');
+    assert.strictEqual(saveTarget({ filePath: P('/w/Report.docx'), canSaveInPlace: true }, o), P('/w/Report.docx'));
+    assert.strictEqual(saveTarget({ filePath: P('/w/Letter.rtf'), canSaveInPlace: false }, o), P('/w/Letter.docx'));
+    assert.strictEqual(saveTarget({ filePath: P('/w/Report.odt'), canSaveInPlace: false }, o), P('/w/Report 2.docx'));
+    assert.strictEqual(saveTarget({ filePath: P('/w/Notes.DOC'), canSaveInPlace: false }, o), P('/w/Notes 3.docx'));
+    assert.strictEqual(saveTarget({ filePath: null, canSaveInPlace: false }, o), P('/d/Untitled 2026-03-04 050607 2.docx'));
+    assert.strictEqual(saveTarget({ filePath: null }, { ...o, now: new Date(2026, 11, 31, 23, 59, 1) }), P('/d/Untitled 2026-12-31 235901.docx'));
     // real filesystem: never returns an existing file
     fs.writeFileSync(path.join(tmp, 'Real.docx'), 'x');
     assert.strictEqual(saveTarget({ filePath: path.join(tmp, 'Real.rtf') }, { documentsDir: tmp }), path.join(tmp, 'Real 2.docx'));
@@ -367,23 +372,26 @@ async function test(name, fn) {
 
   await test('Open Recent: newest first, unique, max 10, no temporary files', () => {
     const r = require('../src/main/recent');
+    const mac = { platform: 'darwin' }; // macOS paths on every platform (the Windows rules: 'Open Recent on Windows')
     let list = [];
-    for (let i = 1; i <= 12; i++) list = r.addRecent(list, `/Users/x/Documents/d${i}.docx`);
+    for (let i = 1; i <= 12; i++) list = r.addRecent(list, `/Users/x/Documents/d${i}.docx`, mac);
     assert.strictEqual(list.length, 10);
     assert.strictEqual(list[0], '/Users/x/Documents/d12.docx');
     assert.strictEqual(list[9], '/Users/x/Documents/d3.docx');
-    list = r.addRecent(list, '/Users/x/Documents/d5.docx');
+    list = r.addRecent(list, '/Users/x/Documents/d5.docx', mac);
     assert.strictEqual(list[0], '/Users/x/Documents/d5.docx');
     assert.strictEqual(list.filter(f => f.endsWith('/d5.docx')).length, 1);
     assert.strictEqual(list.length, 10);
     const tmp = os.tmpdir();
-    for (const t of [path.join(tmp, 'a.docx'), '/private/var/folders/xy/T/tekst-smoke-1/saved.docx', '/tmp/x.docx', '/Users/x/tekst-smoke-abc/saved.docx'])
-      assert.deepStrictEqual(r.addRecent(['/a.docx'], t, { tmpDirs: [tmp] }), ['/a.docx'], t);
-    assert.ok(r.isTempPath('/var/folders/ab/cd/T/x.docx'));
-    assert.ok(!r.isTempPath('/Users/x/Documents/Report.docx'));
-    assert.deepStrictEqual(r.removeRecent(['/a.docx', '/b.docx'], '/a.docx'), ['/b.docx']);
+    // this machine's temp folder, as main.js passes it
+    assert.deepStrictEqual(r.addRecent(['/a.docx'], path.join(tmp, 'a.docx'), { tmpDirs: [tmp] }), ['/a.docx']);
+    for (const t of ['/private/var/folders/xy/T/tekst-smoke-1/saved.docx', '/tmp/x.docx', '/Users/x/tekst-smoke-abc/saved.docx'])
+      assert.deepStrictEqual(r.addRecent(['/a.docx'], t, { tmpDirs: [tmp], ...mac }), ['/a.docx'], t);
+    assert.ok(r.isTempPath('/var/folders/ab/cd/T/x.docx', [], 'darwin'));
+    assert.ok(!r.isTempPath('/Users/x/Documents/Report.docx', [], 'darwin'));
+    assert.deepStrictEqual(r.removeRecent(['/a.docx', '/b.docx'], '/a.docx', 'darwin'), ['/b.docx']);
     assert.deepStrictEqual(r.existingRecent(['/a', '/b', '/c'], f => f !== '/b'), ['/a', '/c']);
-    assert.deepStrictEqual(r.addRecent(null, '/Users/x/n.docx'), ['/Users/x/n.docx']);
+    assert.deepStrictEqual(r.addRecent(null, '/Users/x/n.docx', mac), ['/Users/x/n.docx']);
   });
 
   await test('package.json: AGPL licence, Electron 45, editor bundled (devDependency)', () => {
@@ -1828,14 +1836,14 @@ async function test(name, fn) {
 
   await test('Mac App Store copy: save-all saves in place only; untitled and converted documents need the Save dialog', () => {
     const { saveTarget } = require('../src/main/save-target');
-    const o = { documentsDir: '/Users/x/Documents', exists: () => false, mas: true };
-    assert.strictEqual(saveTarget({ filePath: '/a/b.docx', canSaveInPlace: true }, o), '/a/b.docx');
-    for (const d of [{ filePath: null }, { filePath: '/a/b.rtf', canSaveInPlace: false }, { filePath: '/a/b.doc', canSaveInPlace: false }]) {
+    const o = { documentsDir: P('/Users/x/Documents'), exists: () => false, mas: true };
+    assert.strictEqual(saveTarget({ filePath: P('/a/b.docx'), canSaveInPlace: true }, o), P('/a/b.docx'));
+    for (const d of [{ filePath: null }, { filePath: P('/a/b.rtf'), canSaveInPlace: false }, { filePath: P('/a/b.doc'), canSaveInPlace: false }]) {
       assert.strictEqual(saveTarget(d, o), null, JSON.stringify(d));
     }
     // other copies unchanged
-    assert.strictEqual(saveTarget({ filePath: '/a/b.rtf', canSaveInPlace: false }, { ...o, mas: false }), '/a/b.docx');
-    assert.match(saveTarget({ filePath: null }, { ...o, mas: false }), /^\/Users\/x\/Documents\/Untitled /);
+    assert.strictEqual(saveTarget({ filePath: P('/a/b.rtf'), canSaveInPlace: false }, { ...o, mas: false }), P('/a/b.docx'));
+    assert.ok(saveTarget({ filePath: null }, { ...o, mas: false }).startsWith(P('/Users/x/Documents/Untitled ')));
   });
 
   await test('Mac App Store copy: writeDocx inPlace writes the same file without a temporary file next to it (works in a folder it may not write)', () => {
@@ -1845,17 +1853,21 @@ async function test(name, fn) {
     writeDocx(file, Buffer.from('first'));
     assert.deepStrictEqual(fs.readdirSync(dir), ['doc.docx']);
     const ino = fs.statSync(file).ino;
-    fs.chmodSync(dir, 0o555); // like the sandbox: the file may be written, its folder may not
+    // like the sandbox: the file may be written, its folder may not (a folder's mode bits mean nothing on Windows)
+    if (WIN) skippedOnWindows('a read-only folder by mode 0555 (POSIX permission bits); the in-place writes are checked');
+    else fs.chmodSync(dir, 0o555);
     try {
-      assert.throws(() => writeDocx(file, Buffer.from('second')), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
-      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'first', 'a failed save leaves the file as it was');
+      if (!WIN) {
+        assert.throws(() => writeDocx(file, Buffer.from('second')), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
+        assert.strictEqual(fs.readFileSync(file, 'utf8'), 'first', 'a failed save leaves the file as it was');
+      }
       writeDocx(file, Buffer.from('second, longer'), { inPlace: true });
       assert.strictEqual(fs.readFileSync(file, 'utf8'), 'second, longer');
       assert.strictEqual(fs.statSync(file).ino, ino, 'same file (its bookmark stays valid)');
       writeDocx(file, Buffer.from('3rd'), { inPlace: true });
       assert.strictEqual(fs.readFileSync(file, 'utf8'), '3rd', 'a shorter file is truncated');
       assert.deepStrictEqual(fs.readdirSync(dir), ['doc.docx']);
-    } finally { fs.chmodSync(dir, 0o755); }
+    } finally { if (!WIN) fs.chmodSync(dir, 0o755); }
   });
 
   await test('Mac App Store copy: settings keep bookmarks (validated, pruned to Open Recent; only in a MAS copy), pages never see or set them', () => {
