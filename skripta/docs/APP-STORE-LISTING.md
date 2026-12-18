@@ -1,6 +1,6 @@
 # Mac App Store listing: Skripta
 
-What is set in App Store Connect (app Apple ID 6849051601, bundle id `app.omnitask.Skripta`, SKU `skripta-mac`, version 1.1.2),
+What is set in App Store Connect (app Apple ID 6849051601, bundle id `app.omnitask.Skripta`, SKU `skripta-mac`, version 1.1.3, build 202612181046),
 through the App Store Connect API, as for XML Prikaz (`xmlviewer/docs/APP-STORE-LISTING.md`). Keep it in step with
 `README.md` and the Microsoft Store text in `../dokumenti-ui/docs/STORE-LISTING.md`. The texts mention no other
 platform, store or price.

@@ -750,7 +750,9 @@ Croatian "Slova: obrada teksta") and Skripta (6849051601, `skripta-mac`): app re
 listings (texts, categories, age rating, price, availability without China mainland, review detail with the same
 contact as XML Prikaz, screenshots) were set through the API the same day, from `<app>/docs/APP-STORE-LISTING.md` and
 `<app>/docs/appstore/`. Not yet done for them: the build upload, App Privacy (answers in each listing file) and the
-submission.
+submission. Skripta since then: 1.1.3 build 202612181046 uploaded on 2026-12-18 (validated, processed VALID), attached
+to the macOS version (now 1.1.3, PREPARE_FOR_SUBMISSION) with the App Review notes from its listing file; not
+submitted (a by-hand sandbox test of `dist/Skripta-mas-arm64/Skripta.app` comes first).
 
 1. Sandbox test (above), then `npm run store:mac` with the profile → `dist/XMLPrikaz-<version>-mas.pkg`.
 2. Validate, then upload:
