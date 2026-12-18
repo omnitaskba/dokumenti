@@ -2113,9 +2113,9 @@ class Book {
   }
 
   /** Saves sheet si as CSV; the document stays associated with the CSV (Save writes it again). */
-  async saveCSV(file, si, sep) {
+  async saveCSV(file, si, sep, opts = {}) {
     this.csvExport = { si, sep };
-    return this.save(file);
+    return this.save(file, opts);
   }
 
   // ------------------------------------------------------------ saving
@@ -2136,11 +2136,27 @@ class Book {
     }
   }
 
-  async save(file) {
+  /**
+   * Writes the workbook (or, after Save As CSV, the CSV) to `file`. Normally through a hidden temporary file next to it
+   * (`.name.tabele-tmp`), renamed over the target, so a failed write never leaves a half-written file.
+   * inPlace (a Mac App Store copy): the App Sandbox grants the picked or opened file only, not its folder, so a file
+   * next to it cannot be created. The whole file is built in memory first (an error there leaves the target
+   * untouched), then written over the target in one call (same file: its bookmark, Finder tags and permissions stay).
+   * Only a failure during that last write (disk full, the volume gone) can leave the target incomplete; the document
+   * stays unsaved in the window then, so it can be saved again or elsewhere.
+   */
+  async save(file, { inPlace = false } = {}) {
     file = file || this.filePath;
     if (!file) throw new Error('No file path given');
     if (/\.csv$/i.test(file) && this.csvExport) {
       const si = Math.min(this.csvExport.si, this.sheets.length - 1);
+      if (inPlace) {
+        fs.writeFileSync(file, this.toCSV(si, this.csvExport.sep || ','), 'utf8');
+        this.filePath = file;
+        this.sourceFormat = 'csv';
+        this.dirty = false;
+        return file;
+      }
       const tmpCsv = path.join(path.dirname(file), `.${path.basename(file)}.tabele-tmp`);
       try {
         fs.writeFileSync(tmpCsv, this.toCSV(si, this.csvExport.sep || ','), 'utf8');
@@ -2157,6 +2173,14 @@ class Book {
     this.csvExport = null;
     this._updateCachedResults();
     this.wb.calcProperties = Object.assign({}, this.wb.calcProperties || {}, { fullCalcOnLoad: true });
+    if (inPlace) {
+      const bytes = Buffer.from(await this.wb.xlsx.writeBuffer());
+      fs.writeFileSync(file, bytes);
+      this.filePath = file;
+      this.sourceFormat = 'xlsx';
+      this.dirty = false;
+      return file;
+    }
     const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tabele-tmp`);
     try {
       await this.wb.xlsx.writeFile(tmp);

@@ -3,7 +3,7 @@
 // classes, icons/icons.js = the icon pack, global DokumentiIcons; toolbar.js = the primary menu's strip layout,
 // global DokumentiToolbar; filemenu.js = the File button's dropdown, global DokumentiFileMenu; about/about.html + about.js = the About window; support/support.html, support.js,
 // support-settings.js = the report form, the diagnostics prompt and the Settings section) into src/renderer/generated/,
-// and about/about-main.js + about-preload.js plus the support module's main-process side into src/main/generated/. Run by `npm start` and scripts/build.js. The copies are
+// and about/about-main.js + about-preload.js plus the support, update and Mac App Store (mas/mas-files.js) modules' main-process side into src/main/generated/. Run by `npm start` and scripts/build.js. The copies are
 // GENERATED: never edit them here; change dokumenti-ui and re-run this script. test/run.js checks that
 // they match the source byte for byte.
 const fs = require('fs');
@@ -23,7 +23,9 @@ const MAIN_FILES = ['about/about-main.js', 'about/about-preload.js',
   'support/diagnostics-core.js', 'support/support-strings.json', 'support/stub-server.js', 'support/support-smoke.js',
   // the in-app updater (see ../dokumenti-ui/update/update-main.js; needs support-server.js above)
   'update/update-main.js', 'update/update-preload.js', 'update/update-core.js', 'update/win-installer.js',
-  'update/update-strings.json', 'update/update-stub-server.js', 'update/update-smoke.js'];
+  'update/update-strings.json', 'update/update-stub-server.js', 'update/update-smoke.js',
+  // file access in a Mac App Store copy (sandbox: bookmarks, held access, no single-instance lock; see main.js MAS)
+  'mas/mas-files.js'];
 const target = f => path.join(MAIN_FILES.includes(f) ? MAIN_TARGET : TARGET, path.basename(f));
 
 function sync({ quiet = false } = {}) {

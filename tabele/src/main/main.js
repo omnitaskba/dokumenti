@@ -14,6 +14,7 @@ const printer = require('../core/print');
 const csvFmt = require('../core/csv');
 const platform = require('./platform');
 const { menuTemplate } = require('./menu');
+const masFiles = require('./generated/mas-files');
 
 const t = (key, vars) => i18n.t(key, vars);
 t.lang = () => i18n.language();
@@ -25,6 +26,15 @@ const IS_MAC = process.platform === 'darwin';
 if (process.platform === 'win32' && !require('./generated/update-core').isStoreCopy()) app.setAppUserModelId(require('../../package.json').bundleId);
 
 const OPENABLE = ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'];
+// A Mac App Store copy: Electron's MAS build (process.mas), running in the App Sandbox. It may read and write a file
+// outside its container only once the user picked it (Open / Save dialog) or opened it from the Finder or the Dock, and
+// only that file, not its folder. So there: Save writes in place (book.save inPlace); the Open and Save dialogs ask for
+// security-scoped bookmarks, kept for Open Recent (settings `bookmarks`) and held while the document is open (`access`,
+// stopped when its window closes); no single-instance lock and no --save-all-and-quit (the updaters' path; the store
+// updates the app); untitled documents are never saved without a dialog. The shared updater is off (update-core.js
+// isStoreCopy); everything else behaves as in the direct-download app. ../dokumenti-ui/mas/mas-files.js has the rules.
+const MAS = masFiles.isMas();
+const access = masFiles.createAccess({ start: MAS ? bm => app.startAccessingSecurityScopedResource(bm) : null });
 const SMOKE = process.argv.includes('--smoke-test');
 // The smoke test must never touch the user's real settings: give it a throwaway userData dir.
 let smokeUserData = null;
@@ -39,10 +49,12 @@ if (SMOKE) {
 // `--save-all-and-quit [--result file.json]`: ask the running instance to save every document and quit
 // (used by `scripts/build.js --install`). The single-instance lock lives in the userData directory, so
 // smoke runs (temporary userData) never talk to the user's instance.
-const SAVE_ALL = process.argv.includes('--save-all-and-quit');
+// Not in a Mac App Store copy (no updater or installer there to send it).
+const SAVE_ALL = !MAS && process.argv.includes('--save-all-and-quit');
 const argValue = platform.argValue;
-// Chromium rewrites the argv it forwards, so the original argv + cwd travel as additionalData
-const primary = app.requestSingleInstanceLock({ argv: process.argv, cwd: process.cwd() });
+// Chromium rewrites the argv it forwards, so the original argv + cwd travel as additionalData. A Mac App Store copy takes
+// no lock (masFiles.useSingleInstanceLock): LaunchServices keeps one instance and hands it further files (open-file).
+const primary = masFiles.useSingleInstanceLock({ mas: MAS }) ? app.requestSingleInstanceLock({ argv: process.argv, cwd: process.cwd() }) : true;
 if (!primary) app.exit(0); // the request (files to open, or save-all) was forwarded to the running instance
 let settingsWin = null;
 // Report a problem / request a feature, and opt-in diagnostics (shared Dokumenti code, copied by scripts/sync-ui.js).
@@ -130,8 +142,11 @@ async function saveAll() {
     const from = doc.book.filePath || null;
     let to = null;
     try {
-      to = saveAllTarget({ filePath: from, sourceFormat: doc.book.sourceFormat }, { documentsDir: app.getPath('documents'), exists: fs.existsSync });
-      await doc.book.save(to);
+      to = saveAllTarget({ filePath: from, sourceFormat: doc.book.sourceFormat }, { documentsDir: app.getPath('documents'), exists: fs.existsSync, mas: MAS });
+      // a Mac App Store copy saves only in place without a dialog: the rest stays open and unsaved (an error keeps the
+      // caller from quitting); closing the window then asks, with the Save dialog
+      if (!to) { errors.push(`${from || displayName(doc)}: needs the Save dialog in a Mac App Store copy`); continue; }
+      await doc.book.save(to, { inPlace: MAS });
       doc.untitledN = 0;
       rememberRecent(to);
       updateTitle(doc);
@@ -245,7 +260,7 @@ function createWindow(book) {
   // from Explorer showed just "Tabele"): the title is the main process's alone (updateTitle)
   win.on('page-title-updated', e => e.preventDefault());
   win.on('close', e => onWindowClose(e, doc));
-  win.on('closed', () => docs.delete(id));
+  win.on('closed', () => { docs.delete(id); access.release(doc); }); // Mac App Store copy: the file's access ends with its window
   updateTitle(doc);
   return doc;
 }
@@ -272,32 +287,44 @@ function freshUntitled() {
   return [...docs.values()].find(d => !d.book.filePath && !d.book.dirty && d.book.undoStack.length === 0);
 }
 
-async function openPath(file) {
+// bookmark: the Open dialog's security-scoped bookmark for this file (Mac App Store copies only). There the file's
+// access (this bookmark, or the one Open Recent kept) starts before reading and is held by the document until its
+// window closes, so a later Save may write the file; a file from the Finder or the Dock needs none (granted until quit).
+async function openPath(file, { bookmark = null } = {}) {
   file = path.resolve(file);
   for (const d of docs.values()) {
-    if (d.book.filePath === file) { reveal(d.win); return d; }
+    if (d.book.filePath === file) {
+      if (MAS && masFiles.isBookmark(bookmark)) rememberRecent(file, bookmark);
+      reveal(d.win);
+      return d;
+    }
   }
+  const stop = MAS ? access.acquire(masFiles.isBookmark(bookmark) ? bookmark : (settings.get('bookmarks') || {})[file]) : null;
   let book;
   try {
     book = await Book.open(file, { sheetBase: t('sheet.defaultBase') }); // a CSV's one sheet: "List1" in Bosnian, as a new book
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: true, size: fileSize(file) });
   } catch (e) {
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: false, error: e, size: fileSize(file) });
+    if (stop) stop();
     await dialog.showMessageBox({ type: 'error', message: t('dialog.openError.message', { name: path.basename(file) }), detail: e.message });
     return null;
   }
-  rememberRecent(file);
+  rememberRecent(file, bookmark);
   console.log('[tabele] opened', file);
   const reuse = freshUntitled();
   if (reuse) {
     reuse.book = book;
     reuse.untitledN = 0;
+    access.replace(reuse, stop);
     updateTitle(reuse);
     reuse.win.webContents.send('doc:reload');
     reveal(reuse.win);
     return reuse;
   }
-  return createWindow(book);
+  const doc = createWindow(book);
+  access.hold(doc, stop);
+  return doc;
 }
 
 /** Bytes on disk, or undefined (for the diagnostics file event: size only, never the name). */
@@ -309,16 +336,23 @@ async function openDialog(win) {
   const r = await dialog.showOpenDialog(win || undefined, {
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: t('dialog.filter.spreadsheets'), extensions: OPENABLE }, { name: t('dialog.filter.allFiles'), extensions: ['*'] }],
+    securityScopedBookmarks: MAS, // Mac App Store copies: one bookmark per path (held while open, Open Recent after a restart)
   });
-  if (!r.canceled) for (const f of r.filePaths) await openPath(f);
+  if (!r.canceled) for (const [i, f] of r.filePaths.entries()) await openPath(f, { bookmark: (r.bookmarks || [])[i] || null });
 }
 
-/** Open Recent: macOS's list plus our own (settings.json `recentFiles`, shown in File > Open Recent). */
-function rememberRecent(file) {
+/** Open Recent: macOS's list plus our own (settings.json `recentFiles`, shown in File > Open Recent).
+ *  A Mac App Store copy lists only files it can open again after a restart: those with a bookmark from the Open or Save
+ *  dialog (now or earlier); others go on the system's list only (the Dock menu, which keeps its own bookmarks). */
+function rememberRecent(file, bookmark = null) {
   const tmpDirs = [os.tmpdir(), app.getPath('temp'), SMOKE ? app.getPath('documents') : null];
   if (recent.isTransient(file, { tmpDirs })) return;
   app.addRecentDocument(file);
+  const marks = settings.get('bookmarks') || {};
+  if (MAS && !masFiles.isBookmark(bookmark) && !masFiles.isBookmark(marks[file])) return;
   const next = recent.add(settings.get('recentFiles'), file, { tmpDirs });
+  const nextMarks = MAS ? masFiles.remember(marks, file, bookmark, next) : marks;
+  if (JSON.stringify(nextMarks) !== JSON.stringify(marks)) settings.set('bookmarks', nextMarks);
   if (JSON.stringify(next) !== JSON.stringify(settings.get('recentFiles'))) {
     settings.set('recentFiles', next);
     if (appReady) buildMenu();
@@ -328,12 +362,18 @@ function rememberRecent(file) {
 function clearRecent() {
   app.clearRecentDocuments();
   settings.set('recentFiles', []);
+  if (MAS) settings.set('bookmarks', {});
   buildMenu();
 }
 
 async function openRecent(file) {
-  if (!fs.existsSync(file)) {
+  // a Mac App Store copy cannot even look at the file without its bookmark's access
+  const exists = MAS
+    ? masFiles.withAccess(settings.get('bookmarks'), file, () => fs.existsSync(file), bm => app.startAccessingSecurityScopedResource(bm))
+    : fs.existsSync(file);
+  if (!exists) {
     settings.set('recentFiles', (settings.get('recentFiles') || []).filter(f => f !== file));
+    if (MAS) settings.set('bookmarks', masFiles.forget(settings.get('bookmarks'), file));
     buildMenu();
     await dialog.showMessageBox({ type: 'error', message: t('dialog.openError.message', { name: path.basename(file) }) });
     return;
@@ -347,6 +387,7 @@ async function openRecent(file) {
  */
 async function saveDoc(doc, saveAs, si = 0) {
   const book = doc.book;
+  let bookmark = null; // the Save dialog's (Mac App Store copies)
   let target = !saveAs && book.canSaveInPlace ? book.filePath : null;
   let asCsv = !saveAs && book.canSaveInPlace && book.sourceFormat === 'csv';
   if (!target) {
@@ -359,16 +400,17 @@ async function saveDoc(doc, saveAs, si = 0) {
       });
     }
     const base = book.filePath ? path.basename(book.filePath, path.extname(book.filePath)) : displayName(doc);
-    const dir = book.filePath ? path.dirname(book.filePath) : app.getPath('documents');
     let file = null;
     if (SMOKE && doc.smokeSaveAs) { file = doc.smokeSaveAs; doc.smokeSaveAs = null; } // the smoke test cannot drive the system panel
     else {
       const r = await dialog.showSaveDialog(doc.win, {
-        defaultPath: path.join(dir, base + '.xlsx'),
+        defaultPath: defaultSavePath(book, base + '.xlsx'),
         filters: [{ name: t('dialog.filter.excelWorkbook'), extensions: ['xlsx'] }, { name: t('dialog.filter.csv'), extensions: ['csv'] }],
+        securityScopedBookmarks: MAS, // Mac App Store copies: held while open, Open Recent after a restart
       });
       if (r.canceled || !r.filePath) return false;
       file = r.filePath;
+      bookmark = r.bookmark || null;
     }
     target = file;
     asCsv = /\.csv$/i.test(target);
@@ -385,8 +427,9 @@ async function saveDoc(doc, saveAs, si = 0) {
     }
   }
   try {
-    if (asCsv && (saveAs || !book.csvExport)) await book.saveCSV(target, Math.max(0, Math.min(si | 0, book.sheets.length - 1)), csvFmt.listSeparator(i18n.language()));
-    else await book.save(target);
+    // a Mac App Store copy writes in place (the sandbox grants the file, not its folder): see Book.save
+    if (asCsv && (saveAs || !book.csvExport)) await book.saveCSV(target, Math.max(0, Math.min(si | 0, book.sheets.length - 1)), csvFmt.listSeparator(i18n.language()), { inPlace: MAS });
+    else await book.save(target, { inPlace: MAS });
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: true, size: fileSize(target) });
   } catch (e) {
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: false, error: e });
@@ -395,9 +438,18 @@ async function saveDoc(doc, saveAs, si = 0) {
     return false;
   }
   doc.untitledN = 0;
-  rememberRecent(target);
+  if (MAS && bookmark) access.replace(doc, access.acquire(bookmark)); // the new file's access, held from now on
+  rememberRecent(target, bookmark);
   updateTitle(doc);
   return true;
+}
+
+/** The Save dialog's starting point: next to the document's file, else (untitled) the Documents folder. A Mac App Store
+ *  copy's Documents folder is inside its container, where the user would never find the file: there only the name is
+ *  given and the dialog opens in the folder it last used. */
+function defaultSavePath(book, name) {
+  if (book.filePath) return path.join(path.dirname(book.filePath), name);
+  return MAS ? name : path.join(app.getPath('documents'), name);
 }
 
 // ------------------------------------------------------------------ print / PDF
@@ -428,8 +480,7 @@ async function exportPdf(doc, si, o, file = null) {
     if (SMOKE && doc.smokePdf) file = doc.smokePdf;
     else {
       const base = doc.book.filePath ? path.basename(doc.book.filePath, path.extname(doc.book.filePath)) : displayName(doc);
-      const dir = doc.book.filePath ? path.dirname(doc.book.filePath) : app.getPath('documents');
-      const r = await dialog.showSaveDialog(doc.win, { defaultPath: path.join(dir, base + '.pdf'), filters: [{ name: t('dialog.filter.pdf'), extensions: ['pdf'] }] });
+      const r = await dialog.showSaveDialog(doc.win, { defaultPath: defaultSavePath(doc.book, base + '.pdf'), filters: [{ name: t('dialog.filter.pdf'), extensions: ['pdf'] }] });
       if (r.canceled || !r.filePath) return null;
       file = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf';
     }
@@ -476,7 +527,8 @@ function sendMenu(cmd, arg) {
 
 /** File > Open Recent: our own list (newest first) + Clear Menu. Same base names get their folder added. */
 function recentSubmenu() {
-  const list = settings.get('recentFiles') || [];
+  // a Mac App Store copy shows only entries it has a bookmark for (masFiles.recentVisible); opening one checks the file
+  const list = MAS ? masFiles.recentVisible(settings.get('recentFiles'), settings.get('bookmarks'), { mas: true }) : settings.get('recentFiles') || [];
   const names = list.map(f => path.basename(f));
   const items = list.map((f, i) => ({
     id: 'recent:' + i,
@@ -561,10 +613,10 @@ function setSetting(key, value) {
   if (changed && key === 'language') applyLanguage(value);
   if (changed && key !== 'language') {
     if (key === 'quickBar') buildMenu(); // View menu checkbox mirrors the setting
-    const all = settings.all();
+    const all = settings.forPage();
     for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('settings:changed', all);
   }
-  return settings.all();
+  return settings.forPage();
 }
 
 // ------------------------------------------------------------------ IPC
@@ -612,8 +664,9 @@ function handle(channel, fn, { mutates = false } = {}) {
 function registerIpc() {
   // not tied to a document window (the Settings window uses them too)
   ipcMain.on('i18n:sync', e => { e.returnValue = i18n.payload(); });
-  ipcMain.handle('settings:get', () => ({ values: settings.all(), languages: i18n.languages() }));
-  ipcMain.handle('settings:set', (_e, key, value) => setSetting(key, value));
+  // pages never see or set the security-scoped bookmarks (settings.forPage / pageMaySet)
+  ipcMain.handle('settings:get', () => ({ values: settings.forPage(), languages: i18n.languages() }));
+  ipcMain.handle('settings:set', (_e, key, value) => (settings.pageMaySet(key) ? setSetting(key, value) : settings.forPage()));
   // the Settings window fits its content (it grew a Diagnostics section whose details can be opened): content height in px
   ipcMain.handle('settings:fit', (e, height) => {
     const w = BrowserWindow.fromWebContents(e.sender);
@@ -792,7 +845,68 @@ function registerIpc() {
 
 // ------------------------------------------------------------------ smoke test
 
+// Smoke run of a Mac App Store copy (npm run store:mac:sandbox-test). The file must come through LaunchServices, as from
+// the Finder (a path on the command line is not granted in the sandbox):
+//   open -n -g -W --stdout <log> --stderr <log> -a "dist/Tabele-mas-arm64/Tabele.app" <dir>/tabele-smoke-mas.xlsx --args --smoke-test
+// (a copy of sample.xlsx; "tabele-smoke" keeps it off every recent list). It checks what the sandbox changes: the copy
+// is sandboxed, the folder of an opened file is not writable (why Save writes in place), Save writes the file in place
+// (same file, edit read back), Export as PDF works, the updater is off, About names the Mac App Store. The full smoke run
+// needs local stub servers (incoming connections, not granted) and a second instance (--save-all-and-quit), which a Mac
+// App Store copy does not have.
+async function runMasSmoke(files) {
+  const checks = [];
+  const check = (name, ok, info = '') => { checks.push(`${name} ${ok ? 'ok' : 'FAIL'}${info !== '' ? ' (' + info + ')' : ''}`); return ok; };
+  const finish = () => {
+    const ok = checks.length > 0 && checks.every(c => !/ FAIL( |$)/.test(c));
+    console.log((ok ? 'SMOKE OK: ' : 'SMOKE FAIL: ') + 'Mac App Store copy: ' + checks.join('; '));
+    try { fs.rmSync(smokeUserData, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    const smokeDocs = app.getPath('documents');
+    if (path.basename(smokeDocs).startsWith('tabele-smoke-documents-')) fs.rmSync(smokeDocs, { recursive: true, force: true });
+    app.exit(ok ? 0 : 1);
+  };
+  setTimeout(() => { check('finished in 120 s', false); finish(); }, 120000);
+  const container = process.env.APP_SANDBOX_CONTAINER_ID || '';
+  check('sandboxed', MAS && (!!container || os.homedir().includes('/Library/Containers/')), container || os.homedir());
+  check('no single-instance lock, no save-all', primary === true && !SAVE_ALL);
+  check('updater off', updater.menuItem() === null && updater.store === true);
+  const source = require('./generated/about-main').installSource('en');
+  check('About install source', source === 'Installed from the Mac App Store', source);
+  let doc = files[0] ? await openPath(files[0]) : null;
+  if (!doc) { await until(() => docs.size > 0, 5000); doc = [...docs.values()][0] || null; } // open-file after 'ready'
+  if (!check('open (Finder grant)', !!doc && !!doc.book.filePath, files[0] || 'no file came by open-file')) return finish();
+  const input = doc.book.filePath;
+  await doc.ready;
+  let sibling = 'created';
+  const probe = path.join(path.dirname(input), `.tabele-smoke-mas-probe-${process.pid}`);
+  try { fs.writeFileSync(probe, 'x'); fs.unlinkSync(probe); } catch (e) { sibling = e.code || String(e); }
+  check('folder not writable', sibling === 'EPERM' || sibling === 'EACCES', sibling);
+  const ino = fs.statSync(input).ino;
+  doc.book.setCellInput(0, 2, 1, '1300'); // B3
+  const saved = await saveDoc(doc, false);
+  let b3 = null;
+  try {
+    const ExcelJS = require('exceljs');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(input);
+    b3 = wb.worksheets[0].getCell('B3').value;
+  } catch (e) { b3 = 'unreadable: ' + e.message; }
+  check('save in place', saved && b3 === 1300 && fs.statSync(input).ino === ino && !doc.book.dirty, `B3 ${JSON.stringify(b3)}`);
+  const pdf = path.join(app.getPath('temp'), `tabele-smoke-${process.pid}.pdf`);
+  const res = await exportPdf(doc, 0, {}, pdf);
+  let size = 0;
+  try { size = fs.statSync(pdf).size; fs.unlinkSync(pdf); } catch (e) { /* missing */ }
+  check('export as PDF', !!res && size > 1000, size + ' bytes');
+  const wcId = doc.win.webContents.id;
+  createWindow(newBook()); // so closing the document's window does not end the run (window-all-closed)
+  doc.forceClose = true;
+  doc.win.close();
+  await until(() => !docs.has(wcId), 5000);
+  check('access released with the window', access.count(doc) === 0);
+  finish();
+}
+
 async function runSmoke(files) {
+  if (MAS) return runMasSmoke(files);
   const errors = [];
   // window focus changes (the smoke windows never take the focus; the user clicking one does), listed on failure
   const focusLog = [];
@@ -2363,7 +2477,7 @@ async function interactiveChecks(doc) {
 // ------------------------------------------------------------------ lifecycle
 
 app.on('before-quit', () => { quitting = true; });
-app.on('will-quit', () => settings.flush());
+app.on('will-quit', () => { settings.flush(); access.releaseAll(); });
 // macOS keeps running without windows (Dock, menu bar); Windows/Linux quit with the last window
 app.on('window-all-closed', () => { if (SMOKE || platform.quitWhenAllWindowsClosed(process.platform)) app.quit(); });
 app.on('activate', () => { if (appReady && docs.size === 0) createWindow(newBook()); });

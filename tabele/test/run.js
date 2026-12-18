@@ -1982,7 +1982,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     // Open Recent, drop), saveDoc (Save / Save As), saveAll, language change, every mutating command
     const fnBody = name => { const i = mainSrc.indexOf(name); assert.ok(i >= 0, name); return mainSrc.slice(i, mainSrc.indexOf('\n}\n', i)); };
     assert.match(fnBody('function createWindow('), /updateTitle\(doc\)/);
-    assert.match(fnBody('async function openPath('), /reuse\.book = book;[\s\S]*updateTitle\(reuse\)[\s\S]*return createWindow\(book\)/);
+    assert.match(fnBody('async function openPath('), /reuse\.book = book;[\s\S]*updateTitle\(reuse\)[\s\S]*createWindow\(book\)/);
     assert.match(fnBody('async function saveAll('), /updateTitle\(doc\)/);
     for (const caller of ['async function openDialog(', 'async function openRecent(']) assert.match(fnBody(caller), /openPath\(/);
     assert.match(mainSrc, /app\.on\('second-instance'[\s\S]{0,600}openPath\(f\)/);
@@ -2197,6 +2197,159 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
       for (const f of ['Tabele/Tabele.exe', 'Tabele/resources/app.asar', 'Tabele/resources/THIRD-PARTY-NOTICES.txt']) assert.ok(names.includes(f), f);
       assert.equal(dir.files.find(f => f.path === 'Tabele/Tabele.exe').uncompressedSize, fs.statSync(exePath).size);
     }
+  });
+
+  // ------------------------------------------------------------------ Mac App Store copy (process.mas, App Sandbox)
+  await test('Mac App Store copy: updater off, About names the Mac App Store, shared file-access helpers (self-test), synced', () => {
+    const core = require('../src/main/generated/update-core');
+    const mas = { platform: 'darwin', mas: true };
+    assert.strictEqual(core.isStoreCopy(mas), true);
+    assert.strictEqual(core.storeKind(mas), 'mac');
+    for (const p of [{ platform: 'darwin' }, { platform: 'darwin', mas: false }]) assert.strictEqual(core.isStoreCopy(p), false, JSON.stringify(p));
+    // the macOS app menu has no "Check for Updates…" when the updater's menuItem() is null (a store copy)
+    const { menuTemplate } = require('../src/main/menu');
+    const actions = new Proxy({}, { get: () => () => {} });
+    const ids = upd => menuTemplate({ platform: 'darwin', t: k => k, appName: 'Tabele', actions, recent: [], quickBar: true, report: null, updates: upd })[0]
+      .submenu.filter(i => i.id).map(i => i.id);
+    assert.ok(!ids(null).includes('checkForUpdates'));
+    assert.ok(ids({ id: 'checkForUpdates', label: 'u' }).includes('checkForUpdates'), 'the direct-download app keeps it');
+    const Module = require('module');
+    const load = Module._load;
+    Module._load = function (r, ...a) { return r === 'electron' ? { app: {}, BrowserWindow: function () {}, ipcMain: { handle() {} } } : load.call(this, r, ...a); };
+    let about;
+    try { about = require('../src/main/generated/about-main'); } finally { Module._load = load; }
+    assert.strictEqual(about.installSource('en', mas), 'Installed from the Mac App Store');
+    assert.strictEqual(about.installSource('en', { platform: 'darwin' }), null);
+    // the shared helpers: their own self-test, and the generated copy is in the sync list
+    assert.match(execFileSyncNode(path.join(__dirname, '..', '..', 'dokumenti-ui', 'mas', 'test.js'), []), /mas self-test: \d+ passed, 0 failed/);
+    assert.ok(require('../scripts/sync-ui').MAIN_FILES.includes('mas/mas-files.js'));
+  });
+
+  await test('Mac App Store copy: main.js wiring (no lock, no save-all, bookmarks in Open and Save, access held per window, in-place saves)', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /const MAS = masFiles\.isMas\(\);/);
+    assert.match(main, /const access = masFiles\.createAccess\(\{ start: MAS \? bm => app\.startAccessingSecurityScopedResource\(bm\) : null \}\);/);
+    assert.match(main, /const SAVE_ALL = !MAS && process\.argv\.includes\('--save-all-and-quit'\);/);
+    assert.match(main, /const primary = masFiles\.useSingleInstanceLock\(\{ mas: MAS \}\) \? app\.requestSingleInstanceLock\(\{ argv: process\.argv, cwd: process\.cwd\(\) \}\) : true;/);
+    assert.equal((main.match(/requestSingleInstanceLock\(/g) || []).length, 1);
+    // bookmarks asked for in the Open dialog and the Save dialog (not in Export as PDF, which is not reopened)
+    assert.equal((main.match(/securityScopedBookmarks: MAS,/g) || []).length, 2);
+    assert.match(main, /for \(const \[i, f\] of r\.filePaths\.entries\(\)\) await openPath\(f, \{ bookmark: \(r\.bookmarks \|\| \[\]\)\[i\] \|\| null \}\);/);
+    assert.match(main, /bookmark = r\.bookmark \|\| null;/);
+    // access: started on open, held by the document, released when its window closes; Save As replaces it
+    assert.match(main, /const stop = MAS \? access\.acquire\(/);
+    assert.match(main, /access\.hold\(doc, stop\);/);
+    assert.match(main, /win\.on\('closed', \(\) => \{ docs\.delete\(id\); access\.release\(doc\); \}\);/);
+    assert.match(main, /if \(MAS && bookmark\) access\.replace\(doc, access\.acquire\(bookmark\)\);/);
+    // every document save writes in place in a MAS copy; save-all never picks a new file there
+    assert.equal((main.match(/\{ inPlace: MAS \}/g) || []).length, 3);
+    assert.match(main, /exists: fs\.existsSync, mas: MAS \}\);/);
+    // Open Recent by bookmarks, never fs.existsSync alone, in a MAS copy
+    assert.match(main, /masFiles\.recentVisible\(settings\.get\('recentFiles'\), settings\.get\('bookmarks'\), \{ mas: true \}\)/);
+    assert.match(main, /masFiles\.withAccess\(settings\.get\('bookmarks'\), file, \(\) => fs\.existsSync\(file\),/);
+    // pages never see or set the bookmarks
+    assert.match(main, /ipcMain\.handle\('settings:get', \(\) => \(\{ values: settings\.forPage\(\), languages: i18n\.languages\(\) \}\)\);/);
+    assert.match(main, /settings\.pageMaySet\(key\) \? setSetting\(key, value\) : settings\.forPage\(\)/);
+    assert.ok(!/send\('settings:changed', settings\.all\(\)\)|const all = settings\.all\(\);/.test(main));
+    // untitled documents: the Save dialog never starts in the container's hidden Documents folder
+    assert.match(main, /return MAS \? name : path\.join\(app\.getPath\('documents'\), name\);/);
+    assert.match(main, /if \(MAS\) return runMasSmoke\(files\);/);
+  });
+
+  await test('Mac App Store copy: save-all saves in place only; untitled and converted documents need the Save dialog', () => {
+    const { saveAllTarget } = require('../src/core/savetarget');
+    const exists = () => false;
+    const docs = '/Users/x/Documents';
+    assert.equal(saveAllTarget({ filePath: '/a/b.xlsx', sourceFormat: 'xlsx' }, { documentsDir: docs, exists, mas: true }), '/a/b.xlsx');
+    for (const d of [{ filePath: null }, { filePath: '/a/b.csv', sourceFormat: 'csv' }, { filePath: '/a/b.xls', sourceFormat: 'xls' }]) {
+      assert.equal(saveAllTarget(d, { documentsDir: docs, exists, mas: true }), null, JSON.stringify(d));
+    }
+    // other copies unchanged
+    assert.equal(saveAllTarget({ filePath: '/a/b.csv', sourceFormat: 'csv' }, { documentsDir: docs, exists }), '/a/b.xlsx');
+    assert.match(saveAllTarget({ filePath: null }, { documentsDir: docs, exists }), /^\/Users\/x\/Documents\/Untitled /);
+  });
+
+  await test('Mac App Store copy: Book.save inPlace writes the same file without a temporary file next to it (works in a folder it may not write)', async () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'inplace-'));
+    const file = path.join(dir, 'book.xlsx');
+    const b = Book.create();
+    b.setCellInput(0, 0, 0, 'first');
+    await b.save(file);
+    const ino = fs.statSync(file).ino;
+    fs.chmodSync(dir, 0o555); // like the sandbox: the file may be written, its folder may not
+    try {
+      b.setCellInput(0, 0, 0, 'second');
+      await assert.rejects(b.save(file), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
+      assert.ok(b.dirty);
+      await b.save(file, { inPlace: true });
+      assert.ok(!b.dirty);
+      assert.equal(fs.statSync(file).ino, ino, 'same file (its bookmark stays valid)');
+      assert.deepEqual(fs.readdirSync(dir), ['book.xlsx']);
+      const re = await Book.open(file);
+      assert.equal(re.getInput(0, 0, 0), 'second');
+    } finally { fs.chmodSync(dir, 0o755); }
+    const dir2 = fs.mkdtempSync(path.join(tmp, 'inplace-csv-'));
+    const csvFile = path.join(dir2, 'data.csv');
+    fs.writeFileSync(csvFile, 'old\n');
+    const ino2 = fs.statSync(csvFile).ino;
+    fs.chmodSync(dir2, 0o555);
+    try {
+      const c = Book.create();
+      c.setCellInput(0, 0, 0, 'a');
+      c.setCellInput(0, 0, 1, 'b');
+      await c.saveCSV(csvFile, 0, ',', { inPlace: true });
+      assert.equal(fs.statSync(csvFile).ino, ino2);
+      assert.match(fs.readFileSync(csvFile, 'utf8'), /a,b/);
+      assert.equal(c.sourceFormat, 'csv');
+      assert.deepEqual(fs.readdirSync(dir2), ['data.csv']);
+    } finally { fs.chmodSync(dir2, 0o755); }
+  });
+
+  await test('Mac App Store copy: settings keep bookmarks (validated; only in a MAS copy), pages never see or set them', () => {
+    const settings = require('../src/main/settings');
+    const dir = fs.mkdtempSync(path.join(tmp, 'mas-settings-'));
+    const bm = Buffer.from('bookmark-bytes-for-a').toString('base64');
+    const stored = JSON.stringify({ language: 'en', recentFiles: ['/x/a.xlsx'], bookmarks: { '/x/a.xlsx': bm } });
+    fs.writeFileSync(path.join(dir, 'settings.json'), stored);
+    settings.load(dir, { locales: ['en'], mas: false });
+    assert.ok(!('bookmarks' in settings.all()), 'other copies have no bookmarks setting');
+    assert.throws(() => settings.set('bookmarks', {}), /Unknown setting/);
+    fs.writeFileSync(path.join(dir, 'settings.json'), stored);
+    settings.load(dir, { locales: ['en'], mas: true });
+    assert.deepEqual(settings.get('bookmarks'), { '/x/a.xlsx': bm });
+    assert.ok(!('bookmarks' in settings.forPage()) && 'recentFiles' in settings.forPage() && 'bookmarks' in settings.all());
+    assert.equal(settings.pageMaySet('bookmarks'), false);
+    assert.equal(settings.pageMaySet('quickBar'), true);
+    assert.throws(() => settings.set('bookmarks', { '/x/a.xlsx': 'not a bookmark!' }), /Invalid/);
+    assert.throws(() => settings.set('bookmarks', []), /Invalid/);
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ language: 'en', bookmarks: { '/x/a.xlsx': 'bad!' } }));
+    settings.load(dir, { locales: ['en'], mas: true });
+    assert.deepEqual(settings.get('bookmarks'), {}, 'a damaged value falls back to none');
+  });
+
+  await test('Mac App Store build: entitlements (sandbox, user-selected, bookmarks, network client, print; helpers inherit), npm scripts, build.js --mas', () => {
+    const plist = require('plist');
+    const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
+    const ent = plist.parse(read('build', 'entitlements.mas.plist'));
+    assert.deepEqual(Object.keys(ent).sort(), ['com.apple.security.app-sandbox', 'com.apple.security.files.bookmarks.app-scope',
+      'com.apple.security.files.user-selected.read-write', 'com.apple.security.network.client', 'com.apple.security.print']);
+    assert.ok(Object.values(ent).every(v => v === true));
+    assert.deepEqual(plist.parse(read('build', 'entitlements.mas.inherit.plist')), { 'com.apple.security.app-sandbox': true, 'com.apple.security.inherit': true });
+    // the build adds the application group and (with a profile) the identifiers, for this app's bundle id
+    const sm = require('../../dokumenti-ui/scripts/store-mac');
+    const pkg = require('../package.json');
+    assert.equal(pkg.bundleId, 'app.omnitask.Tabele');
+    const full = sm.appEntitlements(ent, { teamId: '22FX9VSZ3M', bundleId: pkg.bundleId, restricted: true });
+    assert.deepEqual(full['com.apple.security.application-groups'], ['22FX9VSZ3M.app.omnitask.Tabele']);
+    assert.equal(full['com.apple.application-identifier'], '22FX9VSZ3M.app.omnitask.Tabele');
+    assert.equal(full['com.apple.developer.team-identifier'], '22FX9VSZ3M');
+    assert.equal(sm.pkgName('Tabele', pkg.version, 'universal'), `Tabele-${pkg.version}-mas.pkg`);
+    assert.equal(pkg.scripts['store:mac'], 'node scripts/build.js --mas');
+    assert.equal(pkg.scripts['store:mac:sandbox-test'], 'node scripts/build.js --mas --sandbox-test');
+    const build = read('scripts', 'build.js');
+    assert.match(build, /storeMac\(\)\.run\(\{ appName: 'Tabele', fileBase: 'Tabele', root, pkg, packageApp \}\)/);
+    assert.match(build, /async function packageApp\(\{ arch = 'arm64', publicRelease = false, platform = 'darwin', extendInfo = \{\} \} = \{\}\)/);
+    assert.match(build, /\/\^\\\/build\\\/entitlements\\\.\[\\w\.\]\+\\\.plist\$\//, 'no entitlements file inside the app');
   });
 
   await test('save error: localised detail by error code, file name only, en/bs', () => {

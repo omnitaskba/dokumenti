@@ -142,6 +142,7 @@ npm test          # core round-trip tests (plain Node, no Electron)
 npm start         # run in development
 npm run build     # -> dist/Tabele-darwin-arm64/Tabele.app (arm64, ad-hoc signed)
 npm run release   # signed + notarised dist/Tabele-<version>-arm64.dmg (see Release builds below)
+npm run store:mac # Mac App Store .pkg (needs the App Store profile); store:mac:sandbox-test runs here (see Mac App Store)
 node scripts/build.js --install   # build + install to /Applications/Tabele.app (see below)
 npm run smoke     # packaged app: edit/recalc/save, auto-fit, colours, chrome layout, tooltips, language switch,
                   # quick bar, Home group / borders / merge / fill handle / formula point mode / AutoSum / status bar,
@@ -235,6 +236,46 @@ copyright, `LSMinimumSystemVersion` from Electron), sign inside-out with the har
 checks, path + size + sha256. `-- --skip-notarize` signs only; `-- --dry-run` prints the commands; `-- --universal`
 builds an arm64 + x86_64 app (`dist/Tabele-<version>-universal.dmg`). It never installs.
 
+## Mac App Store (`npm run store:mac`)
+
+`node scripts/build.js --mas` builds Electron's Mac App Store variant through the shared
+`../dokumenti-ui/scripts/store-mac.js` (the procedure, inputs and checklist: `../dokumenti-ui/docs/RELEASING.md`
+"Mac App Store"): universal `dist/Tabele-mas-universal/Tabele.app`, sandboxed, signed with Apple Distribution and the
+App Store provisioning profile, and `dist/Tabele-<version>-mas.pkg` for App Store Connect. Bundle id
+`app.omnitask.Tabele` (package.json `bundleId`), team 22FX9VSZ3M. `-- --dry-run` checks every input first.
+`npm run store:mac:sandbox-test` builds `dist/Tabele-mas-arm64/Tabele.app` signed with Apple Development, which runs here.
+
+Entitlements: `build/entitlements.mas.plist` (app-sandbox, files.user-selected.read-write, files.bookmarks.app-scope,
+network.client, print; the build adds the application group and the identifier keys) and
+`build/entitlements.mas.inherit.plist` (helpers). In the app, a Mac App Store copy (`process.mas`, `MAS` in
+`src/main/main.js`; file-access rules in the shared `../dokumenti-ui/mas/mas-files.js`):
+
+- **Save writes in place** (`Book.save(file, { inPlace: true })`): the sandbox grants the picked or opened file, not its
+  folder, so the usual hidden temporary file next to it cannot be created. The whole file is built in memory first, then
+  written over the target in one call (same file, so its bookmark, Finder tags and permissions stay). A failure while
+  building leaves the file untouched; only a failure during that last write (disk full, disk removed) can leave it
+  incomplete, and the document then stays unsaved in its window.
+- **Bookmarks**: the Open and Save dialogs ask for security-scoped bookmarks. A document opened or saved through them
+  holds its file's access until its window closes, so a later Save can write it, also after reopening it from Open
+  Recent after a restart. Open Recent lists only files with a bookmark (settings.json `bookmarks`, never sent to a page) and
+  checks a file inside its bookmark's access. Files opened from the Finder or the Dock icon work (granted until quit)
+  but get no bookmark, so they go on the system's recent list (Dock menu) only. Tabele's window has no drop target.
+- **No single-instance lock, no `--save-all-and-quit`** (the updater's and installer's path), and the shared updater is
+  off (`update-core.js isStoreCopy`); About shows "Installed from the Mac App Store".
+- **Untitled documents are never saved without a dialog**: save-all saves only `.xlsx` files in place and reports the
+  others (`savetarget.js` `mas`); nothing in a store copy calls save-all today. Closing or quitting asks per unsaved
+  document as everywhere, with the Save dialog, which starts in the folder it last used (the container's Documents
+  folder, where `app.getPath('documents')` points, is hidden from the user). Export as PDF does the same.
+- Settings, print files and the smoke run's files are inside the container (`~/Library/Containers/app.omnitask.Tabele/`),
+  apart from the direct-download copy's.
+
+Sandbox smoke run (the file must come through LaunchServices, as from the Finder; a command-line path is not granted):
+`open -n -g -W --stdout out.log -a dist/Tabele-mas-arm64/Tabele.app <dir>/tabele-smoke-mas.xlsx --args --smoke-test`
+with a copy of `sample.xlsx` (it is edited and saved). It checks: sandboxed, the file's folder is not writable, Save in
+place (edit read back, same file), Export as PDF, updater off, About's install source, access released with the
+window, and prints `SMOKE OK: Mac App Store copy: …`. The full smoke run is not possible there (local stub servers need
+incoming connections; save-all needs a second instance).
+
 ## Licence, About, public release
 
 - **Tabele is GPL-3.0-only (because it bundles HyperFormula, GPLv3)** (`LICENSE`, official text from gnu.org). package.json: `license`, `author` and `copyright`
@@ -262,6 +303,7 @@ src/core/      book.js (workbook model), style.js (style → CSS), importers.js 
                print.js (print/PDF HTML + pagination), pdfcheck.js (page count / text of a PDF, for the checks),
                autofit.js (fit-width maths) and palette.js (colours), both shared with the renderer,
                savetarget.js (where save-all saves), quickbar.js (quick bar candidates + ranking)
+build/         icons, entitlements.mac.plist (Developer ID release), entitlements.mas*.plist (Mac App Store)
 src/i18n/      en.json, bs.json (strings), t.js (t() helper, main + renderer), index.js (main side)
 src/main/      main.js (windows, menus, file IO, IPC), settings.js (settings.json), preload.js
 src/renderer/  index.html, style.css, app.js (virtualised grid), settings.html/.js (Settings window),
