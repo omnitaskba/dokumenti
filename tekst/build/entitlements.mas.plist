@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Mac App Store copy of Slova: the capabilities of the app bundle itself (npm run store:mac, through
+  ../dokumenti-ui/scripts/store-mac.js). The build adds to a copy of this file, in dist/mas/entitlements.app.plist:
+    com.apple.security.application-groups  [<team id>.<bundle id>]  (Electron's MAS build names its shared memory and
+                                                                       Mach ports after this group; ElectronTeamID in
+                                                                       Info.plist gives the team id)
+    com.apple.application-identifier       <team id>.<bundle id>      (store build, and a sandbox test with a profile:
+    com.apple.developer.team-identifier    <team id>                   restricted keys, only valid with a profile)
+  with team 22FX9VSZ3M and the bundle id from package.json (app.omnitask.Tekst: the identifier kept from before the
+  rename to Slova).
+  Keep this file to what the app does:
+    app-sandbox                    required for the Mac App Store
+    files.user-selected.read-write open and save the files the user picked (Open / Save dialogs, Insert ▸ Image's
+                                   file chooser, Finder "Open With", the Dock icon); Save writes them in place
+                                   (src/main/save-target.js writeDocx)
+    files.bookmarks.app-scope      security-scoped bookmarks: Open Recent after a restart, and the access held while a
+                                   document is open (../dokumenti-ui/mas/mas-files.js)
+    network.client                 Report a problem / Request a feature and opt-in diagnostics (main-process requests to
+                                   dokumenti.omnitask.ba); the editor windows themselves never reach the network
+    print                          File ▸ Print… (webContents.print with the system print dialog)
+  No camera, microphone, USB, downloads folder or incoming network: the app uses none of them. /usr/bin/textutil
+  (.doc/.rtf/.odt → .docx) and /usr/bin/id -F (the name on comments) run as child processes and inherit this sandbox.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+  <key>com.apple.security.files.bookmarks.app-scope</key>
+  <true/>
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <key>com.apple.security.print</key>
+  <true/>
+</dict>
+</plist>

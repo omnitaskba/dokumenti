@@ -24,10 +24,13 @@ function userDataDir(appData, { platform = process.platform } = {}) {
  * to Slova.app and relaunches from there. Returns { action: 'rename', from, to, relaunch } or { action: 'skip', reason }.
  *   platform, packaged (app.isPackaged), execPath (process.execPath), exists(path) -> boolean,
  *   pendingFiles: files the launch should open (open-file / argv): skipped this time, tried again next launch.
+ *   mas: a Mac App Store copy (process.mas). Never renamed: the store installs Slova.app itself, updates it, and
+ *   the sandbox may not touch the bundle (Tekst.app only ever came from the direct download).
  */
-function renamePlan({ platform, packaged, execPath, exists, pendingFiles = [] }) {
+function renamePlan({ platform, packaged, execPath, exists, pendingFiles = [], mas = false }) {
   const skip = reason => ({ action: 'skip', reason });
   if (platform !== 'darwin') return skip('not macOS');
+  if (mas) return skip('Mac App Store copy');
   if (!packaged) return skip('not packaged');
   const p = path.posix;
   const macos = p.dirname(execPath || '');

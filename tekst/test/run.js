@@ -1736,6 +1736,167 @@ async function test(name, fn) {
     assert.deepStrictEqual(bad, []);
   });
 
+  // ------------------------------------------------------------------ Mac App Store copy (process.mas, App Sandbox)
+  await test('Mac App Store copy: updater off, About names the Mac App Store, shared file-access helpers (self-test), synced', () => {
+    const core = require('../src/main/generated/update-core');
+    const mas = { platform: 'darwin', mas: true };
+    assert.strictEqual(core.isStoreCopy(mas), true);
+    assert.strictEqual(core.storeKind(mas), 'mac');
+    for (const p of [{ platform: 'darwin' }, { platform: 'darwin', mas: false }]) assert.strictEqual(core.isStoreCopy(p), false, JSON.stringify(p));
+    // the macOS app menu has no "Check for Updates…" when the updater's menuItem() is null (a store copy)
+    const { menuTemplate } = require('../src/main/menu');
+    const actions = new Proxy({}, { get: () => () => () => {} });
+    const ids = upd => menuTemplate({ platform: 'darwin', t: k => k, actions, recent: [], updates: upd })[0].submenu.filter(i => i.id).map(i => i.id);
+    assert.ok(!ids(null).includes('checkForUpdates'));
+    assert.ok(ids({ id: 'checkForUpdates', label: 'u' }).includes('checkForUpdates'), 'the direct-download app keeps it');
+    const Module = require('module');
+    const load = Module._load;
+    Module._load = function (r, ...a) { return r === 'electron' ? { app: {}, BrowserWindow: function () {}, ipcMain: { handle() {} } } : load.call(this, r, ...a); };
+    let about;
+    try { about = require('../src/main/generated/about-main'); } finally { Module._load = load; }
+    assert.strictEqual(about.installSource('en', mas), 'Installed from the Mac App Store');
+    assert.strictEqual(about.installSource('en', { platform: 'darwin' }), null);
+    // the shared helpers: their own self-test, and the generated copy is in the sync list and matches its source
+    assert.match(execFileSync(process.execPath, [path.join(root, '..', 'dokumenti-ui', 'mas', 'test.js')], { encoding: 'utf8' }), /mas self-test: \d+ passed, 0 failed/);
+    assert.ok(require('../scripts/sync-ui').MAIN_FILES.includes('mas/mas-files.js'));
+    assert.strictEqual(readSrc('src', 'main', 'generated', 'mas-files.js'), fs.readFileSync(path.join(root, '..', 'dokumenti-ui', 'mas', 'mas-files.js'), 'utf8'));
+    // no self-rename in a store copy (the store installs Slova.app; the sandbox may not touch the bundle)
+    const { renamePlan } = require('../src/main/legacy');
+    const tekstApp = { platform: 'darwin', packaged: true, execPath: '/Applications/Tekst.app/Contents/MacOS/Slova', exists: () => false, pendingFiles: [] };
+    assert.deepStrictEqual(renamePlan({ ...tekstApp, mas: true }), { action: 'skip', reason: 'Mac App Store copy' });
+    assert.strictEqual(renamePlan(tekstApp).action, 'rename', 'the direct-download app still renames');
+  });
+
+  await test('Mac App Store copy: main.js wiring (no lock, no save-all, no rename, bookmarks in Open and Save, access held per window, in-place saves)', () => {
+    const main = readSrc('src', 'main', 'main.js');
+    assert.match(main, /const MAS = masFiles\.isMas\(\);/);
+    assert.match(main, /const access = masFiles\.createAccess\(\{ start: MAS \? bm => app\.startAccessingSecurityScopedResource\(bm\) : null \}\);/);
+    assert.match(main, /const SAVE_ALL = !MAS && process\.argv\.includes\('--save-all-and-quit'\);/);
+    assert.match(main, /if \(!SMOKE && masFiles\.useSingleInstanceLock\(\{ mas: MAS \}\)\) \{/);
+    assert.strictEqual((main.match(/requestSingleInstanceLock\(/g) || []).length, 1);
+    assert.match(main, /legacy\.renamePlan\(\{ platform: process\.platform, packaged: app\.isPackaged, execPath: process\.execPath, exists: f => fs\.existsSync\(f\), pendingFiles, mas: MAS \}\)/);
+    // bookmarks asked for in the Open dialog and the Save dialog (not in Export as PDF, which is not reopened)
+    assert.strictEqual((main.match(/securityScopedBookmarks: MAS,/g) || []).length, 2);
+    assert.match(main, /for \(const \[i, f\] of r\.filePaths\.entries\(\)\) await openPath\(f, \{ bookmark: \(r\.bookmarks \|\| \[\]\)\[i\] \|\| null \}\);/);
+    assert.match(main, /bookmark = r\.bookmark \|\| null;/);
+    // access: started on open, held by the document, released when its window closes; Save As replaces it
+    assert.match(main, /const stop = MAS \? access\.acquire\(/);
+    assert.match(main, /access\.hold\(doc, stop\);/);
+    assert.match(main, /win\.on\('closed', \(\) => \{ docs\.delete\(id\); access\.release\(doc\); \}\);/);
+    assert.match(main, /if \(MAS && bookmark\) access\.replace\(doc, access\.acquire\(bookmark\)\);/);
+    assert.match(main, /app\.on\('will-quit', \(\) => access\.releaseAll\(\)\);/);
+    // every save writes in place in a MAS copy; save-all never picks a new file there
+    assert.match(main, /writeDocx\(target, Buffer\.from\(bytes\), \{ inPlace: MAS \}\);/);
+    assert.ok(!/\.tekst-\$\{process\.pid\}\.tmp/.test(main), 'no temporary-file save of its own in main.js (save-target.js writeDocx)');
+    assert.match(main, /saveTarget\(doc, \{ documentsDir: app\.getPath\('documents'\), mas: MAS \}\);\n[\s\S]{0,300}if \(!to\) throw new Error/);
+    // Open Recent by bookmarks, never fs.existsSync alone, in a MAS copy
+    assert.match(main, /masFiles\.recentVisible\(settings\.load\(\)\.recent, settings\.load\(\)\.bookmarks, \{ mas: true \}\)/);
+    assert.match(main, /masFiles\.withAccess\(settings\.load\(\)\.bookmarks, file, \(\) => fs\.existsSync\(file\),/);
+    assert.match(main, /settings\.update\(MAS \? \{ recent: \[\], bookmarks: \{\} \} : \{ recent: \[\] \}\);/);
+    // pages never see or set the bookmarks
+    assert.match(main, /ipcMain\.handle\('settings:get', \(\) => settings\.forPage\(\)\);/);
+    assert.match(main, /ipcMain\.handle\('settings:set', \(_e, patch\) => settings\.forPage\(applySettings\(settings\.forPagePatch\(patch\)\)\)\);/);
+    assert.match(main, /webContents\.send\('settings:changed', settings\.forPage\(s\)\)/);
+    // untitled documents: the Save dialogs (Save, Export as PDF) never start in the container's hidden Documents folder
+    assert.match(main, /return MAS \? name : path\.join\(app\.getPath\('documents'\), name\);/);
+    assert.strictEqual((main.match(/defaultPath: defaultSavePath\(doc, base \+ '\.(docx|pdf)'\)/g) || []).length, 2);
+    assert.ok(!/defaultPath: path\.join\(dir,/.test(main));
+    // textutil: the picked file copied into the temporary folder first; /usr/bin/id falls back to the account name
+    assert.match(main, /if \(MAS\) \{\n\s*src = path\.join\(dir, 'source' \+ path\.extname\(file\)\);\n\s*fs\.copyFileSync\(file, src\);/);
+    assert.match(main, /\} catch \(e\) \{ userNameCache = short; \}/);
+    assert.match(main, /if \(SMOKE && MAS\) \{[\s\S]{0,120}require\('\.\/smoke-mas'\)\.runMasSmoke\(/);
+  });
+
+  await test('Mac App Store copy: save-all saves in place only; untitled and converted documents need the Save dialog', () => {
+    const { saveTarget } = require('../src/main/save-target');
+    const o = { documentsDir: '/Users/x/Documents', exists: () => false, mas: true };
+    assert.strictEqual(saveTarget({ filePath: '/a/b.docx', canSaveInPlace: true }, o), '/a/b.docx');
+    for (const d of [{ filePath: null }, { filePath: '/a/b.rtf', canSaveInPlace: false }, { filePath: '/a/b.doc', canSaveInPlace: false }]) {
+      assert.strictEqual(saveTarget(d, o), null, JSON.stringify(d));
+    }
+    // other copies unchanged
+    assert.strictEqual(saveTarget({ filePath: '/a/b.rtf', canSaveInPlace: false }, { ...o, mas: false }), '/a/b.docx');
+    assert.match(saveTarget({ filePath: null }, { ...o, mas: false }), /^\/Users\/x\/Documents\/Untitled /);
+  });
+
+  await test('Mac App Store copy: writeDocx inPlace writes the same file without a temporary file next to it (works in a folder it may not write)', () => {
+    const { writeDocx } = require('../src/main/save-target');
+    const dir = fs.mkdtempSync(path.join(tmp, 'inplace-'));
+    const file = path.join(dir, 'doc.docx');
+    writeDocx(file, Buffer.from('first'));
+    assert.deepStrictEqual(fs.readdirSync(dir), ['doc.docx']);
+    const ino = fs.statSync(file).ino;
+    fs.chmodSync(dir, 0o555); // like the sandbox: the file may be written, its folder may not
+    try {
+      assert.throws(() => writeDocx(file, Buffer.from('second')), e => ['EACCES', 'EPERM'].includes(e.code), 'the temporary-file save needs the folder');
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'first', 'a failed save leaves the file as it was');
+      writeDocx(file, Buffer.from('second, longer'), { inPlace: true });
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'second, longer');
+      assert.strictEqual(fs.statSync(file).ino, ino, 'same file (its bookmark stays valid)');
+      writeDocx(file, Buffer.from('3rd'), { inPlace: true });
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), '3rd', 'a shorter file is truncated');
+      assert.deepStrictEqual(fs.readdirSync(dir), ['doc.docx']);
+    } finally { fs.chmodSync(dir, 0o755); }
+  });
+
+  await test('Mac App Store copy: settings keep bookmarks (validated, pruned to Open Recent; only in a MAS copy), pages never see or set them', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'mas-settings-'));
+    const Module = require('module');
+    const load = Module._load;
+    const fakeApp = { getPath: () => dir, getPreferredSystemLanguages: () => ['en-US'], getLocale: () => 'en-US' };
+    Module._load = function (r, ...a) { return r === 'electron' ? { app: fakeApp } : load.call(this, r, ...a); };
+    const id = require.resolve('../src/main/settings');
+    delete require.cache[id];
+    let settings;
+    try { settings = require('../src/main/settings'); } finally { Module._load = load; }
+    try {
+      const bm = Buffer.from('bookmark-bytes-for-a').toString('base64');
+      const stored = JSON.stringify({ language: 'en', recent: ['/x/a.docx'], bookmarks: { '/x/a.docx': bm, '/x/gone.docx': bm } });
+      fs.writeFileSync(path.join(dir, 'settings.json'), stored);
+      settings.setMas(false);
+      assert.ok(!('bookmarks' in settings.load()), 'other copies have no bookmarks setting');
+      assert.ok(!('bookmarks' in settings.update({ bookmarks: { '/x/a.docx': bm } })));
+      fs.writeFileSync(path.join(dir, 'settings.json'), stored);
+      settings.setMas(true);
+      assert.deepStrictEqual(settings.load().bookmarks, { '/x/a.docx': bm }, 'only entries on the recent list');
+      assert.ok(!('bookmarks' in settings.forPage()) && 'recent' in settings.forPage());
+      assert.deepStrictEqual(settings.forPagePatch({ spelling: false, bookmarks: {} }), { spelling: false });
+      assert.deepStrictEqual(settings.forPagePatch(null), {});
+      assert.deepStrictEqual(settings.update({ bookmarks: { '/x/a.docx': 'not a bookmark!' } }).bookmarks, {}, 'a damaged value falls back to none');
+      assert.deepStrictEqual(settings.update({ bookmarks: { '/x/a.docx': bm } }).bookmarks, { '/x/a.docx': bm });
+      assert.deepStrictEqual(settings.update({ recent: [] }).bookmarks, {}, 'removed from Open Recent: the bookmark goes too');
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')).bookmarks, {});
+    } finally {
+      settings.setMas(false);
+      delete require.cache[id];
+    }
+  });
+
+  await test('Mac App Store build: entitlements (sandbox, user-selected, bookmarks, network client, print; helpers inherit), npm scripts, build.js --mas', () => {
+    const plist = require('plist');
+    const ent = plist.parse(readSrc('build', 'entitlements.mas.plist'));
+    assert.deepStrictEqual(Object.keys(ent).sort(), ['com.apple.security.app-sandbox', 'com.apple.security.files.bookmarks.app-scope',
+      'com.apple.security.files.user-selected.read-write', 'com.apple.security.network.client', 'com.apple.security.print']);
+    assert.ok(Object.values(ent).every(v => v === true));
+    assert.deepStrictEqual(plist.parse(readSrc('build', 'entitlements.mas.inherit.plist')), { 'com.apple.security.app-sandbox': true, 'com.apple.security.inherit': true });
+    // the build adds the application group and (with a profile) the identifiers, for this app's bundle id (kept from Tekst)
+    const sm = require('../../dokumenti-ui/scripts/store-mac');
+    const pkg = require('../package.json');
+    assert.strictEqual(pkg.bundleId, 'app.omnitask.Tekst');
+    const full = sm.appEntitlements(ent, { teamId: '22FX9VSZ3M', bundleId: pkg.bundleId, restricted: true });
+    assert.deepStrictEqual(full['com.apple.security.application-groups'], ['22FX9VSZ3M.app.omnitask.Tekst']);
+    assert.strictEqual(full['com.apple.application-identifier'], '22FX9VSZ3M.app.omnitask.Tekst');
+    assert.strictEqual(full['com.apple.developer.team-identifier'], '22FX9VSZ3M');
+    assert.strictEqual(sm.pkgName('Slova', pkg.version, 'universal'), `Slova-${pkg.version}-mas.pkg`);
+    assert.strictEqual(pkg.scripts['store:mac'], 'node scripts/build.js --mas');
+    assert.strictEqual(pkg.scripts['store:mac:sandbox-test'], 'node scripts/build.js --mas --sandbox-test');
+    const build = readSrc('scripts', 'build.js');
+    assert.match(build, /storeMac\(\)\.run\(\{ appName: NAME, fileBase: NAME, root, pkg, packageApp \}\)/);
+    assert.match(build, /async function packageApp\(\{ arch = 'arm64', publicRelease = false, platform = 'darwin', extendInfo = \{\} \} = \{\}\)/);
+    assert.match(build, /\/\^\\\/build\\\/entitlements\\\.\[\\w\.\]\+\\\.plist\$\//, 'no entitlements file inside the app');
+    assert.ok(build.indexOf("if (process.argv.includes('--mas'))") < build.indexOf("execFileSync('codesign'"), '--mas returns before the ad-hoc signature');
+  });
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

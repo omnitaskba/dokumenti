@@ -12,17 +12,28 @@ app.setPath('userData', legacy.userDataDir(app.getPath('appData')));
 const { execFile } = require('child_process');
 const i18n = require('../i18n');
 const settings = require('./settings');
-const { saveTarget, stalledSaveMessage } = require('./save-target');
+const { saveTarget, stalledSaveMessage, writeDocx } = require('./save-target');
 const paperLib = require('../shared/paper');
 const { saveErrorDetail } = require('./save-error');
 const recent = require('./recent');
 const platformLib = require('./platform');
 const { menuTemplate } = require('./menu');
+const masFiles = require('./generated/mas-files');
 
 const { t } = i18n;
 const APP_NAME = require('../../package.json').productName; // "Slova" (formerly Tekst)
 app.setName(APP_NAME);
 const IS_MAC = process.platform === 'darwin';
+// A Mac App Store copy: Electron's MAS build (process.mas), running in the App Sandbox. It may read and write a file
+// outside its container only once the user picked it (Open / Save dialog) or opened it from the Finder or the Dock, and
+// only that file, not its folder. So there: Save writes in place (save-target.js writeDocx); the Open and Save dialogs
+// ask for security-scoped bookmarks, kept for Open Recent (settings `bookmarks`) and held while the document is open
+// (`access`, stopped when its window closes); no single-instance lock, no --save-all-and-quit (the updaters' path; the
+// store updates the app) and no Tekst.app → Slova.app self-rename; untitled documents are never saved without a dialog.
+// The shared updater is off (update-core.js isStoreCopy); everything else behaves as in the direct-download app.
+// ../dokumenti-ui/mas/mas-files.js has the rules.
+const MAS = masFiles.isMas();
+const access = masFiles.createAccess({ start: MAS ? bm => app.startAccessingSecurityScopedResource(bm) : null });
 // Windows: taskbar grouping / jump list identity; the installer's Start-menu shortcut uses the same id
 // Not in a Microsoft Store copy: there Windows gives the app its identity from the package (an own id would split it
 // from its Start-menu entry and taskbar pin).
@@ -35,7 +46,8 @@ const DOCX = FORMATS.docx;
 const CONVERTED = FORMATS.converted;
 const SMOKE = process.argv.includes('--smoke-test');
 // `--save-all-and-quit [--result <json>]`: ask the running instance to save everything and quit.
-const SAVE_ALL = process.argv.includes('--save-all-and-quit');
+// Not in a Mac App Store copy (no updater or installer there to send it).
+const SAVE_ALL = !MAS && process.argv.includes('--save-all-and-quit');
 // Smoke-harness host for the save-all test (see smoke.js runSaveAllHost); needs TEKST_USER_DATA.
 const SMOKE_HOST = process.argv.includes('--smoke-saveall-host');
 // Smoke-harness check of the macOS self-rename (test/smoke.js renameTest): `--smoke-rename --result <json>` from a copy
@@ -117,7 +129,9 @@ function writeJsonAtomic(file, data) {
 // Normal second launches forward their files to the running instance; `--save-all-and-quit`
 // forwards a save-all request and waits for the instance to write the result file.
 // The --smoke-test run has its own temporary profile and takes no lock, so it never meets a user instance.
-if (!SMOKE) {
+// A Mac App Store copy takes no lock (masFiles.useSingleInstanceLock): LaunchServices keeps one instance and hands it
+// further files (open-file); inside the sandbox a lock that cannot be taken would quit every start.
+if (!SMOKE && masFiles.useSingleInstanceLock({ mas: MAS })) {
   const resultPath = SAVE_ALL ? path.resolve(argValue(process.argv, '--result') || path.join(os.tmpdir(), `tekst-save-all-${process.pid}.json`)) : null;
   if (SAVE_ALL) fs.rmSync(resultPath, { force: true });
   // the second instance's own argv and cwd travel as additionalData: on Windows Chromium may add switches to the
@@ -171,10 +185,20 @@ function ext(file) {
 
 // ------------------------------------------------------------------ documents
 
+// macOS textutil converts .doc/.rtf/.odt; the .docx goes to a new folder in the temporary folder. In a Mac App Store
+// copy textutil runs inside the app's sandbox (a child process inherits it), and the folder is the container's own
+// temporary folder. There the picked file is first copied next to the output (the main process holds its access), so
+// textutil never depends on the user's grant reaching a child process.
 function textutilToDocx(file) {
-  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tekst-')), path.basename(file, path.extname(file)) + '.docx');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tekst-'));
+  const out = path.join(dir, path.basename(file, path.extname(file)) + '.docx');
+  let src = file;
+  if (MAS) {
+    src = path.join(dir, 'source' + path.extname(file));
+    fs.copyFileSync(file, src);
+  }
   return new Promise((resolve, reject) => {
-    execFile('/usr/bin/textutil', ['-convert', 'docx', '-output', out, file], (err, _stdout, stderr) => {
+    execFile('/usr/bin/textutil', ['-convert', 'docx', '-output', out, src], (err, _stdout, stderr) => {
       if (err) return reject(new Error((stderr || err.message).trim()));
       resolve(out);
     });
@@ -279,7 +303,7 @@ function createWindow(file = null, loaded = null) {
   win.on('page-title-updated', e => e.preventDefault()); // the window title is ours, not the page's
   win.webContents.on('context-menu', (_e, params) => { onContextMenu(doc, params).catch(err => console.error('[tekst] context menu failed', err)); });
   win.on('close', e => onWindowClose(e, doc));
-  win.on('closed', () => docs.delete(id));
+  win.on('closed', () => { docs.delete(id); access.release(doc); }); // Mac App Store copy: the file's access ends with its window
   updateTitle(doc);
   return doc;
 }
@@ -310,16 +334,25 @@ function freshUntitled() {
   return [...docs.values()].find(d => !d.filePath && !d.dirty);
 }
 
-async function openPath(file) {
+// bookmark: the Open dialog's security-scoped bookmark for this file (Mac App Store copies only). There the file's
+// access (this bookmark, or the one Open Recent kept) starts before reading and is held by the document until its
+// window closes, so a later Save may write the file; a file from the Finder or the Dock needs none (granted until quit).
+async function openPath(file, { bookmark = null } = {}) {
   file = path.resolve(file);
   for (const d of docs.values()) {
-    if (platformLib.sameFile(d.filePath, file, process.platform)) { reveal(d.win); return d; }
+    if (platformLib.sameFile(d.filePath, file, process.platform)) {
+      if (MAS && masFiles.isBookmark(bookmark)) noteRecent(file, bookmark);
+      reveal(d.win);
+      return d;
+    }
   }
+  const stop = MAS ? access.acquire(masFiles.isBookmark(bookmark) ? bookmark : (settings.load().bookmarks || {})[file]) : null;
   let loaded;
   try {
     loaded = await loadFile(file);
     support.fileEvent({ action: 'open', format: ext(file), ok: true, size: loaded.bytes.length });
   } catch (e) {
+    if (stop) stop();
     support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file) });
     if (e.docxOnly) console.warn('[tekst] not opened (Slova for Windows opens .docx files only):', file);
     if (SMOKE) console.error('[tekst] open failed', e.message);
@@ -327,10 +360,11 @@ async function openPath(file) {
     else await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail: e.message });
     return null;
   }
-  noteRecent(file);
+  noteRecent(file, bookmark);
   console.log('[tekst] opened', file);
   const reuse = freshUntitled();
   const doc = createWindow(file, loaded);
+  access.hold(doc, stop);
   if (reuse) reuse.win.close(); // replace the empty untitled window
   return doc;
 }
@@ -339,23 +373,22 @@ async function openDialog(win) {
   const r = await dialog.showOpenDialog(win || undefined, {
     properties: ['openFile', 'multiSelections'],
     filters: platformLib.openDialogFilters(process.platform, t),
+    securityScopedBookmarks: MAS, // Mac App Store copies: one bookmark per path (held while open, Open Recent after a restart)
   });
-  if (!r.canceled) for (const f of r.filePaths) await openPath(f);
+  if (!r.canceled) for (const [i, f] of r.filePaths.entries()) await openPath(f, { bookmark: (r.bookmarks || [])[i] || null });
 }
 
-function writeAtomic(target, bytes) {
-  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.tekst-${process.pid}.tmp`);
-  try {
-    fs.writeFileSync(tmp, bytes);
-    fs.renameSync(tmp, target);
-  } catch (e) {
-    try { fs.unlinkSync(tmp); } catch (e2) { /* nothing to clean up */ }
-    throw e;
-  }
+/** The Save dialog's starting point: next to the document's file, else (untitled) the Documents folder. A Mac App Store
+ *  copy's Documents folder is inside its container, where the user would never find the file: there only the name is
+ *  given and the dialog opens in the folder it last used. */
+function defaultSavePath(doc, name) {
+  if (doc.filePath) return path.join(path.dirname(doc.filePath), name);
+  return MAS ? name : path.join(app.getPath('documents'), name);
 }
 
 // Called by the renderer with the exported .docx bytes.
 async function saveDoc(doc, bytes, saveAs) {
+  let bookmark = null; // the Save dialog's (Mac App Store copies)
   let target = !saveAs && doc.canSaveInPlace ? doc.filePath : null;
   if (SMOKE && doc.smokeTarget) target = doc.smokeTarget;
   if (doc.forcedTarget) target = doc.forcedTarget; // save-all: target chosen by saveTarget(), no dialog
@@ -369,17 +402,19 @@ async function saveDoc(doc, bytes, saveAs) {
       });
     }
     const base = doc.filePath ? path.basename(doc.filePath, path.extname(doc.filePath)) : displayName(doc);
-    const dir = doc.filePath ? path.dirname(doc.filePath) : app.getPath('documents');
     const r = await dialog.showSaveDialog(doc.win, {
-      defaultPath: path.join(dir, base + '.docx'),
+      defaultPath: defaultSavePath(doc, base + '.docx'),
       filters: [{ name: t('filter.docx'), extensions: ['docx'] }],
+      securityScopedBookmarks: MAS, // Mac App Store copies: held while open, Open Recent after a restart
     });
     if (r.canceled || !r.filePath) return false;
     target = r.filePath;
+    bookmark = r.bookmark || null;
     if (!/\.docx$/i.test(target)) target += '.docx';
   }
   try {
-    writeAtomic(target, Buffer.from(bytes));
+    // a Mac App Store copy writes in place (the sandbox grants the file, not its folder): see save-target.js writeDocx
+    writeDocx(target, Buffer.from(bytes), { inPlace: MAS });
     support.fileEvent({ action: 'save', format: 'docx', ok: true, size: bytes.byteLength || bytes.length });
   } catch (e) {
     support.fileEvent({ action: 'save', format: 'docx', ok: false, error: e, size: bytes.byteLength || bytes.length });
@@ -393,7 +428,8 @@ async function saveDoc(doc, bytes, saveAs) {
     doc.format = 'docx';
     doc.canSaveInPlace = true;
     doc.untitled = null;
-    noteRecent(target);
+    if (MAS && bookmark) access.replace(doc, access.acquire(bookmark)); // the new file's access, held from now on
+    noteRecent(target, bookmark);
   }
   doc.savedTo = target;
   doc.dirty = false;
@@ -447,7 +483,10 @@ async function saveAllDocs() {
       let to;
       keepAwake(doc, true);
       try {
-        to = saveTarget(doc, { documentsDir: app.getPath('documents') });
+        to = saveTarget(doc, { documentsDir: app.getPath('documents'), mas: MAS });
+        // a Mac App Store copy saves only in place without a dialog: the rest stays open and unsaved (an error keeps the
+        // caller from quitting); closing the window then asks, with the Save dialog
+        if (!to) throw new Error('needs the Save dialog in a Mac App Store copy');
         doc.forcedTarget = to;
         doc.silent = true;
         doc.silentError = null;
@@ -510,8 +549,12 @@ function focusedDoc() {
 
 // Our own list in settings.json (newest first, max 10, no temp/smoke files) plus macOS's list
 // (app.addRecentDocument: Dock menu). The File ▸ Open Recent submenu is built from ours.
-function noteRecent(file) {
+// A Mac App Store copy lists only files it can open again after a restart: those with a bookmark from the Open or Save
+// dialog (now or earlier), kept in settings `bookmarks`; others go on the system's list only (the Dock menu, which keeps
+// its own bookmarks).
+function noteRecent(file, bookmark = null) {
   if (TEST_MODE && !process.env.TEKST_TEST_RECENT) return;
+  if (MAS) return noteRecentMas(file, bookmark);
   const next = recent.addRecent(settings.load().recent, file, { tmpDirs: [os.tmpdir(), app.getPath('temp')], platform: process.platform });
   if (JSON.stringify(next) === JSON.stringify(settings.load().recent)) return;
   settings.update({ recent: next });
@@ -519,19 +562,48 @@ function noteRecent(file) {
   buildMenu();
 }
 
+function noteRecentMas(file, bookmark) {
+  const tmpDirs = [os.tmpdir(), app.getPath('temp')];
+  if (recent.isTempPath(file, tmpDirs, process.platform)) return;
+  if (!TEST_MODE) { try { app.addRecentDocument(file); } catch (e) { /* not fatal */ } }
+  const s = settings.load();
+  const marks = s.bookmarks || {};
+  if (!masFiles.isBookmark(bookmark) && !masFiles.isBookmark(marks[path.resolve(file)])) return;
+  const next = recent.addRecent(s.recent, file, { tmpDirs, platform: process.platform });
+  const nextMarks = masFiles.remember(marks, path.resolve(file), bookmark, next);
+  if (JSON.stringify(next) === JSON.stringify(s.recent) && JSON.stringify(nextMarks) === JSON.stringify(marks)) return;
+  settings.update({ recent: next, bookmarks: nextMarks });
+  buildMenu();
+}
+
 function clearRecent() {
-  settings.update({ recent: [] });
+  settings.update(MAS ? { recent: [], bookmarks: {} } : { recent: [] });
   if (!TEST_MODE) { try { app.clearRecentDocuments(); } catch (e) { /* not fatal */ } }
   buildMenu();
 }
 
+// Mac App Store copy: Open Recent checks the file inside its bookmark's access (without it the app cannot even see
+// whether the file exists after a restart); a missing file leaves the list with its bookmark.
+async function openRecentMas(file) {
+  const exists = masFiles.withAccess(settings.load().bookmarks, file, () => fs.existsSync(file), bm => app.startAccessingSecurityScopedResource(bm));
+  if (!exists) {
+    const s = settings.load();
+    settings.update({ recent: recent.removeRecent(s.recent, file, process.platform), bookmarks: masFiles.forget(s.bookmarks, file) });
+    buildMenu();
+    await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }) });
+    return null;
+  }
+  return openPath(file);
+}
+
 function recentSubmenu() {
-  const list = recent.existingRecent(settings.load().recent, f => fs.existsSync(f));
+  // a Mac App Store copy shows only entries it has a bookmark for (masFiles.recentVisible); opening one checks the file
+  const list = MAS ? masFiles.recentVisible(settings.load().recent, settings.load().bookmarks, { mas: true }) : recent.existingRecent(settings.load().recent, f => fs.existsSync(f));
   const names = list.map(f => path.basename(f));
   const items = list.map((f, i) => ({
     // same name twice: add the folder, as macOS does
     label: names.filter(n => n === names[i]).length > 1 ? `${names[i]} — ${path.basename(path.dirname(f))}` : names[i],
-    click: () => openPath(f),
+    click: () => (MAS ? openRecentMas(f) : openPath(f)),
   }));
   if (items.length) items.push({ type: 'separator' });
   items.push({ id: 'clearRecent', label: t('menu.file.clearRecent'), enabled: list.length > 0, click: clearRecent });
@@ -583,8 +655,7 @@ async function exportOrPrint(doc, bytes, kind) {
     if (SMOKE && (doc.smokePdfTarget || process.env.TEKST_PDF_OUT)) target = doc.smokePdfTarget || process.env.TEKST_PDF_OUT;
     else {
       const base = doc.filePath ? path.basename(doc.filePath, path.extname(doc.filePath)) : displayName(doc);
-      const dir = doc.filePath ? path.dirname(doc.filePath) : app.getPath('documents');
-      const r = await dialog.showSaveDialog(doc.win, { defaultPath: path.join(dir, base + '.pdf'), filters: [{ name: t('filter.pdf'), extensions: ['pdf'] }] });
+      const r = await dialog.showSaveDialog(doc.win, { defaultPath: defaultSavePath(doc, base + '.pdf'), filters: [{ name: t('filter.pdf'), extensions: ['pdf'] }] });
       if (r.canceled || !r.filePath) return { ok: false, canceled: true };
       target = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf';
     }
@@ -687,7 +758,7 @@ function applySettings(patch) {
   updater.refresh();
   for (const d of docs.values()) {
     updateTitle(d);
-    if (!d.win.isDestroyed()) d.win.webContents.send('settings:changed', s);
+    if (!d.win.isDestroyed()) d.win.webContents.send('settings:changed', settings.forPage(s));
   }
   return s;
 }
@@ -778,8 +849,9 @@ function registerIpc() {
     if (doc.silent) { doc.silentError = detail ? `${message} ${detail}` : message; return null; }
     return dialog.showMessageBox(doc.win, { type: 'warning', message, detail });
   });
-  ipcMain.handle('settings:get', () => settings.load());
-  ipcMain.handle('settings:set', (_e, patch) => applySettings(patch));
+  // pages never see or set the security-scoped bookmarks (settings.forPage / forPagePatch)
+  ipcMain.handle('settings:get', () => settings.forPage());
+  ipcMain.handle('settings:set', (_e, patch) => settings.forPage(applySettings(settings.forPagePatch(patch))));
   handle('renderer:ready', (doc, report) => { doc.resolveReady(report); return true; });
   handle('print:ready', () => true);
   handle('app:about', () => { about.open(); return true; }); // the Help tab's About button (as the menu item)
@@ -826,6 +898,7 @@ function blockNetwork() {
 // ------------------------------------------------------------------ lifecycle
 
 app.on('before-quit', () => { quitting = true; });
+app.on('will-quit', () => access.releaseAll()); // Mac App Store copy: every document's file access ends
 // macOS: stay running (the smoke test exits explicitly). Windows/Linux: closing the last window quits (not while the
 // second process of --save-all-and-quit only waits for its result).
 app.on('window-all-closed', () => { if (!SMOKE && !SMOKE_HOST && !secondary && platformLib.quitWhenAllWindowsClosed(process.platform)) app.quit(); });
@@ -842,7 +915,7 @@ app.on('web-contents-created', (_e, wc) => {
 function selfRename({ pendingFiles, args = [] }) {
   let plan;
   try {
-    plan = legacy.renamePlan({ platform: process.platform, packaged: app.isPackaged, execPath: process.execPath, exists: f => fs.existsSync(f), pendingFiles });
+    plan = legacy.renamePlan({ platform: process.platform, packaged: app.isPackaged, execPath: process.execPath, exists: f => fs.existsSync(f), pendingFiles, mas: MAS });
     if (plan.action !== 'rename') return { renamed: false, reason: plan.reason };
     fs.accessSync(path.dirname(plan.from), fs.constants.W_OK); // e.g. a standard user and an admin-owned folder: no relaunch scheduled
   } catch (e) {
@@ -895,6 +968,12 @@ app.whenReady().then(async () => {
   appReady = true;
   const files = [...pendingOpen, ...argvFiles(process.argv)];
   pendingOpen = [];
+  if (SMOKE && MAS) { // a Mac App Store copy's smoke run (smoke-mas.js): what the sandbox changes
+    return require('./smoke-mas').runMasSmoke({
+      files, openPath, docs, createWindow, fullUserName, access, updater, noLock: !masFiles.useSingleInstanceLock({ mas: MAS }), saveAll: SAVE_ALL,
+      renamePlan: () => legacy.renamePlan({ platform: process.platform, packaged: app.isPackaged, execPath: process.execPath, exists: f => fs.existsSync(f), pendingFiles: [], mas: MAS }),
+    });
+  }
   if (SMOKE) return require('./smoke').runSmoke({ files, openPath, docs, applySettings, about, support, updater });
   if (SMOKE_HOST) return require('./smoke').runSaveAllHost({ files, openPath, docs, createWindow, applySettings });
   for (const f of files) await openPath(f);

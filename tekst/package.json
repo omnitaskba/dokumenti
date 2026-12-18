@@ -34,6 +34,8 @@
     "build:win": "node scripts/build.js --win",
     "installer:win": "node scripts/build.js --win --installer",
     "store:win": "node scripts/build.js --win --store",
+    "store:mac": "node scripts/build.js --mas",
+    "store:mac:sandbox-test": "node scripts/build.js --mas --sandbox-test",
     "release": "node scripts/build.js --release",
     "smoke": "node test/smoke.js",
     "probe": "node scripts/fidelity-probe.js"

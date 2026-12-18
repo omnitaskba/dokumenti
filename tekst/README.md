@@ -163,6 +163,7 @@ npm test          # plain-Node tests: sample, docx checker, textutil, i18n (all 
 npm start         # bundle the renderer and run in development
 npm run build     # -> dist/Slova-darwin-arm64/Slova.app (arm64, ad-hoc signed, verified)
 npm run release   # signed + notarised dist/Slova-<version>-arm64.dmg (see Release builds below)
+npm run store:mac # Mac App Store .pkg (needs the App Store profile); store:mac:sandbox-test runs here (see Mac App Store)
 node scripts/build.js --install   # build + replace /Applications/Slova.app (saves and reopens open documents, see below)
 npm run smoke     # packaged app: look checks, open sample.docx, type, switch language, save, check the saved file
 npm run probe     # dev check: what survives an unchanged open → save (comments, tracked changes, …)
@@ -327,6 +328,57 @@ copyright, `LSMinimumSystemVersion` from Electron), sign inside-out with the har
 checks, path + size + sha256. `-- --skip-notarize` signs only; `-- --dry-run` prints the commands; `-- --universal`
 builds an arm64 + x86_64 app (`dist/Slova-<version>-universal.dmg`). It never installs.
 
+## Mac App Store (`npm run store:mac`)
+
+`node scripts/build.js --mas` builds Electron's Mac App Store variant through the shared
+`../dokumenti-ui/scripts/store-mac.js` (the procedure, inputs and checklist: `../dokumenti-ui/docs/RELEASING.md`
+"Mac App Store"): universal `dist/Slova-mas-universal/Slova.app`, sandboxed, signed with Apple Distribution and the
+App Store provisioning profile, and `dist/Slova-<version>-mas.pkg` for App Store Connect. Bundle id
+**`app.omnitask.Tekst`** (package.json `bundleId`, kept from the Tekst days like the settings folder and the update
+key), team 22FX9VSZ3M. `-- --dry-run` checks every input first. `npm run store:mac:sandbox-test` builds
+`dist/Slova-mas-arm64/Slova.app` signed with Apple Development, which runs here.
+
+Entitlements: `build/entitlements.mas.plist` (app-sandbox, files.user-selected.read-write, files.bookmarks.app-scope,
+network.client, print; the build adds the application group and the identifier keys) and
+`build/entitlements.mas.inherit.plist` (helpers). In the app, a Mac App Store copy (`process.mas`, `MAS` in
+`src/main/main.js`; file-access rules in the shared `../dokumenti-ui/mas/mas-files.js`):
+
+- **Save writes in place** (`save-target.js writeDocx(…, { inPlace: true })`): the sandbox grants the picked or opened
+  file, not its folder, so the usual hidden `.<name>.tekst-<pid>.tmp` next to it cannot be created. The renderer has
+  exported the whole .docx before main writes it over the target in one call (same file, so its bookmark, Finder tags
+  and permissions stay). Only a failure during that write (disk full, disk removed) can leave it incomplete, and the
+  document then stays unsaved in its window.
+- **Bookmarks**: the Open and Save dialogs ask for security-scoped bookmarks. A document opened or saved through them
+  holds its file's access until its window closes, so a later Save can write it, also after reopening it from Open
+  Recent after a restart. Open Recent lists only files with a bookmark (settings.json `bookmarks`, never sent to or
+  accepted from a page) and checks a file inside its bookmark's access. Files opened from the Finder or the Dock icon
+  work (granted until quit) but get no bookmark, so they go on the system's recent list (Dock menu) only. Slova's
+  window has no drop target (a file dropped on it is ignored, as in every copy).
+- **No single-instance lock, no `--save-all-and-quit`, no Tekst.app → Slova.app self-rename** (`legacy.renamePlan`
+  `mas`), and the shared updater is off (`update-core.js isStoreCopy`); About shows "Installed from the Mac App Store".
+- **Untitled and converted documents are never saved without a dialog**: save-all saves only `.docx` files in place and
+  reports the others (`save-target.js saveTarget` `mas`); nothing in a store copy calls save-all today. The Save and
+  Export as PDF dialogs of an untitled document get only the file name and open in the folder they last used (the
+  container's Documents folder, where `app.getPath('documents')` points, is hidden from the user).
+- **textutil and `id -F`** run as child processes and inherit the sandbox. A `.doc`/`.rtf`/`.odt` is first copied into
+  the container's temporary folder and converted there (the sandbox test showed textutil can read a Finder-granted file
+  directly too; the copy keeps the conversion independent of how the access was granted). The author name comes from
+  `/usr/bin/id -F`, else the account name (`os.userInfo()`).
+- Not changed, and expected to work through the system's own grants (not tested in the sandbox, it needs a person at
+  the panel): Insert ▸ Image's file chooser (Chromium's open panel; the renderer reads the picked image) and File ▸
+  Print… with the system dialog. Settings, the temporary profile of a smoke run and textutil's output are inside the
+  container (`~/Library/Containers/app.omnitask.Tekst/`), apart from the direct-download copy's.
+
+Sandbox smoke run (`src/main/smoke-mas.js`; the files must come through LaunchServices, as from the Finder; a
+command-line path is not granted):
+`open -n -g -W --stdout out.log -a "$PWD/dist/Slova-mas-arm64/Slova.app" <dir>/tekst-smoke-mas.docx <dir>/tekst-smoke-mas.rtf --args --smoke-test`
+with a copy of `sample.docx` (it is edited and saved) and an `.rtf` containing `RTF smoke čćžšđ` (e.g.
+`textutil -convert rtf` of a text file). It checks: sandboxed, no lock / save-all / self-rename, updater off, About's
+install source, the author name (`id -F`), both files opened (the .rtf through textutil), the file's folder is not
+writable, Save in place (same file, larger), Export as PDF, access released with the window, and the edit is there
+after reopening; it prints `SMOKE OK: Mac App Store copy: …`. The full smoke run is not possible there (local stub
+servers need incoming connections; save-all needs a second instance).
+
 ## Licence, About, public release
 
 - **Slova is AGPL-3.0-only (because it bundles SuperDoc, AGPLv3)** (`LICENSE`, official text from gnu.org). package.json: `license`, `author` and `copyright`
@@ -413,6 +465,8 @@ What that means for maintenance:
 ```
 src/main/      main.js (windows, menu, file IO, conversion, IPC), preload.js, settings.js, smoke.js
 src/main/      … recent.js (Open Recent list), smoke-features.js, platform.js + menu.js (per-platform, pure)
+src/main/      … save-target.js (save-all targets, writeDocx), smoke-mas.js (Mac App Store smoke run), generated/
+build/         icons, entitlements.mac.plist (Developer ID release), entitlements.mas*.plist (Mac App Store)
 src/renderer/  index.html, style.css, src/app.js (SuperDoc host), src/sd1.js (SuperDoc 1.x adapter), src/spelling.js (proofing provider), src/icons.js
                -> build/ (esbuild output); generated/ (shared CSS + icon pack copies)
 src/shared/    text-stats.js (word/character counts), shortcuts.js (shortcut labels + key table per platform)
