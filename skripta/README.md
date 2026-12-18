@@ -235,6 +235,12 @@ read back, same file, no temporary file), Export as PDF, access released with th
 `SMOKE OK: Mac App Store copy: …`. No input events (the edit goes in through the page's editor). The full smoke run is
 not possible there (local stub servers need incoming connections; save-all needs a second instance).
 
+The Mac App Store screenshots (`docs/appstore/en`, `docs/appstore/bs`, 2560×1600) come from the app itself, with the
+made-up sample scripts only: `node scripts/bundle.js`, then `SKRIPTA_STORE_SHOTS_DIR=<dir> SKRIPTA_STORE_SHOTS_SIZE=1280x800
+SKRIPTA_STORE_SHOTS_OUT=2560x1600 node_modules/electron/dist/Electron.app/Contents/MacOS/Electron . --store-shots
+samples/lonely-bot.fountain sample.fountain` (`src/main/store-shots.js`; a smoke-like run: throwaway profile,
+transparent windows that never take focus, nothing sent). The listing texts are in `docs/APP-STORE-LISTING.md`.
+
 ## Licence, About, public release
 
 - **GPL-3.0-only** (`LICENSE`, as Tabele). package.json: `license`, `author`, `copyright`, `bundleId`

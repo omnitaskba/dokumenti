@@ -42,7 +42,8 @@ const OPENABLE = [...FOUNTAIN, ...FDX];
 const MAS = masFiles.isMas();
 const access = masFiles.createAccess({ start: MAS ? bm => app.startAccessingSecurityScopedResource(bm) : null });
 const writeOut = writerFor({ mas: MAS });
-const SMOKE = process.argv.includes('--smoke-test');
+const STORE_SHOTS = process.argv.includes('--store-shots'); // the store screenshots (src/main/store-shots.js)
+const SMOKE = process.argv.includes('--smoke-test') || STORE_SHOTS;
 // `--save-all-and-quit [--result <json>]`: ask the running instance to save everything and quit.
 // Not in a Mac App Store copy (no installer or updater there to send it).
 const SAVE_ALL = !MAS && process.argv.includes('--save-all-and-quit');
@@ -932,6 +933,7 @@ app.whenReady().then(async () => {
   appReady = true;
   const files = [...pendingOpen, ...argvFiles(process.argv)];
   pendingOpen = [];
+  if (STORE_SHOTS) return require('./store-shots').runStoreShots({ files, openPath, applySettings });
   if (SMOKE && MAS) return require('./smoke').runMasSmoke({ files, openPath, docs, createWindow, about, updater, access, locked: LOCKED, saveAll: SAVE_ALL, mas: MAS });
   if (SMOKE) return require('./smoke').runSmoke({ files, openPath, docs, createWindow, applySettings, about, support, updater });
   if (QUIT_HOST) return require('./smoke').runQuitHost({ files, openPath, applySettings });

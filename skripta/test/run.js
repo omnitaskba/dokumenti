@@ -2157,6 +2157,21 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.match(build, /\/\^\\\/build\\\/entitlements\\\.\[\\w\.\]\+\\\.plist\$\//, 'no entitlements file inside the app');
   });
 
+  await test('store screenshots (--store-shots): sizes from SKRIPTA_STORE_SHOTS_SIZE / _OUT, a smoke-like run', () => {
+    const { size, runStoreShots } = require('../src/main/store-shots');
+    assert.strictEqual(typeof runStoreShots, 'function');
+    assert.deepStrictEqual(size('1280x800', [1920, 1080]), [1280, 800]);
+    assert.deepStrictEqual(size('2560x1600', [1, 1]), [2560, 1600]);
+    for (const bad of [undefined, '', '1280', '1280×800', 'x800', '12.5x8']) assert.deepStrictEqual(size(bad, [1920, 1080]), [1920, 1080], String(bad));
+    const main = read('src/main/main.js');
+    // a store-shots run is a smoke run: throwaway profile, transparent windows shown inactive, no lock
+    assert.match(main, /const STORE_SHOTS = process\.argv\.includes\('--store-shots'\);/);
+    assert.match(main, /const SMOKE = process\.argv\.includes\('--smoke-test'\) \|\| STORE_SHOTS;/);
+    assert.match(main, /if \(STORE_SHOTS\) return require\('\.\/store-shots'\)\.runStoreShots\(\{ files, openPath, applySettings \}\);/);
+    // nothing is sent: no AI command in the shots run
+    assert.doesNotMatch(read('src/main/store-shots.js'), /suggest|aiRequest|\.ai\(/i);
+  });
+
   await test('built app (when present): legal files in Resources, Info.plist metadata and file types', () => {
     const appDir = path.join(root, 'dist', 'Skripta-darwin-arm64', 'Skripta.app');
     if (!fs.existsSync(appDir)) { console.log('     (no build yet)'); return; }
