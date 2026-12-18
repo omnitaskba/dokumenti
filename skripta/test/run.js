@@ -757,8 +757,8 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.ok(keys.size >= 20, 'found ' + keys.size);
     for (const k of keys) for (const l of ['en', 'bs']) assert.ok(i18n.DICTIONARIES[l][k], l + ' ' + k);
     assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Anthropic/);
-    assert.match(i18n.DICTIONARIES.en['ai.consent.body'], /Your scene text is not stored/);
-    assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Tekst scene se ne čuva\./);
+    assert.match(i18n.DICTIONARIES.en['ai.consent.body'], /The Dokumenti AI service does not store your scene text or the sample/);
+    assert.match(i18n.DICTIONARIES.bs['ai.consent.body'], /Dokumenti AI servis ne čuva tekst scene ni uzorak/);
     // App Review 5.1.2: before the first send, all of what goes out (heading, text, the script sample), to whom (the
     // Dokumenti AI service) and the third-party AI (Anthropic's Claude); the Settings hint says the same
     for (const k of ['ai.consent.body', 'ai.settings.hint']) {
@@ -766,10 +766,12 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
       assert.match(i18n.DICTIONARIES.bs[k], /zaglavljem i kratak uzorak radnje i dijaloga[\s\S]*Dokumenti AI servisu[\s\S]*Claude kompanije Anthropic/, 'bs ' + k);
       assert.ok(!/only that scene|samo tekst/.test(i18n.DICTIONARIES.en[k] + i18n.DICTIONARIES.bs[k]), k);
     }
-    // only the scene text is not stored (the service keeps scrambled identifiers for the daily limit): no broader claim
+    // only the Dokumenti AI service does not store the scene text and the sample (it keeps scrambled identifiers for the
+    // daily limit), and Anthropic may keep them for a limited time (privacy policy, App Store label): no broader claim
     for (const k of ['ai.consent.body', 'ai.settings.hint']) {
-      assert.match(i18n.DICTIONARIES.en[k], /our scene text is not stored/, k);
-      assert.match(i18n.DICTIONARIES.bs[k], /ekst scene se ne čuva/, k);
+      assert.match(i18n.DICTIONARIES.en[k], /The Dokumenti AI service does not store your scene text or the sample; Anthropic may keep them for a limited time under its terms[\s\S]*https:\/\/dokumenti\.omnitask\.ba\/privacy/, k);
+      assert.match(i18n.DICTIONARIES.bs[k], /Dokumenti AI servis ne čuva tekst scene ni uzorak; Anthropic ih može čuvati ograničeno vrijeme prema svojim uslovima[\s\S]*https:\/\/dokumenti\.omnitask\.ba\/privacy\?lang=bs/, k);
+      assert.ok(!/is not stored|se ne čuva\. Ne čuva/.test(i18n.DICTIONARIES.en[k] + i18n.DICTIONARIES.bs[k]), k);
     }
     for (const l of ['en', 'bs']) for (const [k, v] of Object.entries(i18n.DICTIONARIES[l])) assert.ok(!/nothing is stored|ništa se ne čuva/i.test(v), l + ' ' + k);
     // the script sample goes from the page through main's check into the request

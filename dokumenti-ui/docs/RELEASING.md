@@ -737,7 +737,8 @@ started on this Mac.
   - **AI (guideline 5.1.2)**: summaries are off by default; the first suggest command asks first (Enable / Cancel), and
     the dialog and the Settings hint name what is sent (the scene's heading and text and a short sample of the script's
     action and dialogue), to whom (the Dokumenti AI service) and the third-party AI (Anthropic's Claude), and that the
-    scene text and the sample are not stored. Same wording in every copy (en + bs).
+    Dokumenti AI service does not store the scene text or the sample, while Anthropic may keep them for a limited time
+    under its terms (link to the privacy policy). Same wording in every copy (en + bs).
 - Settings, the diagnostics queue and temporary files are inside the container (`app.getPath` already points there).
 
 ### Submitting

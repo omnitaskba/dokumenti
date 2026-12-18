@@ -1461,7 +1461,7 @@ async function aiSummaryCheck({ openPath, dir }) {
     js("window.__skripta.command('aiSuggestAllSummaries'); true");
     if (!(await until('window.__skripta.ai().consent'))) fails.push('no consent dialog while off');
     const consentText = await js("document.querySelector('#ai-consent p').textContent");
-    if (!/Anthropic/.test(consentText) || !/Your scene text is not stored/.test(consentText)) fails.push('consent text: ' + consentText);
+    if (!/Anthropic/.test(consentText) || !/The Dokumenti AI service does not store your scene text/.test(consentText) || !/Anthropic may keep them/.test(consentText)) fails.push('consent text: ' + consentText);
     await js("document.querySelector('#ai-consent button.cancel').click(); true");
     await wait(300);
     if (requests.length || settings.load().ai.enabled) fails.push('Cancel in the consent dialog: ' + JSON.stringify({ requests: requests.length, ai: settings.load().ai }));
