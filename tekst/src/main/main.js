@@ -44,7 +44,8 @@ if (process.platform === 'win32' && !require('./generated/update-core').isStoreC
 const FORMATS = platformLib.formats(process.platform);
 const DOCX = FORMATS.docx;
 const CONVERTED = FORMATS.converted;
-const SMOKE = process.argv.includes('--smoke-test');
+const STORE_SHOTS = process.argv.includes('--store-shots'); // the store screenshots (src/main/store-shots.js)
+const SMOKE = process.argv.includes('--smoke-test') || STORE_SHOTS;
 // `--save-all-and-quit [--result <json>]`: ask the running instance to save everything and quit.
 // Not in a Mac App Store copy (no updater or installer there to send it).
 const SAVE_ALL = !MAS && process.argv.includes('--save-all-and-quit');
@@ -806,6 +807,7 @@ function newDocumentPaper() {
 let userNameCache = null;
 function fullUserName() {
   if (userNameCache) return userNameCache;
+  if (STORE_SHOTS) return 'Demo'; // screenshots never show the account's name
   let short = APP_NAME;
   try { short = os.userInfo().username || short; } catch (e) { /* no account info */ }
   if (!IS_MAC) { userNameCache = short; return short; }
@@ -968,6 +970,7 @@ app.whenReady().then(async () => {
   appReady = true;
   const files = [...pendingOpen, ...argvFiles(process.argv)];
   pendingOpen = [];
+  if (STORE_SHOTS) return require('./store-shots').runStoreShots({ files, openPath, applySettings });
   if (SMOKE && MAS) { // a Mac App Store copy's smoke run (smoke-mas.js): what the sandbox changes
     return require('./smoke-mas').runMasSmoke({
       files, openPath, docs, createWindow, fullUserName, access, updater, noLock: !masFiles.useSingleInstanceLock({ mas: MAS }), saveAll: SAVE_ALL,

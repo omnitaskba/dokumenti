@@ -279,6 +279,14 @@ exits; `TEKST_SMOKE_FEATURES_ONLY=1` / `TEKST_SMOKE_SKIP_LAYOUT=1` shorten a smo
 clipboard) and ⌘F with real key events. `TEKST_SMOKE_SCREENSHOT=/path.png` saves a screenshot.
 `--smoke-plain` opens and saves without editing.
 
+The Mac App Store screenshots (`docs/appstore/en`, `docs/appstore/bs`, 2560×1600) come from the app itself, with the
+made-up documents of `node scripts/make-demo-files.js <dir>` (`src/main/store-shots.js`; a smoke-style run: throwaway
+profile, transparent window, never the focus): `node scripts/bundle.js`, then
+`TEKST_STORE_SHOTS_DIR=<out> TEKST_STORE_SHOTS_SIZE=1280x800 TEKST_STORE_SHOTS_OUT=2560x1600
+node_modules/electron/dist/Electron.app/Contents/MacOS/Electron . --store-shots <dir>/garden-plan.docx
+<dir>/plan-baste.docx` (without the two files it makes them in `<out>/demo`). The listing texts are in
+`docs/APP-STORE-LISTING.md`.
+
 ## Windows (x64, unsigned test build)
 
 Built on the Mac (`npm run installer:win`; nothing macOS-specific runs for `--win`), ported the same way as the

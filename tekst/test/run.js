@@ -211,6 +211,25 @@ async function test(name, fn) {
     for (const c of ['tab-row-still', 'strip-top-still', '-rows', 'balanced', 'document-follows', 'file-menu-in-window', 'menu-arrows', 'menu-opens-by-key', 'superdoc-dropdown']) assert.ok(smoke.includes(c), c);
   });
 
+  await test('--store-shots: sizes, made-up demo documents, runs as a smoke run (throwaway profile, no focus)', async () => {
+    const { size } = require('../src/main/store-shots');
+    assert.deepStrictEqual(size('1280x800', [1920, 1080]), [1280, 800]);
+    assert.deepStrictEqual(size(undefined, [1920, 1080]), [1920, 1080]);
+    assert.deepStrictEqual(size('1280×800', [1, 2]), [1, 2]);
+    const { makeDemoFiles } = require('../scripts/make-demo-files');
+    const demo = await makeDemoFiles(path.join(tmp, 'store-demo'));
+    for (const [lang, want] of [['en', 'Willow Lane Community Garden'], ['bs', 'Gradska bašta Lipa']]) {
+      const { read } = await readDocx(demo[lang]);
+      const xml = await read('word/document.xml');
+      assert.ok(plainText(xml).includes(want), lang);
+      assert.match(xml, /<w:ins [^>]*w:author=/, lang + ': a tracked change');
+      assert.match(await read('word/comments.xml'), /<w:comment [^>]*w:author=/, lang + ': comments');
+    }
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /const SMOKE = process\.argv\.includes\('--smoke-test'\) \|\| STORE_SHOTS;/);
+    assert.match(main, /if \(STORE_SHOTS\) return 'Demo';/, 'never the account name');
+  });
+
   await test('smoke harness never takes the focus: windows shown inactive, reveal() does not focus in test mode, input to the page only', () => {
     const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
     const reveal = /function reveal\(win\) \{([\s\S]*?)\n\}/.exec(main)[1];
