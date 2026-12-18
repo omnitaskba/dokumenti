@@ -11,6 +11,13 @@
 //        node scripts/build.js --release [--skip-notarize] [--dry-run] [--universal]   (npm run release): Developer ID
 //        signature + hardened runtime, signed DMG, notarised and stapled, via ../dokumenti-ui/scripts/release.js
 //        (see the README). No ad-hoc signature, never installs.
+//        node scripts/build.js --mas [--arm64] [--profile <path>] [--dry-run]   (npm run store:mac): the Mac App Store
+//        build: Electron's MAS variant, universal, sandboxed (build/entitlements.mas*.plist), signed with Apple
+//        Distribution + the App Store provisioning profile, and dist/Skripta-<version>-mas.pkg signed with the Mac
+//        Installer Distribution identity, via ../dokumenti-ui/scripts/store-mac.js (../dokumenti-ui/docs/RELEASING.md
+//        "Mac App Store").
+//        node scripts/build.js --mas --sandbox-test [--universal] [--dry-run]   (npm run store:mac:sandbox-test): the
+//        same, signed with Apple Development, arm64, no .pkg: a sandboxed copy that runs on this Mac.
 // --install: if the installed Skripta is running, it is asked to save all unsaved documents and quit
 // (`Skripta --save-all-and-quit`), the copy is replaced, and Skripta is reopened with those documents.
 const fs = require('fs');
@@ -46,10 +53,12 @@ const pkg = require('../package.json');
 const release = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'));
 const notices = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'notices.js'));
 const storeWin = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-win.js'));
+const storeMac = () => require(path.join(root, '..', 'dokumenti-ui', 'scripts', 'store-mac.js'));
 
-// arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release,
-// which refuses licences that block one (scripts/licence-review.json).
-async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
+// arch: 'arm64' (default) | 'universal' (npm run release -- --universal). publicRelease: a notarised release or a store
+// build, which refuses licences that block one (scripts/licence-review.json). platform: 'darwin' (default) | 'mas'
+// (Electron's Mac App Store variant; extendInfo: its Info.plist additions from store-mac.js).
+async function packageApp({ arch = 'arm64', publicRelease = false, platform = 'darwin', extendInfo = {} } = {}) {
   if (!fs.existsSync(icns)) execFileSync(process.execPath, [path.join(__dirname, 'make-icon.js')], { stdio: 'inherit' });
   const bundled = await bundle();
   // THIRD-PARTY-NOTICES.txt + SOURCE.txt from what the bundle contains: a licence problem stops the build here
@@ -59,7 +68,7 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
   const [outDir] = await packager({
     dir: root,
     name: 'Skripta',
-    platform: 'darwin',
+    platform,
     arch,
     out: path.join(root, 'dist'),
     overwrite: true,
@@ -67,9 +76,9 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
     prune: true, // ProseMirror and the font are devDependencies: they ship only inside the esbuild bundle
     icon: icns,
     ...meta,
-    extendInfo: { ...meta.extendInfo, CFBundleDocumentTypes: docTypes, ...utTypes, NSHighResolutionCapable: true },
+    extendInfo: { ...meta.extendInfo, CFBundleDocumentTypes: docTypes, ...utTypes, NSHighResolutionCapable: true, ...extendInfo },
     ignore: [
-      /^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build\/icon\.png$/, /^\/build\/entitlements\.mac\.plist$/, /^\/src\/renderer\/src($|\/)/,
+      /^\/dist($|\/)/, /^\/test($|\/)/, /^\/scripts($|\/)/, /^\/build\/icon\.png$/, /^\/build\/entitlements\.[\w.]+\.plist$/, /^\/src\/renderer\/src($|\/)/,
       /^\/sample\.fountain$/, /^\/README\.md$/, /^\/\.DS_Store$/,
     ],
   });
@@ -77,7 +86,7 @@ async function packageApp({ arch = 'arm64', publicRelease = false } = {}) {
   // LICENSE, THIRD-PARTY-NOTICES.txt, SOURCE.txt, Electron's LICENSE + LICENSES.chromium.html -> Contents/Resources
   notices().installLegal(app, { root, noticesText: legal.text, sourceText: legal.source });
   const v = notices().verifyPackaged(app, legal.entries, root); // any package inside app.asar must be in the notices
-  console.log(`packaged ${app} (${arch}, build ${meta.buildVersion}); legal files in Resources, ${v.shipped} packages in app.asar all listed in the notices`);
+  console.log(`packaged ${app} (${platform}-${arch}, build ${meta.buildVersion}); legal files in Resources, ${v.shipped} packages in app.asar all listed in the notices`);
   return app;
 }
 
@@ -156,6 +165,10 @@ function zipWin(dir) {
     return;
   }
   if (process.platform !== 'darwin') throw new Error('the macOS build, --release and --install need macOS; on Windows use --win');
+  if (process.argv.includes('--mas')) {
+    process.exitCode = await storeMac().run({ appName: 'Skripta', fileBase: 'Skripta', root, pkg, packageApp });
+    return;
+  }
   if (process.argv.includes('--release')) {
     process.exitCode = await release().run({
       appName: 'Skripta', version: pkg.version, root,

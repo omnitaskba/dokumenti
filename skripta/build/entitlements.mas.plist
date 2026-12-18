@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Mac App Store copy of Skripta: the capabilities of the app bundle itself (npm run store:mac, through
+  ../dokumenti-ui/scripts/store-mac.js). The build adds to a copy of this file, in dist/mas/entitlements.app.plist:
+    com.apple.security.application-groups  [<team id>.<bundle id>]  (Electron's MAS build names its shared memory and
+                                                                       Mach ports after this group; ElectronTeamID in
+                                                                       Info.plist gives the team id)
+    com.apple.application-identifier       <team id>.<bundle id>      (store build, and a sandbox test with a profile:
+    com.apple.developer.team-identifier    <team id>                   restricted keys, only valid with a profile)
+  with team 22FX9VSZ3M and the bundle id from package.json (app.omnitask.Skripta).
+  Keep this file to what the app does:
+    app-sandbox                    required for the Mac App Store
+    files.user-selected.read-write open and save the scripts the user picked (Open / Save dialogs, Export as PDF,
+                                   Finder "Open With", the Dock icon, a drop on the window); Save writes them in place
+                                   (src/main/write-file.js writeInPlace)
+    files.bookmarks.app-scope      security-scoped bookmarks: Open Recent after a restart, and the access held while a
+                                   script is open (../dokumenti-ui/mas/mas-files.js)
+    network.client                 main-process fetch only: AI "Suggest summary" (off by default, asked first; to
+                                   dokumenti-ai.dokumenti-ai.workers.dev), Report a problem / Request a feature and
+                                   opt-in diagnostics (dokumenti.omnitask.ba); the windows themselves never reach the
+                                   network (main.js blockNetwork)
+    print                          File ▸ Print… (webContents.print with the system print dialog)
+  No camera, microphone, USB, downloads folder or incoming network: the app uses none of them.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+  <key>com.apple.security.files.bookmarks.app-scope</key>
+  <true/>
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <key>com.apple.security.print</key>
+  <true/>
+</dict>
+</plist>

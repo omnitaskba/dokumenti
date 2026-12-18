@@ -7,12 +7,17 @@ const { sanitizeState: sanitizeDiagnostics } = require('./generated/diagnostics-
 const { sanitizeState: sanitizeUpdates } = require('./generated/update-core');
 // AI suggestions (ai.js): { enabled, installId } (default off; its own random install id, never the diagnostics one)
 const { sanitizeState: sanitizeAi } = require('./ai');
+// Mac App Store copies only: security-scoped bookmarks of Open Recent entries (shared ../dokumenti-ui/mas/mas-files.js)
+const masFiles = require('./generated/mas-files');
 
 // defaults that do not depend on the system (language and paper do: settings.js)
 const BASE = { spelling: true, navigator: true, showTitlePage: true, recent: [] };
 
-function sanitize(s, d) {
-  return {
+// opts.mas (a Mac App Store copy; settings.js passes it): adds `bookmarks: { "<path>": "<base64>" }`, only for paths on
+// `recent` and only well-formed ones (masFiles.sanitize). Every other copy has no such key (it is dropped like any
+// unknown key). Pages never see it (settings.js forPage).
+function sanitize(s, d, { mas = false } = {}) {
+  const out = {
     language: s && typeof s.language === 'string' ? i18n.normalizeLanguage(s.language) : d.language,
     spelling: s && typeof s.spelling === 'boolean' ? s.spelling : d.spelling,
     paper: s && (s.paper === 'letter' || s.paper === 'a4') ? s.paper : d.paper,
@@ -23,6 +28,11 @@ function sanitize(s, d) {
     ai: sanitizeAi(s && s.ai),
     recent: s && Array.isArray(s.recent) ? s.recent.filter(f => typeof f === 'string').slice(0, 10) : d.recent,
   };
+  if (mas) out.bookmarks = masFiles.sanitize(s && s.bookmarks, out.recent);
+  return out;
 }
 
-module.exports = { sanitize, BASE };
+/** What a page (document window, Settings) sees: everything but the security-scoped bookmarks. */
+function forPage(s) { const { bookmarks: _b, ...rest } = s || {}; return rest; }
+
+module.exports = { sanitize, forPage, BASE };

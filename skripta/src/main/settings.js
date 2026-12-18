@@ -3,12 +3,17 @@
 // { "language": "bs", "spelling": true, "diagnostics": { "asked": true, "enabled": false, "installId": null },
 //   "updates": { "auto": true, "skipped": null, "prompted": null }, "ai": { "enabled": false, "installId": null }, "paper": "a4", "sceneNumbers": false, "navigator": true, "recent": [...] }.
 // Add new settings to DEFAULTS and validate them in sanitize().
+// "bookmarks": { "<path>": "<base64>" } only in a Mac App Store copy: the security-scoped bookmarks of Open Recent
+// entries (../dokumenti-ui/mas/mas-files.js); pages never see it (forPage) and cannot set it (main.js 'settings:set').
+// In a Mac App Store copy <userData> is inside the app's container
+// (~/Library/Containers/app.omnitask.Skripta/Data/Library/Application Support/Skripta).
 const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const i18n = require('../i18n');
 const { defaultPaper } = require('./paper');
 const schema = require('./settings-schema');
+const MAS = require('./generated/mas-files').isMas();
 
 function file() {
   return path.join(app.getPath('userData'), 'settings.json');
@@ -30,7 +35,7 @@ function defaults() {
 }
 
 function sanitize(s) {
-  return schema.sanitize(s, defaults());
+  return schema.sanitize(s, defaults(), { mas: MAS });
 }
 
 let cache = null;
@@ -50,4 +55,4 @@ function update(patch) {
   return cache;
 }
 
-module.exports = { load, update, file, defaultPaper };
+module.exports = { load, update, file, defaultPaper, forPage: schema.forPage };

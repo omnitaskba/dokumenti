@@ -1711,4 +1711,82 @@ async function runSaveAllHost({ files, openPath, createWindow, applySettings }) 
   }
 }
 
-module.exports = { runQuitHost, runSmoke, runSaveAllHost };
+// Smoke run of a Mac App Store copy (npm run store:mac:sandbox-test). The file must come through LaunchServices, as from
+// the Finder (a path on the command line is not granted in the sandbox):
+//   open -n -g -W --stdout <log> --stderr <log> -a "dist/Skripta-mas-arm64/Skripta.app" <dir>/skripta-smoke-mas.fountain --args --smoke-test
+// (a copy of sample.fountain; "skripta-smoke" keeps it off every recent list). It checks what the sandbox changes: the
+// copy is sandboxed, the folder of an opened file is not writable (why Save writes in place), Save writes the file in
+// place (same file, edit read back, no temporary file next to it), Export as PDF works, the updater is off, About names
+// the Mac App Store, the AI service is not reachable from a test run, the file's access ends with its window. No input
+// events at all (the edit goes in through the page's own editor API). The full smoke run needs local stub servers
+// (incoming connections, not granted) and a second instance (--save-all-and-quit), which a Mac App Store copy does not
+// have.
+async function runMasSmoke({ files, openPath, docs, createWindow, about, updater, access, locked, saveAll, mas }) {
+  const checks = [];
+  const check = (name, ok, info = '') => { checks.push(`${name} ${ok ? 'ok' : 'FAIL'}${info !== '' ? ' (' + info + ')' : ''}`); return ok; };
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    const ok = checks.length > 0 && checks.every(c => !/ FAIL( |$)/.test(c));
+    console.log((ok ? 'SMOKE OK: ' : 'SMOKE FAIL: ') + 'Mac App Store copy: ' + checks.join('; '));
+    const profile = app.getPath('userData');
+    if (path.basename(profile).startsWith('skripta-smoke-profile-')) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { /* ignore */ } }
+    app.exit(ok ? 0 : 1);
+  };
+  setTimeout(() => { check('finished in 120 s', false); finish(); }, 120000);
+  const until = async (fn, ms) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await wait(50); } return null; };
+  try {
+    const container = process.env.APP_SANDBOX_CONTAINER_ID || '';
+    check('sandboxed', mas && (!!container || os.homedir().includes('/Library/Containers/')), container || os.homedir());
+    check('no single-instance lock, no save-all', locked === false && saveAll === false);
+    check('updater off', updater.menuItem() === null && updater.store === true);
+    const source = require('./generated/about-main').installSource('en');
+    check('About install source', source === 'Installed from the Mac App Store', source);
+    check('AI service not reachable from a test run', !require('./ai').networkAllowed({ testMode: true, env: {} }));
+    let doc = files[0] ? await openPath(files[0]) : null;
+    if (!doc) doc = await until(() => [...docs.values()].find(d => d.filePath) || null, 5000); // open-file after 'ready'
+    if (!check('open (Finder grant)', !!doc && !!doc.filePath, files[0] || 'no file came by open-file')) return finish();
+    const input = doc.filePath;
+    const wc = doc.win.webContents;
+    const ready = await Promise.race([doc.ready, wait(30000).then(() => null)]);
+    if (!check('editor ready', !!ready)) return finish();
+    let sibling = 'created';
+    const probe = path.join(path.dirname(input), `.skripta-smoke-mas-probe-${process.pid}`);
+    try { fs.writeFileSync(probe, 'x'); fs.unlinkSync(probe); } catch (e) { sibling = e.code || String(e); }
+    check('folder not writable', sibling === 'EPERM' || sibling === 'EACCES', sibling);
+    const ino = fs.statSync(input).ino;
+    const listing = () => fs.readdirSync(path.dirname(input)).filter(f => /\.skripta-\d+\.tmp$/.test(f)).length;
+    let tmpBefore = null;
+    try { tmpBefore = listing(); } catch (e) { tmpBefore = null; } // the folder may not even be listable
+    // the edit: text at the end of the last block, through the page's own editor (no input events)
+    await wc.executeJavaScript("(() => { const v = window.__skripta.view; v.dispatch(v.state.tr.insertText(' MASSMOKE', v.state.doc.content.size - 1)); return true; })()");
+    await until(() => doc.dirty, 3000);
+    const saved = await wc.executeJavaScript('window.__skripta.save(false)').catch(e => 'error: ' + e.message);
+    let text = '';
+    try { text = fs.readFileSync(input, 'utf8'); } catch (e) { text = 'unreadable: ' + e.message; }
+    let tmpAfter = null;
+    try { tmpAfter = listing(); } catch (e) { tmpAfter = null; }
+    check('save in place', saved === true && /MASSMOKE/.test(text) && fs.statSync(input).ino === ino && !doc.dirty && tmpAfter === tmpBefore,
+      `saved ${JSON.stringify(saved)}, edit ${/MASSMOKE/.test(text) ? 'read back' : 'missing'}, temporary files ${tmpBefore} -> ${tmpAfter}`);
+    const pdf = path.join(app.getPath('temp'), `skripta-smoke-${process.pid}.pdf`);
+    doc.smokePdfTarget = pdf;
+    doc.lastPrint = null;
+    wc.send('menu', 'exportPdf');
+    await until(() => doc.lastPrint, 60000);
+    let size = 0;
+    try { size = fs.statSync(pdf).size; fs.unlinkSync(pdf); } catch (e) { /* missing */ }
+    check('export as PDF', !!doc.lastPrint && doc.lastPrint.ok === true && size > 1000, size + ' bytes');
+    const wcId = wc.id;
+    createWindow(); // an untitled window, so the app keeps a window (as a user's session would)
+    doc.forceClose = true;
+    doc.win.close();
+    await until(() => !docs.has(wcId), 5000);
+    check('access released with the window', !docs.has(wcId) && access.count(doc) === 0);
+  } catch (e) {
+    check('no exception', false, e && e.message);
+  }
+  finish();
+}
+
+module.exports = { runQuitHost, runSmoke, runSaveAllHost, runMasSmoke };

@@ -15,9 +15,10 @@ const textfile = require('../shared/textfile');
 const fountain = require('../shared/fountain');
 const lifecycle = require('./lifecycle');
 const saveError = require('./save-error');
-const { writeAtomic } = require('./write-file');
+const { writerFor } = require('./write-file');
 const openFile = require('./open-file');
 const ai = require('./ai');
+const masFiles = require('./generated/mas-files');
 
 const { t } = i18n;
 app.setName('Skripta');
@@ -29,9 +30,22 @@ if (process.platform === 'win32' && !require('./generated/update-core').isStoreC
 const FOUNTAIN = ['fountain', 'spmd', 'txt']; // all read and written as Fountain
 const FDX = ['fdx']; // Final Draft: imported, saved as .fountain unless the user keeps .fdx
 const OPENABLE = [...FOUNTAIN, ...FDX];
+// A Mac App Store copy: Electron's MAS build (process.mas), running in the App Sandbox. It may read and write a file
+// outside its container only once the user picked it (Open / Save dialog) or opened it from the Finder, the Dock or by
+// dropping it, and only that file, not its folder. So there: Save and Export as PDF write in place (writeOut, the
+// finished bytes over the target, no temporary file next to it); the Open and Save dialogs ask for security-scoped
+// bookmarks, kept for Open Recent (settings `bookmarks`) and held while the script is open (`access`, stopped when its
+// window closes); no single-instance lock and no --save-all-and-quit (the installer's and updater's path; the store
+// updates the app); untitled scripts are never saved without a dialog, and the Save dialog never starts in the
+// container. The shared updater is off (update-core.js isStoreCopy); everything else behaves as in the direct-download
+// app. ../dokumenti-ui/mas/mas-files.js has the rules.
+const MAS = masFiles.isMas();
+const access = masFiles.createAccess({ start: MAS ? bm => app.startAccessingSecurityScopedResource(bm) : null });
+const writeOut = writerFor({ mas: MAS });
 const SMOKE = process.argv.includes('--smoke-test');
 // `--save-all-and-quit [--result <json>]`: ask the running instance to save everything and quit.
-const SAVE_ALL = process.argv.includes('--save-all-and-quit');
+// Not in a Mac App Store copy (no installer or updater there to send it).
+const SAVE_ALL = !MAS && process.argv.includes('--save-all-and-quit');
 // Smoke-harness host for the save-all test (see smoke.js runSaveAllHost); needs SKRIPTA_USER_DATA.
 const QUIT_HOST = process.argv.includes('--smoke-quit-host'); // the all-or-nothing quit test (smoke.js runQuitHost)
 const SMOKE_HOST = process.argv.includes('--smoke-saveall-host') || QUIT_HOST;
@@ -114,7 +128,10 @@ function writeJsonAtomic(file, data) {
 // Normal second launches forward their files to the running instance; `--save-all-and-quit`
 // forwards a save-all request and waits for the instance to write the result file.
 // The --smoke-test run has its own temporary profile and takes no lock, so it never meets a user instance.
-if (!SMOKE) {
+// A Mac App Store copy takes no lock (masFiles.useSingleInstanceLock): LaunchServices keeps one instance and hands it
+// further files through open-file; inside the sandbox a lock that cannot be taken would quit every start.
+const LOCKED = !SMOKE && masFiles.useSingleInstanceLock({ mas: MAS });
+if (LOCKED) {
   const resultPath = SAVE_ALL ? path.resolve(argValue(process.argv, '--result') || path.join(os.tmpdir(), `skripta-save-all-${process.pid}.json`)) : null;
   if (SAVE_ALL) fs.rmSync(resultPath, { force: true });
   const primary = app.requestSingleInstanceLock(SAVE_ALL ? { saveAllAndQuit: true, result: resultPath } : {});
@@ -252,7 +269,8 @@ function createWindow(file = null, loaded = null) {
   win.on('page-title-updated', e => e.preventDefault());
   win.webContents.on('context-menu', (_e, params) => onContextMenu(doc, params));
   win.on('close', e => onWindowClose(e, doc));
-  win.on('closed', () => { for (const c of doc.aiRequests.values()) c.abort(); docs.delete(id); });
+  // Mac App Store copy: the file's access ends with its window
+  win.on('closed', () => { for (const c of doc.aiRequests.values()) c.abort(); docs.delete(id); access.release(doc); });
   updateTitle(doc);
   return doc;
 }
@@ -349,11 +367,19 @@ async function openFiles(files) {
 // THE way a script file is opened, for every route (File ▸ Open, command line, second launch, macOS open-file / Dock,
 // drag and drop, Open Recent): reads and checks it with open-file.js readScript (loadFile). A refused file shows the
 // friendly message with its name only, opens no window, changes nothing on disk and is not added to Open Recent.
-async function openPath(file) {
+// bookmark: the Open dialog's security-scoped bookmark for this file (Mac App Store copies only). There the file's
+// access (this bookmark, or the one Open Recent kept) starts before reading and is held by the script's window until it
+// closes, so a later Save may write the file; a file from the Finder, the Dock or a drop needs none (granted until quit).
+async function openPath(file, { bookmark = null } = {}) {
   file = path.resolve(file);
   for (const d of docs.values()) {
-    if (d.filePath === file) { reveal(d.win); return d; }
+    if (d.filePath === file) {
+      if (MAS && masFiles.isBookmark(bookmark)) noteRecent(file, bookmark);
+      reveal(d.win);
+      return d;
+    }
   }
+  const stop = MAS ? access.acquire(masFiles.isBookmark(bookmark) ? bookmark : (settings.load().bookmarks || {})[file]) : null;
   let loaded;
   try {
     loaded = loadFile(file);
@@ -361,6 +387,7 @@ async function openPath(file) {
   } catch (e) {
     support.fileEvent({ action: 'open', format: OPENABLE.includes(ext(file)) ? formatOf(file) : 'none', ok: false, error: e, size: fileSize(file) });
     console.error('[skripta] open failed:', e.message); // the raw error (with its path) only here
+    if (stop) stop();
     // a refused or vanished file leaves Open Recent, said in the same message (no second dialog)
     const forgotten = forgetRecent(file);
     const detail = saveError.openErrorDetail(e, path.basename(file), t) + (forgotten ? '\n\n' + t('dialog.openError.removedFromRecent') : '');
@@ -368,10 +395,11 @@ async function openPath(file) {
     if (!TEST_MODE || SMOKE) await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail });
     return null;
   }
-  noteRecent(file);
+  noteRecent(file, bookmark);
   console.log('[skripta] opened', file);
   const reuse = await freshUntitled();
   const doc = createWindow(file, loaded);
+  access.hold(doc, stop);
   if (reuse) reuse.win.close(); // replace the empty untitled window
   return doc;
 }
@@ -380,14 +408,21 @@ async function openDialog(win) {
   const r = await dialog.showOpenDialog(win || undefined, {
     properties: ['openFile', 'multiSelections'],
     filters: [{ name: t('filter.scripts'), extensions: OPENABLE }, { name: t('filter.fountain'), extensions: FOUNTAIN }, { name: t('filter.fdx'), extensions: FDX }, { name: t('filter.all'), extensions: ['*'] }],
+    securityScopedBookmarks: MAS, // Mac App Store copies: one bookmark per path (held while open, Open Recent after a restart)
   });
-  if (!r.canceled) for (const f of r.filePaths) await openPath(f);
+  if (!r.canceled) for (const [i, f] of r.filePaths.entries()) await openPath(f, { bookmark: (r.bookmarks || [])[i] || null });
 }
 
 const fileSize = (f) => { try { return fs.statSync(f).size; } catch (e) { return 0; } };
 
+// The Save dialogs' Documents folder (untitled scripts): a Mac App Store copy's is inside its container, where the user
+// would never find the file, so there save-dialog.js gets none and the dialog is given only the file name (it opens in
+// the folder it last used)
+const dialogDocumentsDir = () => (MAS ? '' : app.getPath('documents'));
+
 // Called by the renderer with the script serialised both ways: { fountain, fdx }.
 async function saveDoc(doc, payload, saveAs) {
+  let bookmark = null; // the Save dialog's (Mac App Store copies)
   let target = !saveAs && doc.canSaveInPlace ? doc.filePath : null;
   if (SMOKE && doc.smokeTarget) target = doc.smokeTarget;
   if (doc.forcedTarget) target = doc.forcedTarget; // save-all: target chosen by saveTarget(), no dialog
@@ -407,15 +442,23 @@ async function saveDoc(doc, payload, saveAs) {
   }
   // an empty Final Draft import is never written over its source without a file chosen in the Save dialog
   if (target && lifecycle.blocksEmptyImportOverwrite(doc, target)) {
-    if (doc.forcedTarget) target = saveTarget({ filePath: null }, { documentsDir: app.getPath('documents') }); // save-all: a new file
-    else target = null; // ask with the Save dialog
+    if (doc.forcedTarget) {
+      target = saveTarget({ filePath: null }, { documentsDir: app.getPath('documents'), mas: MAS }); // save-all: a new file
+      // a Mac App Store copy never saves a new file without the dialog: left unsaved, reported by save-all
+      if (!target) { doc.silentError = t('dialog.saveError.generic', { name: path.basename(doc.filePath) }); return false; }
+    } else target = null; // ask with the Save dialog
   }
   if (!target) {
     // name, folder, extension and filters: save-dialog.js (a kept Final Draft file proposes .fdx)
-    const o = saveDialogOptions({ kind: 'script', doc, untitledName: displayName(doc), documentsDir: app.getPath('documents'), t });
-    const r = await dialog.showSaveDialog(doc.win, { defaultPath: o.defaultPath, filters: o.filters });
+    const o = saveDialogOptions({ kind: 'script', doc, untitledName: displayName(doc), documentsDir: dialogDocumentsDir(), t });
+    const r = await dialog.showSaveDialog(doc.win, {
+      defaultPath: o.defaultPath, filters: o.filters,
+      securityScopedBookmarks: MAS, // Mac App Store copies: held while open, Open Recent after a restart
+    });
     if (r.canceled || !r.filePath) return false;
     target = withExtension(r.filePath, o.ext);
+    // the dialog grants (and bookmarks) the path it returned; a name it did not end in is another file, not granted
+    bookmark = target === r.filePath ? r.bookmark || null : null;
   }
   const format = formatOf(target);
   // the file keeps its own line endings and BOM when saved in its format; anything new is LF without a BOM
@@ -423,10 +466,16 @@ async function saveDoc(doc, payload, saveAs) {
   const body = format === 'fdx' ? payload.fdx : fountain.applyFrame(payload.fountain, style.frame);
   const text = textfile.encode(body, style);
   try {
-    writeAtomic(target, text);
+    writeOut(target, text); // in a Mac App Store copy in place (write-file.js writeInPlace), else atomically
     support.fileEvent({ action: 'save', format, ok: true, size: Buffer.byteLength(text) });
   } catch (e) {
     support.fileEvent({ action: 'save', format, ok: false, error: e, size: Buffer.byteLength(text) });
+    // a Mac App Store copy without access to the file (e.g. one dropped on the window, if the sandbox granted it for
+    // reading only): the Save dialog grants it, so ask there (once; the same file may be picked again)
+    if (MAS && !saveAs && !doc.silent && !doc.forcedTarget && !(SMOKE && doc.smokeTarget) && (e.code === 'EPERM' || e.code === 'EACCES')) {
+      console.error('[skripta] save failed, no access; asking with the Save dialog:', e.message);
+      return saveDoc(doc, payload, true);
+    }
     console.error('[skripta] save failed:', e.message); // the raw error (with its path) only here
     const detail = saveError.saveErrorDetail(e, path.basename(target), t);
     if (doc.silent) doc.silentError = detail;
@@ -438,7 +487,8 @@ async function saveDoc(doc, payload, saveAs) {
     doc.format = format;
     doc.canSaveInPlace = true;
     doc.untitled = null;
-    noteRecent(target);
+    if (MAS && bookmark) access.replace(doc, access.acquire(bookmark)); // the new file's access, held from now on
+    noteRecent(target, bookmark);
   }
   doc.savedTo = target;
   doc.dirty = false;
@@ -476,7 +526,10 @@ async function saveAllDocs() {
       const from = doc.filePath || null;
       const label = from || displayName(doc);
       try {
-        const to = saveTarget(doc, { documentsDir: app.getPath('documents') });
+        const to = saveTarget(doc, { documentsDir: app.getPath('documents'), mas: MAS });
+        // a Mac App Store copy saves only in place without a dialog: the rest stays open and unsaved (an error keeps
+        // the caller from quitting); closing the window then asks, with the Save dialog
+        if (!to) throw Object.assign(new Error(t('dialog.saveError.generic', { name: path.basename(label) })), { friendly: true });
         doc.forcedTarget = to;
         doc.silent = true;
         doc.silentError = null;
@@ -543,11 +596,20 @@ function focusedDoc() {
 
 // ------------------------------------------------------------------ open recent
 
-function noteRecent(file) {
+// A Mac App Store copy lists only files it can open again after a restart: those with a bookmark from the Open or Save
+// dialog (now or earlier); others go on the system's list only (the Dock menu, which keeps its own bookmarks).
+function noteRecent(file, bookmark = null) {
   if (TEST_MODE && !process.env.SKRIPTA_TEST_RECENT) return;
-  const next = recent.addRecent(settings.load().recent, file, { tmpDirs: [os.tmpdir(), app.getPath('temp')] });
-  if (JSON.stringify(next) === JSON.stringify(settings.load().recent)) return;
-  settings.update({ recent: next });
+  const cur = settings.load();
+  const tmpDirs = [os.tmpdir(), app.getPath('temp')];
+  if (MAS && !masFiles.isBookmark(bookmark) && !masFiles.isBookmark((cur.bookmarks || {})[path.resolve(file)])) {
+    if (!TEST_MODE && !recent.isTempPath(file, tmpDirs)) app.addRecentDocument(file);
+    return;
+  }
+  const next = recent.addRecent(cur.recent, file, { tmpDirs });
+  const marks = MAS ? masFiles.remember(cur.bookmarks, path.resolve(file), bookmark, next) : null;
+  if (JSON.stringify(next) === JSON.stringify(cur.recent) && (!MAS || JSON.stringify(marks) === JSON.stringify(cur.bookmarks))) return;
+  settings.update(MAS ? { recent: next, bookmarks: marks } : { recent: next });
   if (!TEST_MODE) app.addRecentDocument(file);
   buildMenu();
 }
@@ -557,19 +619,22 @@ function forgetRecent(file) {
   const list = settings.load().recent || [];
   const next = recent.removeRecent(list, file, { pathImpl: process.platform === 'win32' ? path.win32 : path });
   if (next.length === list.length) return false;
-  settings.update({ recent: next });
+  settings.update({ recent: next }); // (its bookmark, in a Mac App Store copy, goes with it: settings-schema.js)
   buildMenu();
   return true;
 }
 
 function clearRecent() {
-  settings.update({ recent: [] });
+  settings.update(MAS ? { recent: [], bookmarks: {} } : { recent: [] });
   if (!TEST_MODE) app.clearRecentDocuments();
   buildMenu();
 }
 
 function recentSubmenu() {
-  const list = recent.existingRecent(settings.load().recent, f => fs.existsSync(f));
+  // a Mac App Store copy cannot even look at a file without its bookmark's access: it shows the entries it has a
+  // bookmark for (masFiles.recentVisible); opening one starts that access (openPath), and a vanished file is removed
+  const s = settings.load();
+  const list = MAS ? masFiles.recentVisible(s.recent, s.bookmarks, { mas: true }) : recent.existingRecent(s.recent, f => fs.existsSync(f));
   const names = list.map(f => path.basename(f));
   const items = list.map((f, i) => ({
     label: names.filter(n => n === names[i]).length > 1 ? `${names[i]} — ${path.basename(path.dirname(f))}` : names[i],
@@ -605,7 +670,7 @@ async function printDocument(doc, job, kind, target) {
     const report = await ready;
     if (kind === 'pdf') {
       const pdf = await win.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { marginType: 'none' }, generateDocumentOutline: false });
-      try { writeAtomic(target, pdf); } catch (e) { support.fileEvent({ action: 'save', format: 'pdf', ok: false, error: e, size: pdf.length }); throw e; }
+      try { writeOut(target, pdf); } catch (e) { support.fileEvent({ action: 'save', format: 'pdf', ok: false, error: e, size: pdf.length }); throw e; }
       // script PDF and treatment PDF alike; the renderer's usage ids (file.export-pdf, file.export-treatment-pdf) tell them apart
       support.fileEvent({ action: 'save', format: 'pdf', ok: true, size: pdf.length });
       return { ok: true, ...report, bytes: pdf.length, file: target };
@@ -627,7 +692,7 @@ async function exportOrPrint(doc, job, kind) {
     const treatment = job && job.what === 'treatment';
     if (SMOKE && (treatment ? doc.smokeTreatmentTarget : doc.smokePdfTarget)) target = treatment ? doc.smokeTreatmentTarget : doc.smokePdfTarget;
     else {
-      const o = saveDialogOptions({ kind: treatment ? 'treatment' : 'pdf', doc, untitledName: displayName(doc), documentsDir: app.getPath('documents'), t });
+      const o = saveDialogOptions({ kind: treatment ? 'treatment' : 'pdf', doc, untitledName: displayName(doc), documentsDir: dialogDocumentsDir(), t });
       const r = await dialog.showSaveDialog(doc.win, { defaultPath: o.defaultPath, filters: o.filters });
       if (r.canceled || !r.filePath) return { ok: false, canceled: true };
       target = withExtension(r.filePath, 'pdf');
@@ -727,7 +792,7 @@ function applySettings(patch) {
   updater.refresh();
   for (const d of docs.values()) {
     updateTitle(d);
-    if (!d.win.isDestroyed()) d.win.webContents.send('settings:changed', s);
+    if (!d.win.isDestroyed()) d.win.webContents.send('settings:changed', settings.forPage(s));
   }
   return s;
 }
@@ -803,7 +868,9 @@ function registerIpc() {
     else if (cmd === 'open') await openDialog(doc.win);
     return true;
   });
-  // drag and drop onto a window (renderer -> preload openDropped): the same openPath as every other route
+  // drag and drop onto a window (renderer -> preload openDropped): the same openPath as every other route. In a Mac App
+  // Store copy the drop itself grants the file until quit (no bookmark, so not on the in-app Open Recent); should the
+  // grant not allow writing, Save falls back to the Save dialog (saveDoc)
   handle('file:open-dropped', async (_doc, paths) => {
     for (const f of (Array.isArray(paths) ? paths : []).filter(x => typeof x === 'string' && x)) await openPath(f);
     return true;
@@ -816,9 +883,10 @@ function registerIpc() {
     if (TEST_MODE) { console.error('[skripta] alert:', message, detail || ''); return null; }
     return dialog.showMessageBox(doc.win, { type: 'warning', message, detail });
   });
-  ipcMain.handle('settings:get', () => settings.load());
+  // pages never see or set the security-scoped bookmarks (Mac App Store copies; settings.forPage)
+  ipcMain.handle('settings:get', () => settings.forPage(settings.load()));
   // (the AI switch and its install id only through 'ai:set-enabled')
-  ipcMain.handle('settings:set', (_e, patch) => { const p = { ...(patch && typeof patch === 'object' ? patch : {}) }; delete p.ai; return applySettings(p); });
+  ipcMain.handle('settings:set', (_e, patch) => { const p = { ...(patch && typeof patch === 'object' ? patch : {}) }; delete p.ai; delete p.bookmarks; return settings.forPage(applySettings(p)); });
   handle('renderer:ready', (doc, report) => { doc.resolveReady(report); return true; });
   handle('print:ready', () => true);
 }
@@ -846,6 +914,7 @@ app.on('before-quit', (e) => {
   if (!resolvingQuit) resolveQuitThenQuit();
 });
 // macOS keeps running without windows; on Windows/Linux closing the last window quits (the smoke test exits itself)
+app.on('will-quit', () => { access.releaseAll(); }); // Mac App Store copy: every file access still held
 app.on('window-all-closed', () => { if (!SMOKE && platform.quitWhenAllWindowsClosed(process.platform)) app.quit(); });
 app.on('activate', () => { if (appReady && docs.size === 0) createWindow(); });
 app.on('web-contents-created', (_e, wc) => {
@@ -863,6 +932,7 @@ app.whenReady().then(async () => {
   appReady = true;
   const files = [...pendingOpen, ...argvFiles(process.argv)];
   pendingOpen = [];
+  if (SMOKE && MAS) return require('./smoke').runMasSmoke({ files, openPath, docs, createWindow, about, updater, access, locked: LOCKED, saveAll: SAVE_ALL, mas: MAS });
   if (SMOKE) return require('./smoke').runSmoke({ files, openPath, docs, createWindow, applySettings, about, support, updater });
   if (QUIT_HOST) return require('./smoke').runQuitHost({ files, openPath, applySettings });
   if (SMOKE_HOST) return require('./smoke').runSaveAllHost({ files, openPath, docs, createWindow, applySettings });

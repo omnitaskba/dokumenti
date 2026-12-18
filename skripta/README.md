@@ -159,6 +159,7 @@ node scripts/build.js --universal  # macOS: arm64 + x86_64 app in dist/Skripta-d
 npm run build:win     # Windows x64 (also on a Mac): dist/Skripta-win32-x64 and the portable zip (unsigned)
 npm run installer:win # the same plus the per-user NSIS installer dist/Skripta-<version>-win-x64-setup.exe (unsigned)
 npm run release   # maintainers: Developer ID signed + notarised DMG and update ZIP (../dokumenti-ui/docs/RELEASING.md)
+npm run store:mac # maintainers: Mac App Store .pkg (needs the App Store profile); store:mac:sandbox-test runs here
 npm run smoke     # macOS: drives the packaged app (see below)
 npm run sample    # regenerate sample.fountain (samples/lonely-bot.fountain is a second, hand-written sample)
 npm run icon      # regenerate build/icon.icns (icon:win: build/icon.ico)
@@ -187,6 +188,53 @@ as Final Draft) in place; any other `.fdx` as `<name>.fountain` next to it; an u
 `node scripts/build.js --install` uses it when the installed Skripta is running, replaces the app and
 reopens the scripts. Serialising is synchronous in the page, so it needs no keep-awake.
 
+## Mac App Store (`npm run store:mac`)
+
+`node scripts/build.js --mas` builds Electron's Mac App Store variant through the shared
+`../dokumenti-ui/scripts/store-mac.js` (the procedure, inputs and checklist: `../dokumenti-ui/docs/RELEASING.md`
+"Mac App Store"): universal `dist/Skripta-mas-universal/Skripta.app`, sandboxed, signed with Apple Distribution and the
+App Store provisioning profile, and `dist/Skripta-<version>-mas.pkg` for App Store Connect. Bundle id
+`app.omnitask.Skripta` (package.json `bundleId`), team 22FX9VSZ3M. `-- --dry-run` checks every input first.
+`npm run store:mac:sandbox-test` builds `dist/Skripta-mas-arm64/Skripta.app` signed with Apple Development, which runs here.
+
+Entitlements: `build/entitlements.mas.plist` (app-sandbox, files.user-selected.read-write, files.bookmarks.app-scope,
+network.client, print; the build adds the application group and the identifier keys) and
+`build/entitlements.mas.inherit.plist` (helpers). In the app, a Mac App Store copy (`process.mas`, `MAS` in
+`src/main/main.js`; file-access rules in the shared `../dokumenti-ui/mas/mas-files.js`):
+
+- **Save and Export as PDF write in place** (`write-file.js` `writeInPlace`, chosen by `writerFor({ mas })`): the
+  sandbox grants the picked or opened file, not its folder, so the usual `.name.skripta-<pid>.tmp` next to it cannot be
+  created. The Fountain / FDX text or the PDF is built completely first, then written over the target in one call (same
+  file, so its bookmark, Finder tags and permissions stay). Only a failure during that write (disk full, disk removed)
+  can leave it incomplete; the script then stays unsaved in its window. Should a write be refused for lack of access
+  (e.g. a file dropped on the window, if the sandbox granted it for reading only), Save asks once with the Save
+  dialog, which grants the file.
+- **Bookmarks**: the Open and Save dialogs ask for security-scoped bookmarks. A script opened or saved through them holds
+  its file's access until its window closes, so a later Save can write it, also after reopening it from Open Recent
+  after a restart. Open Recent lists only files with a bookmark (settings.json `bookmarks`, pruned with the list, never
+  sent to or settable by a page); a file that is gone when picked there is removed with the usual message. Files opened
+  from the Finder, the Dock icon or dropped on the window work (granted until quit) but get no bookmark, so they go on
+  the system's recent list (Dock menu) only.
+- **No single-instance lock, no `--save-all-and-quit`** (the installer's and updater's path), and the shared updater is
+  off (`update-core.js isStoreCopy`); About shows "Installed from the Mac App Store".
+- **Untitled scripts are never saved without a dialog**: save-all saves only files it may save in place and reports the
+  others (`save-target.js` `mas`); nothing in a store copy calls save-all today. The Save and Export dialogs of an
+  untitled script get only the file name (the container's Documents folder, where `app.getPath('documents')` points,
+  is hidden from the user), so they open in the folder last used.
+- **AI summaries** work as in every copy (off by default, the consent dialog before the first request names what is
+  sent, the Dokumenti AI service and Anthropic's Claude; see AI summaries above); `network.client` covers the
+  main-process request.
+- Settings, print files and the smoke run's files are inside the container (`~/Library/Containers/app.omnitask.Skripta/`),
+  apart from the direct-download copy's.
+
+Sandbox smoke run (the file must come through LaunchServices, as from the Finder; a command-line path is not granted):
+`open -n -g -W --stdout out.log -a dist/Skripta-mas-arm64/Skripta.app <dir>/skripta-smoke-mas.fountain --args --smoke-test`
+with a copy of `sample.fountain` (it is edited and saved). It checks: sandboxed, no lock and no save-all, updater off,
+About's install source, no AI request possible from a test run, the file's folder is not writable, Save in place (edit
+read back, same file, no temporary file), Export as PDF, access released with the window, and prints
+`SMOKE OK: Mac App Store copy: …`. No input events (the edit goes in through the page's editor). The full smoke run is
+not possible there (local stub servers need incoming connections; save-all needs a second instance).
+
 ## Licence, About, public release
 
 - **GPL-3.0-only** (`LICENSE`, as Tabele). package.json: `license`, `author`, `copyright`, `bundleId`
@@ -200,9 +248,11 @@ reopens the scripts. Serialising is synchronous in the page, so it needs no keep
 ## Layout
 
 ```
-src/main/      main.js (windows, menu, FDX choice, print/PDF, IPC), open-file.js (reading + checking a script), write-file.js,
+src/main/      main.js (windows, menu, FDX choice, print/PDF, IPC), open-file.js (reading + checking a script), write-file.js (atomic / in place),
                save-error.js, save-dialog.js, save-target.js, lifecycle.js (close / quit / reuse decisions), platform.js,
                menu.js, preload.js, settings.js, settings-schema.js, paper.js, recent.js, ai.js (AI summary requests), smoke.js
+               (also runMasSmoke); generated/ (shared main-process code, incl. mas-files.js)
+build/         icons, entitlements.mac.plist (Developer ID release), entitlements.mas*.plist (Mac App Store)
 src/renderer/  index.html, style.css, src/app.js (host), schema.js, convert.js (script ⇄ ProseMirror), flow.js (Enter/Tab),
                pages.js (page view), autocomplete.js, find.js, summaries.js, treatment-view.js, ai-suggest.js, saved-state.js,
                print.js (print view) -> build/ (esbuild); generated/ (shared UI)
