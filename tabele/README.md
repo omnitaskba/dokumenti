@@ -177,6 +177,12 @@ the chrome at 1200/640 px, a tooltip, and the quick bar above a cell and on row 
 `TABELE_SMOKE_AUTOFIT_FILE=big.xlsx` times auto-fit on that file's last sheet
 (`node scripts/make-sample.js big.xlsx --big 50000`).
 
+The Mac App Store screenshots (`docs/appstore/en`, `docs/appstore/bs`, 2560×1600) come from the app itself, with a
+made-up workbook (`src/main/store-shots.js`): `TABELE_STORE_SHOTS_DIR=<dir> TABELE_STORE_SHOTS_SIZE=1280x800
+TABELE_STORE_SHOTS_OUT=2560x1600 node_modules/electron/dist/Electron.app/Contents/MacOS/Electron . --store-shots`
+(runs like the smoke test: throwaway profile, windows shown inactive). The listing texts are in
+`docs/APP-STORE-LISTING.md`.
+
 ## Updating a running app (`--save-all-and-quit`)
 
 `Tabele.app/Contents/MacOS/Tabele --save-all-and-quit [--result out.json]` forwards to the running

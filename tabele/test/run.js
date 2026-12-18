@@ -762,6 +762,25 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     for (const m of main.matchAll(/once\('ready-to-show', \(\) => ([^\n]+)/g)) assert.ok(/SMOKE \? \w+\.showInactive\(\)/.test(m[1]), m[1]);
   });
 
+  await test('store shots: size parsing, runs as a smoke run, made-up demo workbook in both languages', async () => {
+    const shots = require('../src/main/store-shots');
+    assert.deepEqual(shots.size('1280x800', [1920, 1080]), [1280, 800]);
+    assert.deepEqual(shots.size(undefined, [1920, 1080]), [1920, 1080]);
+    assert.deepEqual(shots.size('1280×800', [1, 2]), [1, 2], 'only <w>x<h>');
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /const SMOKE = process\.argv\.includes\('--smoke-test'\) \|\| STORE_SHOTS;/, 'throwaway profile, inactive windows');
+    assert.ok(main.indexOf("require('./store-shots').runStoreShots(") < main.indexOf('if (SMOKE) return runSmoke(files);'));
+    for (const lang of ['en', 'bs']) {
+      const f = path.join(tmp, `shots-${lang}.xlsx`);
+      await shots.buildDemoWorkbook(lang).xlsx.writeFile(f);
+      const b = await Book.open(f);
+      assert.deepEqual(b.sheetNames(), [shots.TEXT[lang].sheet, shots.TEXT[lang].sheet2]);
+      near(b.getValue(0, 15, 6), 128550, 'grand total G16');
+      near(b.getValue(0, 15, 7), 1, 'shares add up to 100%');
+      assert.deepEqual(b.getSheetInfo(0).freeze, { rows: 3, cols: 0 });
+    }
+  });
+
   await test('quick bar: a close button (×) at the end hides it until the selection changes, like Escape', () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
     const en = require('../src/i18n/en.json'), bs = require('../src/i18n/bs.json');

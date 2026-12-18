@@ -35,7 +35,8 @@ const OPENABLE = ['xlsx', 'xlsm', 'xls', 'csv', 'tsv'];
 // isStoreCopy); everything else behaves as in the direct-download app. ../dokumenti-ui/mas/mas-files.js has the rules.
 const MAS = masFiles.isMas();
 const access = masFiles.createAccess({ start: MAS ? bm => app.startAccessingSecurityScopedResource(bm) : null });
-const SMOKE = process.argv.includes('--smoke-test');
+const STORE_SHOTS = process.argv.includes('--store-shots'); // the store screenshots (src/main/store-shots.js)
+const SMOKE = process.argv.includes('--smoke-test') || STORE_SHOTS;
 // The smoke test must never touch the user's real settings: give it a throwaway userData dir.
 let smokeUserData = null;
 if (SMOKE) {
@@ -2497,6 +2498,7 @@ if (primary && SAVE_ALL && !SMOKE) {
   appReady = true;
   const files = [...pendingOpen, ...argvFiles(process.argv)];
   pendingOpen = [];
+  if (STORE_SHOTS) return require('./store-shots').runStoreShots({ openPath, setSetting, clickEl, sleep, until });
   if (SMOKE) return runSmoke(files);
   for (const f of files) await openPath(f);
   if (docs.size === 0) createWindow(newBook());
