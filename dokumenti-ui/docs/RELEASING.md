@@ -541,11 +541,12 @@ it. The API works on an app only after its first submission was made in Partner 
 
 ## Mac App Store (pilot: XML Prikaz)
 
-XML Prikaz (submitted) and Tabele (build ready; its store identifiers do not exist yet) have a Mac App Store build
-(`npm run store:mac` in `xmlviewer/`, `tabele/`); Slova and Skripta follow once the open points for them (end of this
-section) are done. The build is `scripts/build.js --mas`, which uses the shared `../dokumenti-ui/scripts/store-mac.js`
+XML Prikaz (submitted), Tabele and Slova (builds ready; their store identifiers do not exist yet) have a Mac App Store
+build (`npm run store:mac` in `xmlviewer/`, `tabele/`, `tekst/`); Skripta follows once the open points for it (end of
+this section) are done. The build is `scripts/build.js --mas`, which uses the shared `../dokumenti-ui/scripts/store-mac.js`
 (app-agnostic: name, file base, package.json `bundleId` and version come from the app). Examples below use XML Prikaz;
-for Tabele read `Tabele` / `app.omnitask.Tabele` (`dist/Tabele-mas-universal/Tabele.app`, `dist/Tabele-<version>-mas.pkg`).
+for Tabele read `Tabele` / `app.omnitask.Tabele` (`dist/Tabele-mas-universal/Tabele.app`, `dist/Tabele-<version>-mas.pkg`),
+for Slova `Slova` / `app.omnitask.Tekst` (`dist/Slova-mas-universal/Slova.app`, `dist/Slova-<version>-mas.pkg`).
 Nothing in it uploads, notarises or contacts Apple; the direct download release (`npm run release`) is unchanged.
 
 ### What it builds
@@ -594,6 +595,13 @@ this key), and create the app record in the App Store Connect web page (the API 
 `tabele-mac`). `npm run store:mac -- --dry-run` in `tabele/` on 2026-12-18: both certificates found, only the profile
 missing.
 
+**Slova (not created yet):** App ID **`app.omnitask.Tekst`** (the bundle id Slova has kept since it was called Tekst:
+the direct-download app, its settings folder and the update key use it; explicit, macOS; capabilities as for XML
+Prikaz), a "Mac App Store Connect" profile for it with the Apple Distribution certificate (pass it as
+`DOKUMENTI_MAS_PROFILE=~/.appstoreconnect/profiles/Slova_MAS.provisionprofile`), and the app record named Slova
+(suggested SKU `slova-mac`). `npm run store:mac -- --dry-run` in `tekst/` on 2026-12-18: both certificates found, only
+the profile missing.
+
 Optional, for a sandbox test with the store's full entitlements: a **macOS App Development** provisioning profile for
 `app.omnitask.XMLPrikaz` that lists this Mac (System Information → Hardware → Provisioning UDID), passed as
 `DOKUMENTI_MAS_DEV_PROFILE`.
@@ -640,6 +648,18 @@ About's install source, access released with the window. The log showed the cont
 **Not tested** for Tabele: anything through the Open / Save dialogs (bookmarks, Open Recent after a restart, Save As,
 Print with the system dialog), which needs a person at the dialogs — do it before the first submission as below.
 
+Slova, tested on 2026-12-18 (macOS 27.0.1, Electron 45.5.0, no profile): built, signed and verified (4 helpers with
+sandbox + inherit), then its Mac App Store smoke run (`tekst/src/main/smoke-mas.js`) once through LaunchServices with a
+copy of `sample.docx` and an `.rtf`: `open -n -g -W --stdout <log> -a "$PWD/dist/Slova-mas-arm64/Slova.app"
+<dir>/tekst-smoke-mas.docx <dir>/tekst-smoke-mas.rtf --args --smoke-test`. Result `SMOKE OK` in 8 s: sandboxed
+(container `app.omnitask.Tekst`), no lock / save-all / self-rename, updater off, About's install source,
+`/usr/bin/id -F` gave the full name inside the sandbox, the .rtf opened through `/usr/bin/textutil` (also directly on
+the Finder-granted file: a child process inherits the grant; the app still converts a copy in its temporary folder),
+the folder refused a new file (EPERM), Save in place (same inode, the edit there after reopening), Export as PDF,
+access released with the window. No `deny` lines for Slova in the log. **Not tested** for Slova, as for Tabele: the
+Open / Save dialogs (bookmarks, Open Recent after a restart, Save As, Save of an untitled or converted document),
+Insert ▸ Image's file chooser and Print with the system dialog — by hand before the first submission.
+
 Before each submission, by hand in the sandbox test copy: File ▸ Open (through the dialog), check the file shows,
 quit, start again, File ▸ Open Recent opens the same file. This passed on 2026-12-17. **Not tested**: drag and drop
 onto the window, opening from the Finder, sending diagnostics from the sandboxed copy, and anything with a development
@@ -677,6 +697,13 @@ started on this Mac.
     (not the container's hidden Documents folder) and opens in the folder it last used; Export as PDF the same.
   - Printing: `com.apple.security.print`; print HTML and PDFs are made in the container's temporary folder. The window
     has no drop target (files dropped on the Dock icon come through open-file).
+- Slova (`tekst/src/main/main.js` `MAS`, the same shared helpers): as Tabele, with the bytes the renderer exported
+  written in place (`save-target.js writeDocx` `inPlace`, instead of `.<name>.tekst-<pid>.tmp` + rename), settings
+  `bookmarks` hidden from pages (`settings.forPage` / `forPagePatch`), save-all only in place (`saveTarget` `mas`), no
+  Tekst.app → Slova.app self-rename (`legacy.renamePlan` `mas`). `.doc`/`.rtf`/`.odt` are copied into the container's
+  temporary folder and converted there by `/usr/bin/textutil`; the author name is `/usr/bin/id -F`, else the account
+  name. No drop target on the window (as in every copy); Insert ▸ Image uses Chromium's file chooser (the system grants
+  the picked file).
 - Settings, the diagnostics queue and temporary files are inside the container (`app.getPath` already points there).
 
 ### Submitting
@@ -714,9 +741,9 @@ Done this way for XML Prikaz 1.0.0 (build 202612170949), submitted on 2026-12-17
       Apple's terms; any outside contribution needs the contributor's agreement first. Business decision, not a build
       step.
 
-### Open points for Slova and Skripta
+### Open points for Skripta
 
-Tabele is done (above); follow it. Each app needs `build/entitlements.mas.plist` (Tabele's, with the app's comment;
+Tabele and Slova are done (above); follow them. Each app needs `build/entitlements.mas.plist` (Tabele's, with the app's comment;
 `print` only if it prints) and `build/entitlements.mas.inherit.plist` (unchanged), a `--mas` branch in
 `scripts/build.js` (`packageApp({ arch, publicRelease, platform, extendInfo })`, `storeMac().run({ appName, fileBase,
 root, pkg, packageApp })`, entitlements files kept out of the app), `store:mac` / `store:mac:sandbox-test` in
@@ -725,11 +752,7 @@ in-place saving, bookmarks in Open and Save, access held per window, Open Recent
 hidden from pages), no lock / no save-all-and-quit, no dialog-less save of untitled documents, no default save folder in
 the container. Their own points:
 
-- **Saving** writes a temporary file next to the target and renames it (`.name.tekst-<pid>.tmp`,
-  `.name.skripta-<pid>.tmp`): in a MAS copy write the finished bytes in place, as Tabele's `Book.save` `inPlace`.
-- Slova: `/usr/bin/textutil` (.doc/.rtf → .docx, output in the temporary folder) and `/usr/bin/id -F` (the user's
-  full name) run as child processes inside the sandbox: try them in a sandbox test copy, fall back to
-  `os.userInfo()` for the name; the Tekst → Slova self-rename (`legacy.renamePlan`) must be off in a MAS copy (the
-  "Slova for Windows opens .docx files only" message is Windows-only already).
+- **Saving** writes a temporary file next to the target and renames it (`.name.skripta-<pid>.tmp`): in a MAS copy write
+  the finished bytes in place, as Tabele's `Book.save` `inPlace` and Slova's `writeDocx` `inPlace`.
 - Skripta: the AI features send text to `dokumenti-ai.dokumenti-ai.workers.dev`; App Review (guideline 5.1.2) wants the
   user told, and asked, before personal data goes to a third-party AI service. Check the existing notice against it.
