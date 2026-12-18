@@ -1255,7 +1255,7 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
     assert.strictEqual(pkg.license, 'GPL-3.0-only');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
     assert.strictEqual(pkg.productName, 'Skripta');
-    assert.strictEqual(pkg.version, '1.1.2');
+    assert.strictEqual(pkg.version, '1.1.3');
     assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
     for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);
