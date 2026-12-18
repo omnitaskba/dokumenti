@@ -541,10 +541,12 @@ it. The API works on an app only after its first submission was made in Partner 
 
 ## Mac App Store (pilot: XML Prikaz)
 
-Only XML Prikaz has a Mac App Store build so far (`npm run store:mac` in `xmlviewer/`); Tabele, Slova and Skripta
-follow once the open points for them (end of this section) are done. The build is `scripts/build.js --mas`, which uses
-the shared `../dokumenti-ui/scripts/store-mac.js`. Nothing in it uploads, notarises or contacts Apple; the direct
-download release (`npm run release`) is unchanged.
+XML Prikaz (submitted) and Tabele (build ready; its store identifiers do not exist yet) have a Mac App Store build
+(`npm run store:mac` in `xmlviewer/`, `tabele/`); Slova and Skripta follow once the open points for them (end of this
+section) are done. The build is `scripts/build.js --mas`, which uses the shared `../dokumenti-ui/scripts/store-mac.js`
+(app-agnostic: name, file base, package.json `bundleId` and version come from the app). Examples below use XML Prikaz;
+for Tabele read `Tabele` / `app.omnitask.Tabele` (`dist/Tabele-mas-universal/Tabele.app`, `dist/Tabele-<version>-mas.pkg`).
+Nothing in it uploads, notarises or contacts Apple; the direct download release (`npm run release`) is unchanged.
 
 ### What it builds
 
@@ -586,6 +588,12 @@ download release (`npm run release`) is unchanged.
 For each further app: register the bundle id and create a `MAC_APP_STORE` profile (both possible through the API with
 this key), and create the app record in the App Store Connect web page (the API cannot create apps).
 
+**Tabele (not created yet):** App ID `app.omnitask.Tabele` (explicit, macOS; capabilities as for XML Prikaz), a
+"Mac App Store Connect" profile for it with the Apple Distribution certificate (pass it as
+`DOKUMENTI_MAS_PROFILE=~/.appstoreconnect/profiles/Tabele_MAS.provisionprofile`), and the app record (suggested SKU
+`tabele-mac`). `npm run store:mac -- --dry-run` in `tabele/` on 2026-12-18: both certificates found, only the profile
+missing.
+
 Optional, for a sandbox test with the store's full entitlements: a **macOS App Development** provisioning profile for
 `app.omnitask.XMLPrikaz` that lists this Mac (System Information → Hardware → Provisioning UDID), passed as
 `DOKUMENTI_MAS_DEV_PROFILE`.
@@ -622,6 +630,16 @@ Tested on 2026-12-17 (macOS 27.0.1, Electron 45.5.0, no profile): built, signed 
 sandboxed (`AppSandbox request successful` for the app, the renderer, the GPU and network helpers), created its
 container and group container, logged no errors and no file sandbox denials, and quit on SIGTERM.
 
+Tabele, tested on 2026-12-18 (macOS 27.0.1, Electron 45.5.0, no profile): built, signed and verified (4 helpers with
+sandbox + inherit), then its Mac App Store smoke run once, started through LaunchServices so the file arrives as from
+the Finder: `open -n -g -W --stdout <log> -a dist/Tabele-mas-arm64/Tabele.app <dir>/tabele-smoke-mas.xlsx --args
+--smoke-test` (a copy of `sample.xlsx`). Result `SMOKE OK`: sandboxed (container `app.omnitask.Tabele`), the file's
+folder refused a new file (EPERM), Save in place wrote the edit (read back, same inode), Export as PDF, updater off,
+About's install source, access released with the window. The log showed the container set up by `secinitd` and no
+`deny` lines for Tabele (the expected EPERM of the probe was not logged either, so the log alone proves little).
+**Not tested** for Tabele: anything through the Open / Save dialogs (bookmarks, Open Recent after a restart, Save As,
+Print with the system dialog), which needs a person at the dialogs — do it before the first submission as below.
+
 Before each submission, by hand in the sandbox test copy: File ▸ Open (through the dialog), check the file shows,
 quit, start again, File ▸ Open Recent opens the same file. This passed on 2026-12-17. **Not tested**: drag and drop
 onto the window, opening from the Finder, sending diagnostics from the sandboxed copy, and anything with a development
@@ -640,6 +658,25 @@ started on this Mac.
   (and Save) dialog, so files that came by double-click, drag and drop or the Dock go on the system's recent list
   (Dock menu) but not on the in-app Open Recent. No single-instance lock (LaunchServices keeps one instance; a lock
   that fails inside the sandbox would quit every start). The page never sees the bookmarks.
+- Tabele (`src/main/main.js` `MAS`, shared `dokumenti-ui/mas/mas-files.js`, copied into `src/main/generated/`): an
+  editor writes later, not only reads once, so:
+  - **Save writes in place** (`Book.save(file, { inPlace: true })`): the whole file is built in memory, then written over
+    the target in one `fs.writeFileSync` (same inode: the bookmark, Finder tags and permissions stay). No temporary file
+    next to it (the folder is not granted), none in the container either (a copy from there over the target is not
+    safer than writing the finished bytes). A failure while building leaves the target untouched; a failure during the
+    write itself (disk full, volume gone) can leave it incomplete, and the document stays unsaved in its window.
+  - **Access held while a document is open**: the Open and the Save dialog both ask for bookmarks; `openPath` starts the
+    bookmark's access (the dialog's, or the one Open Recent kept) before reading and the document holds it
+    (`createAccess().hold`); Save As replaces it with the new file's; it stops when the window closes and at quit.
+  - **Open Recent by bookmarks** (`recentVisible`, `withAccess` around the existence check), never `fs.existsSync` alone.
+    settings.json `bookmarks` exists only in a MAS copy and is never sent to, or accepted from, a page.
+  - **No single-instance lock and no `--save-all-and-quit`**; updater off, About as above.
+  - **Untitled documents**: never saved without a dialog. save-all (only the updaters and the installer call it, and
+    neither exists in a MAS copy) saves only `.xlsx` files in place and reports the rest (`savetarget.js` `mas: true`).
+    Closing or quitting asks per unsaved document, with the Save dialog, which in a MAS copy is given only the file name
+    (not the container's hidden Documents folder) and opens in the folder it last used; Export as PDF the same.
+  - Printing: `com.apple.security.print`; print HTML and PDFs are made in the container's temporary folder. The window
+    has no drop target (files dropped on the Dock icon come through open-file).
 - Settings, the diagnostics queue and temporary files are inside the container (`app.getPath` already points there).
 
 ### Submitting
@@ -677,23 +714,19 @@ Done this way for XML Prikaz 1.0.0 (build 202612170949), submitted on 2026-12-17
       Apple's terms; any outside contribution needs the contributor's agreement first. Business decision, not a build
       step.
 
-### Open points for Tabele, Slova and Skripta
+### Open points for Slova and Skripta
 
-The same build works for them once each has `build/entitlements.mas*.plist`, a `--mas` branch in `scripts/build.js`
-and the items below (found by the sandbox audit of XML Prikaz; not fixed yet):
+Tabele is done (above); follow it. Each app needs `build/entitlements.mas.plist` (Tabele's, with the app's comment;
+`print` only if it prints) and `build/entitlements.mas.inherit.plist` (unchanged), a `--mas` branch in
+`scripts/build.js` (`packageApp({ arch, publicRelease, platform, extendInfo })`, `storeMac().run({ appName, fileBase,
+root, pkg, packageApp })`, entitlements files kept out of the app), `store:mac` / `store:mac:sandbox-test` in
+package.json, `mas/mas-files.js` in its `scripts/sync-ui.js` MAIN_FILES, and in `src/main/main.js` the Tabele items:
+in-place saving, bookmarks in Open and Save, access held per window, Open Recent by bookmarks (settings `bookmarks`,
+hidden from pages), no lock / no save-all-and-quit, no dialog-less save of untitled documents, no default save folder in
+the container. Their own points:
 
-- **Saving** writes a temporary file next to the target and renames it (`.name.tabele-tmp`, `.name.tekst-<pid>.tmp`,
-  `.name.skripta-<pid>.tmp`). The sandbox grants the picked file, not its folder, so this fails in a MAS copy: write in
-  place there (or into the container and copy over).
-- **Access must last while a document is open** (they save later, not only read once): start the bookmark's access on
-  open and stop it when the window closes; ask for bookmarks in the Save dialog too.
-- Open Recent filters with `fs.existsSync`, which is false for every file outside the container after a restart: use
-  the bookmarks as XML Prikaz does.
-- `requestSingleInstanceLock` (with `--save-all-and-quit` data): skip it in MAS copies as XML Prikaz does; the
-  save-all-and-quit path exists for the updaters and is not needed there.
-- Printing (`webContents.print`) needs `com.apple.security.print` in their app entitlements.
-- Untitled documents saved without a dialog into `app.getPath('documents')` (save-all): inside the container in a MAS
-  copy, where the user will not find them.
+- **Saving** writes a temporary file next to the target and renames it (`.name.tekst-<pid>.tmp`,
+  `.name.skripta-<pid>.tmp`): in a MAS copy write the finished bytes in place, as Tabele's `Book.save` `inPlace`.
 - Slova: `/usr/bin/textutil` (.doc/.rtf → .docx, output in the temporary folder) and `/usr/bin/id -F` (the user's
   full name) run as child processes inside the sandbox: try them in a sandbox test copy, fall back to
   `os.userInfo()` for the name; the Tekst → Slova self-rename (`legacy.renamePlan`) must be off in a MAS copy (the
