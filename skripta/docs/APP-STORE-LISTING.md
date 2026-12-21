@@ -5,6 +5,8 @@ through the App Store Connect API, as for XML Prikaz (`xmlviewer/docs/APP-STORE-
 `README.md` and the Microsoft Store text in `../dokumenti-ui/docs/STORE-LISTING.md`. The texts mention no other
 platform, store or price.
 
+**Status:** Skripta 1.1.4, build 202612211102 submitted for review on 2026-12-21 (reviewSubmission `e28bc676-ae6a-42f9-b032-725eb8912cb4`, WAITING_FOR_REVIEW, release after approval); by-hand sandbox test of the Mac App Store copy passed on 2026-12-21 (Open, Save in place, Save As, Print dialog, Open Recent after a restart; a real AI request); not tested by hand: a file dropped from the Finder.
+
 Apple has no Bosnian App Store language: the Bosnian text is set as **Croatian (hr)**, and its links use `?lang=bs`.
 "What's New" cannot be set on a first version.
 

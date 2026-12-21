@@ -541,7 +541,7 @@ it. The API works on an app only after its first submission was made in Partner 
 
 ## Mac App Store (pilot: XML Prikaz)
 
-XML Prikaz (submitted), Tabele, Slova and Skripta (builds ready; their store identifiers do not exist yet) have a Mac
+XML Prikaz, Tabele, Slova and Skripta (all four submitted for review) have a Mac
 App Store build (`npm run store:mac` in `xmlviewer/`, `tabele/`, `tekst/`, `skripta/`). The build is `scripts/build.js --mas`, which uses the shared `../dokumenti-ui/scripts/store-mac.js`
 (app-agnostic: name, file base, package.json `bundleId` and version come from the app). Examples below use XML Prikaz;
 for Tabele read `Tabele` / `app.omnitask.Tabele` (`dist/Tabele-mas-universal/Tabele.app`, `dist/Tabele-<version>-mas.pkg`),
@@ -677,6 +677,9 @@ edit (read back, same inode), Export as PDF, access released with the window. Th
 restart, Save As, Print), a file dropped on the window (does the drop's grant allow writing? if not, Save falls back to
 the Save dialog), and a real AI request from the sandboxed copy (network.client) — do them before the first submission.
 
+The by-hand Open / Save dialog tests listed as not tested above passed for Tabele, Slova and Skripta on 2026-12-21
+(see "Submitting"); a file dropped from the Finder is still untested.
+
 Before each submission, by hand in the sandbox test copy: File ▸ Open (through the dialog), check the file shows,
 quit, start again, File ▸ Open Recent opens the same file. This passed on 2026-12-17. **Not tested**: drag and drop
 onto the window, opening from the Finder, sending diagnostics from the sandboxed copy, and anything with a development
@@ -743,16 +746,26 @@ started on this Mac.
 
 ### Submitting
 
-Done this way for XML Prikaz 1.0.0 (build 202612170949), submitted on 2026-12-17 and waiting for review.
+Done this way for XML Prikaz 1.0.0 (build 202612170949), submitted on 2026-12-17 (reviewSubmission
+`c542ac70-f2bd-49c7-91cd-b07cc6e8a643`) and waiting for review.
 
 Tabele (Apple ID 6849051172, SKU `tabele-mac`), Slova (6849057445, `slova-mac`, App Store name "Slova: Word Processor",
 Croatian "Slova: obrada teksta") and Skripta (6849051601, `skripta-mac`): app records created on 2026-12-18; their
 listings (texts, categories, age rating, price, availability without China mainland, review detail with the same
 contact as XML Prikaz, screenshots) were set through the API the same day, from `<app>/docs/APP-STORE-LISTING.md` and
-`<app>/docs/appstore/`. Not yet done for them: the build upload, App Privacy (answers in each listing file) and the
-submission. Skripta since then: 1.1.3 build 202612181046 uploaded on 2026-12-18; 1.1.4 build 202612211102 uploaded on
+`<app>/docs/appstore/`. Builds (Tabele 1.0.7 and Slova 1.1.1 uploaded on 2026-12-18) and App Privacy (answers in each
+listing file) followed. Skripta since then: 1.1.3 build 202612181046 uploaded on 2026-12-18; 1.1.4 build 202612211102 uploaded on
 2026-12-21 (validated, processed VALID) and attached to the macOS version (now 1.1.4, PREPARE_FOR_SUBMISSION) with the
-App Review notes from its listing file; not submitted (a by-hand sandbox test of `dist/Skripta-mas-arm64/Skripta.app` comes first).
+App Review notes from its listing file.
+
+**Submitted on 2026-12-21** through the API (step 5 below), each waiting for review, release after approval:
+Tabele 1.0.7 build 202612180916 (reviewSubmission `4778c47d-c2e7-4ecd-a4b8-bd58d719c51f`), Slova 1.1.1 build
+202612180919 (`50e9e4a0-a3f2-4683-9bb9-66c21e859767`), Skripta 1.1.4 build 202612211102
+(`e28bc676-ae6a-42f9-b032-725eb8912cb4`). The Tabele and Slova builds were attached to their versions that day; export
+compliance (`usesNonExemptEncryption` false), content rights (no third-party content), age rating, copyright and review
+detail were already set as for XML Prikaz. By-hand sandbox test of all three passed the same day: Open, Save in place,
+Save As, the Print dialog, Open Recent after a restart; Slova's Insert ▸ Image; Skripta's real AI request. **Not tested
+by hand**: a file dropped from the Finder.
 
 1. Sandbox test (above), then `npm run store:mac` with the profile → `dist/XMLPrikaz-<version>-mas.pkg`.
 2. Validate, then upload:

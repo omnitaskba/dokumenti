@@ -1,9 +1,11 @@
 # Mac App Store listing: Tabele
 
-What is set in App Store Connect (app Apple ID 6849051172, bundle id `app.omnitask.Tabele`, SKU `tabele-mac`, version 1.0.7),
+What is set in App Store Connect (app Apple ID 6849051172, bundle id `app.omnitask.Tabele`, SKU `tabele-mac`, version 1.0.7, build 202612180916),
 through the App Store Connect API, as for XML Prikaz (`xmlviewer/docs/APP-STORE-LISTING.md`). Keep it in step with
 `README.md` and the Microsoft Store text in `../dokumenti-ui/docs/STORE-LISTING.md`. The texts mention no other
 platform, store or price.
+
+**Status:** Tabele 1.0.7, build 202612180916 submitted for review on 2026-12-21 (reviewSubmission `4778c47d-c2e7-4ecd-a4b8-bd58d719c51f`, WAITING_FOR_REVIEW, release after approval); by-hand sandbox test of the Mac App Store copy passed on 2026-12-21 (Open, Save in place, Save As, Print dialog, Open Recent after a restart); not tested by hand: a file dropped from the Finder.
 
 Apple has no Bosnian App Store language: the Bosnian text is set as **Croatian (hr)**, and its links use `?lang=bs`.
 "What's New" cannot be set on a first version.

@@ -1,9 +1,11 @@
 # Mac App Store listing: Slova
 
-What is set in App Store Connect (app Apple ID 6849057445, bundle id `app.omnitask.Tekst`, SKU `slova-mac`, version 1.1.1),
+What is set in App Store Connect (app Apple ID 6849057445, bundle id `app.omnitask.Tekst`, SKU `slova-mac`, version 1.1.1, build 202612180919),
 through the App Store Connect API, as for XML Prikaz (`xmlviewer/docs/APP-STORE-LISTING.md`). Keep it in step with
 `README.md` and the Microsoft Store text in `../dokumenti-ui/docs/STORE-LISTING.md`. The texts mention no other
 platform, store or price.
+
+**Status:** Slova 1.1.1, build 202612180919 submitted for review on 2026-12-21 (reviewSubmission `50e9e4a0-a3f2-4683-9bb9-66c21e859767`, WAITING_FOR_REVIEW, release after approval); by-hand sandbox test of the Mac App Store copy passed on 2026-12-21 (Open, Save in place, Save As, Print dialog, Open Recent after a restart; Insert ▸ Image); not tested by hand: a file dropped from the Finder.
 
 The App Store name is **Slova: Word Processor** (plain "Slova" was taken); the app itself is called Slova. The Croatian
 (Bosnian) name is **Slova: obrada teksta**.
