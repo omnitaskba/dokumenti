@@ -75,6 +75,7 @@ const ok = (m) => () => new Response(JSON.stringify(m), { status: 200, headers: 
 
 const daily = (env) => env.DB.rows('SELECT * FROM usage_daily');
 const quotaRows = (env) => env.DB.rows('SELECT * FROM quota ORDER BY kind');
+const logRows = (env) => env.DB.rows('SELECT * FROM request_log ORDER BY id');
 
 beforeEach(() => {
   calls = [];
@@ -247,6 +248,10 @@ const invalidCases = [
   ['app', { app: undefined }],
   ['appVersion', { appVersion: 'x'.repeat(41) }],
   ['appVersion', { appVersion: 3 }],
+  ['appVersion', { appVersion: '' }],
+  ['appVersion', { appVersion: 'curl/8.0' }],
+  ['appVersion', { appVersion: '1.1' }],
+  ['appVersion', { appVersion: 'v1.1.3' }],
   ['installId', { installId: 'not-a-uuid' }],
   ['installId', { installId: INSTALL.toUpperCase() }],
   ['installId', { installId: '3f2b8c1e-9d4a-1b7e-8f21-6c5d4e3a2b10' }], // v1, not v4
@@ -282,7 +287,7 @@ for (const [field, patch] of invalidCases) {
 test('length limits are inclusive, in code points, after cleaning', async () => {
   const scene = 'x'.repeat(23000) + '\u{1F3AC}'.repeat(1000); // emoji = 2 UTF-16 units, 1 code point
   const text = '  ' + scene + '\n\n';
-  const { status } = await call(post({ ...valid(), appVersion: 'v'.repeat(40), scene: { heading: ' ' + 'h'.repeat(200) + ' ', text } }));
+  const { status } = await call(post({ ...valid(), appVersion: '1.0.0-' + 'v'.repeat(34), scene: { heading: ' ' + 'h'.repeat(200) + ' ', text } }));
   assert.equal(status, 200);
   const content = calls[0].payload.messages[0].content;
   assert.ok(content.includes('\n' + 'h'.repeat(200) + '\n'));
@@ -452,11 +457,24 @@ test('prompt-injection text stays inside the user message and cannot close the d
 
 test('burst limit: 429 rate_limited, nothing counted', async () => {
   const env = makeEnv({ RATE_LIMITER: fakeLimiter(false) });
-  const { status, body } = await call(post(valid()), env);
+  const { res, status, body } = await call(post(valid()), env);
   assert.equal(status, 429);
-  assert.deepEqual(body, { ok: false, error: 'rate_limited' });
+  assert.deepEqual(body, { ok: false, error: 'rate_limited', retryAfter: 60 });
+  assert.equal(res.headers.get('retry-after'), '60');
   assert.equal(calls.length, 0);
   assert.equal(daily(env).length, 0);
+  assert.deepEqual(logRows(env).map((r) => r.outcome), ['rate-limited-burst']);
+});
+
+test('daily 429 is told apart from the burst 429: error quota, Retry-After to UTC midnight', async () => {
+  const env = makeEnv({ INSTALL_DAILY: '1' });
+  await call(post(valid()), env);
+  const { res, status, body } = await call(post(valid()), env);
+  assert.equal(status, 429);
+  assert.equal(body.error, 'quota');
+  const wait = Number(res.headers.get('retry-after'));
+  assert.ok(wait >= 1 && wait <= 86400);
+  assert.ok(Math.abs(Date.now() + wait * 1000 - new Date(body.resetAt).getTime()) < 2000);
 });
 
 test('per-install quota: stops at INSTALL_DAILY, other installs unaffected', async () => {
@@ -620,4 +638,90 @@ test('routing: health, 404, 405, no CORS', async () => {
   assert.equal(r.status, 405);
   assert.equal(r.res.headers.get('access-control-allow-origin'), null);
   assert.equal(calls.length, 0);
+});
+
+// ---------- request log ----------
+
+test('request log: one row per request, no content, no IP, short install hash', async () => {
+  const env = makeEnv();
+  const req = post({ ...valid(), appVersion: '1.1.3', locale: 'bs' }, { headers: { 'user-agent': 'node' } });
+  Object.defineProperty(req, 'cf', { value: { country: 'BA' } });
+  await call(req, env);
+  modelResponse = ok(message({ stop_reason: 'refusal', text: '' }));
+  await call(post({ ...valid(), platform: 'win32' }), env);
+  await call(post({ ...valid(), appVersion: 'curl' }, { headers: { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)' } }), env);
+  await call(post('nope', { raw: true }), env);
+  modelResponse = () => new Response('{}', { status: 500, headers: { 'x-should-retry': 'false' } });
+  await call(post({ ...valid(), installId: INSTALL2, platform: 'linux' }), env);
+
+  const rows = logRows(env);
+  assert.deepEqual(rows.map((r) => r.outcome), ['ok', 'declined', 'invalid', 'invalid', 'upstream-error']);
+  assert.deepEqual(rows.map((r) => r.os), ['other', 'windows', 'mac', 'other', 'linux']);
+  assert.deepEqual(rows.map((r) => r.app_version), ['1.1.3', '1.0.0', 'curl', null, '1.0.0']);
+  assert.deepEqual(rows.map((r) => r.locale), ['bs', 'en', 'en', null, 'en']);
+  assert.equal(rows[0].country, 'BA');
+  assert.equal(rows[1].country, null);
+  assert.equal(rows[0].input_tokens, 1000);
+  assert.equal(rows[0].output_tokens, 50);
+  assert.equal(rows[3].install, null);
+  assert.match(rows[0].install, /^[0-9a-f]{8}$/);
+  assert.equal(rows[0].install, rows[1].install);
+  assert.notEqual(rows[0].install, rows[4].install);
+  assert.ok(quotaRows(env).some((r) => r.kind === 'i' && r.key.slice(0, 8) === rows[0].install));
+  assert.match(rows[0].ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+
+  const dump = JSON.stringify(rows);
+  for (const secret of [INSTALL, INSTALL2, IP, 'MARA', 'kitchen', 'KITCHEN', 'Mara finds']) assert.ok(!dump.includes(secret), secret);
+});
+
+test('request log: a failing log write never fails the request', async () => {
+  const env = makeEnv();
+  env.DB.raw.exec('DROP TABLE request_log');
+  const { status } = await call(post(valid()), env);
+  assert.equal(status, 200);
+  assert.ok(logs.includes('d1: log failed'));
+});
+
+test('request log: at most LOG_DAILY rows a day', async () => {
+  const env = makeEnv({ LOG_DAILY: '2', RATE_LIMITER: fakeLimiter(false) });
+  for (let i = 0; i < 5; i++) await call(post(valid()), env);
+  assert.equal(logRows(env).length, 2);
+});
+
+test('request log: rows older than 90 days are pruned', async () => {
+  const env = makeEnv();
+  env.DB.raw.exec("INSERT INTO request_log (ts, day, outcome) VALUES ('2000-01-01T00:00:00Z', '2000-01-01', 'ok')");
+  const recent = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 10);
+  env.DB.raw.exec(`INSERT INTO request_log (ts, day, outcome) VALUES ('${recent}T00:00:00Z', '${recent}', 'ok')`);
+  await call(post(valid()), env);
+  assert.deepEqual(logRows(env).map((r) => r.day), [recent, new Date().toISOString().slice(0, 10)]);
+});
+
+test('GET /requests: admin-only aggregates for one day', async () => {
+  const env = makeEnv();
+  await call(post(valid()), env);
+  await call(post({ ...valid(), installId: INSTALL2, locale: 'bs' }), env);
+  await call(post({ ...valid(), appVersion: 'x' }), env);
+
+  assert.equal((await call(new Request('https://ai.example/requests'), env)).status, 404);
+  const auth = { authorization: 'Bearer admin-token-0123456789abcdef' };
+  const r = await call(new Request('https://ai.example/requests', { headers: auth }), env);
+  assert.equal(r.status, 200);
+  const b = r.body;
+  assert.equal(b.date, new Date().toISOString().slice(0, 10));
+  assert.equal(b.total, 3);
+  assert.equal(b.distinctInstalls, 2);
+  assert.deepEqual(b.byOutcome, { ok: 2, invalid: 1 });
+  assert.deepEqual(b.byVersion, { '1.0.0': 2, x: 1 });
+  assert.deepEqual(b.byOs, { other: 3 });
+  assert.deepEqual(b.byCountry, { unknown: 3 });
+  assert.deepEqual(b.byLocale, { en: 2, bs: 1 });
+  assert.equal(b.hours.length, 24);
+  assert.equal(b.hours[new Date().getUTCHours()], 3);
+  assert.deepEqual(b.tokens, { input: 2000, output: 100 });
+
+  const other = await call(new Request('https://ai.example/requests?day=2000-01-01', { headers: auth }), env);
+  assert.equal(other.body.total, 0);
+  assert.equal((await call(new Request('https://ai.example/requests?day=nope', { headers: auth }), env)).status, 400);
+  assert.equal((await call(new Request('https://ai.example/requests', { method: 'POST', headers: auth }), env)).status, 405);
 });

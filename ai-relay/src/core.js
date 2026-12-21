@@ -8,8 +8,9 @@
 // module.
 //
 // Contract: see README.md. Runtime dependency: @anthropic-ai/sdk (bundled by
-// wrangler). Counters live in D1; scene text and summaries are never stored
-// or logged.
+// wrangler). Counters and a per-request log (no content, no IP, see
+// migrations/0002_request_log.sql) live in D1; scene text and summaries are
+// never stored or logged.
 
 import Anthropic from '@anthropic-ai/sdk';
 
@@ -19,16 +20,24 @@ const MAX_PARAGRAPHS = 3;
 
 const DEFAULTS = {
   MODEL: 'claude-haiku-5-5',
-  INSTALL_DAILY: 150,
-  IP_DAILY: 300,
+  INSTALL_DAILY: 300,
+  IP_DAILY: 400,
   GLOBAL_DAILY: 3000,
   GLOBAL_DAILY_TOKENS: 6000000,
+  LOG_DAILY: 20000,
   PRICE_IN: 0.1,
   PRICE_OUT: 0.5,
 };
 
 const LOCALES = { en: 'English', bs: 'Bosnian' };
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// The light client check: every Skripta build sends app.getVersion(), a semver
+// such as "1.1.3" (optionally with a pre-release or build suffix). Released
+// builds send nothing else distinctive (their User-Agent is Node's generic
+// fetch one), so this is the only shape check.
+const SEMVER = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+// Burst limiter period in seconds (wrangler.toml [[ratelimits]] period).
+export const BURST_PERIOD = 60;
 
 // ---------- prompt ----------
 
@@ -96,7 +105,9 @@ function json(status, data, extraHeaders = {}) {
 }
 
 const invalid = (field) => json(400, { ok: false, error: 'invalid', field });
-const rateLimited = () => json(429, { ok: false, error: 'rate_limited' });
+// Burst 429: error 'rate_limited' (never 'quota'), Retry-After in seconds.
+const rateLimited = () =>
+  json(429, { ok: false, error: 'rate_limited', retryAfter: BURST_PERIOD }, { 'retry-after': String(BURST_PERIOD) });
 const upstream = () => json(502, { ok: false, error: 'upstream' });
 const notFound = () => json(404, { ok: false, error: 'not_found' });
 const methodNotAllowed = (allow) => json(405, { ok: false, error: 'method_not_allowed' }, { allow });
@@ -157,7 +168,7 @@ export function validate(data) {
   if (app !== 'skripta') return { field: 'app' };
   if (typeof appVersion !== 'string') return { field: 'appVersion' };
   const v = cleanLine(appVersion);
-  if (len(v) > 40) return { field: 'appVersion' };
+  if (len(v) > 40 || !SEMVER.test(v)) return { field: 'appVersion' };
   if (typeof installId !== 'string' || !UUID_V4.test(installId)) return { field: 'installId' };
   if (typeof locale !== 'string' || !Object.hasOwn(LOCALES, locale)) return { field: 'locale' };
   if (!scene || typeof scene !== 'object' || Array.isArray(scene)) return { field: 'scene' };
@@ -229,6 +240,7 @@ function limits(env) {
     ip: intVar(env, 'IP_DAILY'),
     global: intVar(env, 'GLOBAL_DAILY'),
     tokens: intVar(env, 'GLOBAL_DAILY_TOKENS'),
+    log: intVar(env, 'LOG_DAILY'),
   };
 }
 
@@ -279,6 +291,14 @@ const SQL = {
   readQuota: 'SELECT kind, count FROM quota WHERE day = ? AND ((kind = \'i\' AND key = ?) OR (kind = \'p\' AND key = ?))',
   pruneQuota: 'DELETE FROM quota WHERE day < ?',
   pruneUsage: 'DELETE FROM usage_daily WHERE day < ?',
+  pruneLog: 'DELETE FROM request_log WHERE day < ?',
+  pruneLogDaily: 'DELETE FROM log_daily WHERE day < ?',
+  // Counts up to cap + 1 and then stops, so the insert below stops at cap.
+  bumpLog:
+    'INSERT INTO log_daily (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1 WHERE n <= ?',
+  insertLog:
+    'INSERT INTO request_log (ts, day, country, app_version, os, locale, outcome, input_tokens, output_tokens, install) ' +
+    'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT n FROM log_daily WHERE day = ?) <= ?',
   usage: 'SELECT * FROM usage_daily WHERE day >= ? ORDER BY day DESC LIMIT 30',
 };
 
@@ -326,15 +346,74 @@ async function refund(env, day, installKey, ipKey, which, extra = []) {
 const recordStmt = (env, day, { declined = 0, upstreamErrors = 0, usage }) =>
   env.DB.prepare(SQL.record).bind(declined, upstreamErrors, usage?.input ?? 0, usage?.output ?? 0, day);
 
-/** Deletes quota rows older than yesterday and usage rows older than ~13 months. */
+/**
+ * Deletes quota and log-counter rows older than yesterday, request log rows
+ * older than 90 days and usage rows older than ~13 months.
+ */
 async function prune(env, now) {
   try {
     await env.DB.batch([
       env.DB.prepare(SQL.pruneQuota).bind(dayOffset(now, -1)),
       env.DB.prepare(SQL.pruneUsage).bind(dayOffset(now, -400)),
+      env.DB.prepare(SQL.pruneLog).bind(dayOffset(now, -90)),
+      env.DB.prepare(SQL.pruneLogDaily).bind(dayOffset(now, -1)),
     ]);
   } catch {
     console.error('d1: prune failed');
+  }
+}
+
+// ---------- request log ----------
+
+const PLATFORMS = { darwin: 'mac', mac: 'mac', macos: 'mac', win32: 'windows', windows: 'windows', linux: 'linux' };
+
+/**
+ * mac | windows | linux | other. From a body field `platform` (Node's
+ * process.platform, or mac/windows/linux) when a build sends one, else from the
+ * User-Agent. Released Skripta builds (1.1.0-1.1.3) send neither (Node's fetch
+ * User-Agent is just "node"), so they log as "other".
+ */
+export function osOf(request, data) {
+  const p = data && typeof data === 'object' ? data.platform : undefined;
+  if (typeof p === 'string' && Object.hasOwn(PLATFORMS, p.toLowerCase())) return PLATFORMS[p.toLowerCase()];
+  const ua = request.headers.get('user-agent') || '';
+  if (/Windows/i.test(ua)) return 'windows';
+  if (/Macintosh|Mac OS X|Darwin/i.test(ua)) return 'mac';
+  if (/Linux|X11/i.test(ua) && !/Android/i.test(ua)) return 'linux';
+  return 'other';
+}
+
+/** What the log keeps of the body: version, locale and install hash, never content. */
+async function noteBody(env, info, data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+  if (typeof data.appVersion === 'string') {
+    info.appVersion = cleanLine(data.appVersion).replace(/[^0-9A-Za-z.+-]/g, '').slice(0, 40) || null;
+  }
+  if (typeof data.locale === 'string' && Object.hasOwn(LOCALES, data.locale)) info.locale = data.locale;
+  if (typeof data.installId === 'string' && UUID_V4.test(data.installId)) {
+    info.installKey = await hashKey(env, 'install', data.installId);
+  }
+  info.os = osOf(info.request, data);
+}
+
+/** Writes one request_log row. Never throws: logging must never fail a request. */
+async function logRequest(env, info, now) {
+  try {
+    if (!env.DB) return;
+    const day = utcDay(now);
+    const cap = limits(env).log;
+    const country = info.request.cf && typeof info.request.cf.country === 'string'
+      ? info.request.cf.country.slice(0, 2) : null;
+    await env.DB.batch([
+      env.DB.prepare(SQL.bumpLog).bind(day, cap),
+      env.DB.prepare(SQL.insertLog).bind(
+        now.toISOString().slice(0, 19) + 'Z', day, country, info.appVersion, info.os || osOf(info.request, null),
+        info.locale, info.outcome, info.usage?.input ?? 0, info.usage?.output ?? 0,
+        info.installKey ? info.installKey.slice(0, 8) : null, day, cap,
+      ),
+    ]);
+  } catch {
+    console.error('d1: log failed');
   }
 }
 
@@ -393,14 +472,35 @@ export async function summarise(env, fields) {
 
 // ---------- handlers ----------
 
+/** POST /summary, plus one request_log row for every request, whatever the outcome. */
 async function handleSummary(request, env, ctx) {
+  const info = { request, outcome: 'upstream-error', appVersion: null, locale: null, os: null, installKey: null, usage: null };
+  let res;
+  try {
+    res = await summaryInner(request, env, ctx, info);
+  } catch {
+    console.error('summary: unexpected error');
+    res = upstream();
+  }
+  if (env.HASH_SALT) { // without the salt there is no safe install hash; the request already failed as upstream
+    const p = logRequest(env, info, new Date());
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p); else await p;
+  }
+  return res;
+}
+
+async function summaryInner(request, env, ctx, info) {
   if (!env.HASH_SALT || !env.DB) {
     console.error('config: HASH_SALT or DB missing');
     return upstream();
   }
   const ipKey = await hashKey(env, 'ip', clientIp(request));
-  if (!(await burstAllowed(env, ipKey))) return rateLimited();
+  if (!(await burstAllowed(env, ipKey))) {
+    info.outcome = 'rate-limited-burst';
+    return rateLimited();
+  }
 
+  info.outcome = 'invalid';
   const raw = await readLimited(request).catch(() => undefined);
   if (raw === null) return json(413, { ok: false, error: 'too_large' });
   if (raw === undefined) return invalid('body'); // not valid UTF-8
@@ -414,9 +514,11 @@ async function handleSummary(request, env, ctx) {
   } catch {
     return invalid('body');
   }
+  try { await noteBody(env, info, data); } catch { /* logging only */ }
   const { fields, field } = validate(data);
   if (!fields) return invalid(field);
 
+  info.outcome = 'upstream-error';
   if (!env.ANTHROPIC_API_KEY) {
     console.error('config: ANTHROPIC_API_KEY missing');
     return upstream();
@@ -438,12 +540,21 @@ async function handleSummary(request, env, ctx) {
     const p = prune(env, now);
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p); else await p;
   }
-  if (!r.globOk) return json(503, { ok: false, error: 'budget' });
+  if (!r.globOk) {
+    info.outcome = 'budget';
+    return json(503, { ok: false, error: 'budget' });
+  }
   if (!r.instOk || !r.ipOk) {
-    return json(429, { ok: false, error: 'quota', limit: r.instOk ? lim.ip : lim.install, resetAt: nextMidnight(now) });
+    // Daily 429: error 'quota' (never 'rate_limited'); Retry-After = seconds to UTC midnight.
+    info.outcome = 'rate-limited-daily';
+    const resetAt = nextMidnight(now);
+    const wait = Math.max(1, Math.ceil((new Date(resetAt) - now) / 1000));
+    return json(429, { ok: false, error: 'quota', limit: r.instOk ? lim.ip : lim.install, resetAt }, { 'retry-after': String(wait) });
   }
 
   const result = await summarise(env, fields);
+  info.usage = result.usage;
+  info.outcome = result.kind === 'ok' ? 'ok' : result.kind === 'declined' ? 'declined' : 'upstream-error';
   const all = { inst: true, ip: true, glob: true };
   try {
     if (result.kind === 'ok') {
@@ -488,11 +599,63 @@ async function handleQuota(request, env) {
   return json(200, { ok: true, remaining, limit: lim.install });
 }
 
-async function handleUsage(request, env) {
+/** Admin token check. A wrong or missing token looks exactly like an unknown path. */
+async function isAdmin(request, env) {
   const auth = request.headers.get('authorization') || '';
   const m = /^Bearer (.+)$/.exec(auth);
-  // Wrong or missing token looks exactly like an unknown path.
-  if (!env.ADMIN_TOKEN || !m || !(await safeEqual(m[1], env.ADMIN_TOKEN))) return notFound();
+  return !!(env.ADMIN_TOKEN && m && (await safeEqual(m[1], env.ADMIN_TOKEN)));
+}
+
+const LOG_GROUPS = { byOutcome: 'outcome', byCountry: 'country', byVersion: 'app_version', byOs: 'os', byLocale: 'locale' };
+
+/** GET /requests?day=YYYY-MM-DD (default today, UTC): aggregates of request_log for one day. */
+async function handleRequests(request, env) {
+  if (!(await isAdmin(request, env))) return notFound();
+  if (request.method !== 'GET') return methodNotAllowed('GET');
+  if (!env.DB) return upstream();
+  const q = new URL(request.url).searchParams.get('day');
+  const day = q ?? utcDay(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return invalid('day');
+  const db = env.DB;
+  const groups = Object.entries(LOG_GROUPS);
+  let res;
+  try {
+    res = await db.batch([
+      db.prepare(
+        'SELECT COUNT(*) AS n, COUNT(DISTINCT install) AS installs, ' +
+        'COALESCE(SUM(input_tokens), 0) AS input, COALESCE(SUM(output_tokens), 0) AS output ' +
+        'FROM request_log WHERE day = ?',
+      ).bind(day),
+      db.prepare(
+        'SELECT CAST(substr(ts, 12, 2) AS INTEGER) AS k, COUNT(*) AS n FROM request_log WHERE day = ? GROUP BY k',
+      ).bind(day),
+      ...groups.map(([, col]) =>
+        db.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM request_log WHERE day = ? GROUP BY ${col} ORDER BY n DESC`).bind(day)),
+    ]);
+  } catch {
+    console.error('d1: read failed');
+    return upstream();
+  }
+  const rows = (r) => (r && Array.isArray(r.results) ? r.results : []);
+  const t = firstRow(res[0]) || {};
+  const hours = Array(24).fill(0);
+  for (const r of rows(res[1])) if (r.k >= 0 && r.k < 24) hours[r.k] = r.n;
+  const out = {
+    ok: true,
+    date: day,
+    total: t.n ?? 0,
+    distinctInstalls: t.installs ?? 0,
+    tokens: { input: t.input ?? 0, output: t.output ?? 0 },
+    hours,
+  };
+  groups.forEach(([name], i) => {
+    out[name] = Object.fromEntries(rows(res[i + 2]).map((r) => [r.k ?? 'unknown', r.n]));
+  });
+  return json(200, out);
+}
+
+async function handleUsage(request, env) {
+  if (!(await isAdmin(request, env))) return notFound();
   if (request.method !== 'GET') return methodNotAllowed('GET');
   if (!env.DB) return upstream();
 
@@ -553,6 +716,7 @@ export const handler = {
       return handleQuota(request, env);
     }
     if (pathname === '/usage') return handleUsage(request, env);
+    if (pathname === '/requests') return handleRequests(request, env);
     return notFound();
   },
 };

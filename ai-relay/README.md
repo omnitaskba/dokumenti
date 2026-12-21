@@ -23,16 +23,24 @@ plain values such as constants.
 ```json
 {
   "app": "skripta",
-  "appVersion": "up to 40 characters",
+  "appVersion": "semver, e.g. 1.1.3 (up to 40 characters)",
   "installId": "lowercase UUID v4",
   "locale": "en | bs",
   "scene": {
     "heading": "0-200 characters",
     "text": "20-24000 characters"
   },
-  "scriptSample": "optional, 0-1500 characters"
+  "scriptSample": "optional, 0-1500 characters",
+  "platform": "optional: darwin | win32 | linux (or mac | windows), only for the request log"
 }
 ```
+
+`appVersion` must look like a semver (`1.1.3`, optionally with a `-pre` or
+`+build` suffix). This is the light client check: every Skripta build sends
+`app.getVersion()`, and released builds (1.1.0-1.1.3) send nothing else
+distinctive (they call Node's `fetch` from the main process, whose
+User-Agent is just `node`), so there is no stronger check that would not
+break them.
 
 Lengths count Unicode code points. They are checked after control characters
 are removed and whitespace is trimmed. Newlines are kept in `scene.text` and
@@ -49,12 +57,12 @@ the language.
 
 | Status | Body | When |
 |---|---|---|
-| 200 | `{"ok":true,"summary":"...","remaining":149,"limit":150}` | Summary written. `limit` is `INSTALL_DAILY`. `remaining` is what is left today for this install, and never more than what is left for its IP |
-| 400 | `{"ok":false,"error":"invalid","field":"scene.text"}` | First invalid field: `app`, `appVersion`, `installId`, `locale`, `scene`, `scene.heading`, `scene.text` or `scriptSample` (not a string, or over 1500 characters). `field` is `body` for non-JSON, a wrong content type, invalid UTF-8, or a body that isn't a JSON object |
+| 200 | `{"ok":true,"summary":"...","remaining":299,"limit":300}` | Summary written. `limit` is `INSTALL_DAILY`. `remaining` is what is left today for this install, and never more than what is left for its IP |
+| 400 | `{"ok":false,"error":"invalid","field":"scene.text"}` | First invalid field: `app`, `appVersion` (not a semver, or over 40 characters), `installId`, `locale`, `scene`, `scene.heading`, `scene.text` or `scriptSample` (not a string, or over 1500 characters). `field` is `body` for non-JSON, a wrong content type, invalid UTF-8, or a body that isn't a JSON object |
 | 413 | `{"ok":false,"error":"too_large"}` | Body over 64 KB, rejected before parsing |
 | 422 | `{"ok":false,"error":"declined"}` | The model refused (`stop_reason: "refusal"`) or returned nothing usable. Uses no quota |
-| 429 | `{"ok":false,"error":"rate_limited"}` | Burst limit: more than 20 requests in 60 s from one IP |
-| 429 | `{"ok":false,"error":"quota","limit":150,"resetAt":"2026-12-14T00:00:00.000Z"}` | This install's or this IP's daily quota is used up. `limit` is the limit that was hit |
+| 429 | `{"ok":false,"error":"rate_limited","retryAfter":60}` + header `Retry-After: 60` | Burst limit: more than 20 requests in 60 s from one IP. Wait `Retry-After` seconds and go on |
+| 429 | `{"ok":false,"error":"quota","limit":300,"resetAt":"2026-12-14T00:00:00.000Z"}` + header `Retry-After: <seconds to resetAt>` | This install's or this IP's daily quota is used up. `limit` is the limit that was hit. Stop until `resetAt` |
 | 503 | `{"ok":false,"error":"budget"}` | Global daily cap reached. The feature is off until UTC midnight |
 | 502 | `{"ok":false,"error":"upstream"}` | Anthropic failed, or the key, salt or database is missing. Uses no quota |
 | 404 / 405 | `{"ok":false,"error":"not_found" \| "method_not_allowed"}` | Any other path or method |
@@ -65,7 +73,12 @@ Other routes:
 - `GET /quota?installId=<uuid>` returns `{"ok":true,"remaining":n,"limit":n}`
   with the same numbers as a 200 summary. It makes no model call and counts
   toward the burst limit.
-- `GET /usage` is for the admin. See [Reading usage](#reading-usage).
+- `GET /usage` and `GET /requests` are for the admin. See
+  [Reading usage](#reading-usage).
+
+Tell the two 429s apart by `error`: `rate_limited` is the burst limit (wait
+and retry), `quota` is the daily cap (stop for the day). Both carry
+`Retry-After` in seconds.
 
 The relay sends no CORS headers. Requests come from the app's Electron main
 process, not from a browser page.
@@ -104,10 +117,11 @@ All of these are `[vars]` in `wrangler.toml`, counted per UTC day.
 
 | Var | Default | What |
 |---|---|---|
-| `INSTALL_DAILY` | 500 | Summaries per `installId` |
-| `IP_DAILY` | 1000 | Summaries per client IP. The app picks its own `installId`, so anyone can fake one. The IP cap is the one that really limits a client |
+| `INSTALL_DAILY` | 300 | Summaries per `installId` |
+| `IP_DAILY` | 400 | Summaries per client IP. The app picks its own `installId`, so anyone can fake one. The IP cap is the one that really limits a client |
 | `GLOBAL_DAILY` | 3000 | Summaries for the whole service |
 | `GLOBAL_DAILY_TOKENS` | 6000000 | Input plus output tokens for the whole service, a second ceiling |
+| `LOG_DAILY` | 20000 | Rows a day in the per-request log, so a flood of rejected requests can't fill D1 |
 | `PRICE_IN` / `PRICE_OUT` | 0.10 / 0.50 | USD per million tokens, used only for the cost estimate in `/usage` |
 
 Setting a cap to `0` turns the feature off. On top of these, the
@@ -147,12 +161,22 @@ includes calls that haven't finished.
   SHA-256 hashes of the IP and the `installId` with a secret salt
   (`HASH_SALT`). The rate limiter gets the same salted IP hash. No IP or
   install id is stored in the clear.
+- **A per-request log, without content.** Each `POST /summary` adds one row
+  to `request_log`: UTC time, country (`request.cf.country`), app version,
+  operating system (mac / windows / linux / other, from an optional
+  `platform` field or the User-Agent), locale, outcome (`ok`, `declined`,
+  `rate-limited-burst`, `rate-limited-daily`, `budget`, `invalid`,
+  `upstream-error`), input and output tokens, and the first 8 hex characters
+  of the salted install hash. Never the IP address, the scene, the sample, the
+  summary or the raw install id. Writing it never fails a request.
 - **Rows don't pile up.** The first request of each UTC day deletes quota rows
-  older than yesterday, and daily totals older than about 13 months.
+  older than yesterday, request log rows older than 90 days, and daily totals
+  older than about 13 months.
 - **Logs carry no content.** The only log lines are
   `anthropic: status <n>`, `anthropic: network error`,
   `config: ... missing`, `d1: reserve failed`, `d1: record failed`,
-  `d1: read failed` and `d1: prune failed`.
+  `d1: read failed`, `d1: log failed`, `d1: prune failed` and
+  `summary: unexpected error`.
 
 ## Deploying
 
@@ -204,7 +228,7 @@ looks like this:
   "today": { "date": "2026-12-13", "summaries": 412, "summaryCap": 3000,
              "tokens": 731220, "tokenCap": 6000000, "capReached": false,
              "resetAt": "2026-12-14T00:00:00.000Z" },
-  "limits": { "installDaily": 150, "ipDaily": 300 },
+  "limits": { "installDaily": 300, "ipDaily": 400 },
   "days": [
     { "date": "2026-12-13", "requests": 450, "summaries": 412, "declined": 3,
       "upstream_errors": 1, "input_tokens": 700000, "output_tokens": 31220,
@@ -216,6 +240,26 @@ looks like this:
 `days` lists the last 30 days, newest first. Days with no requests are left
 out. You can also query D1 directly:
 `npx wrangler d1 execute dokumenti-ai --remote --command "SELECT * FROM usage_daily ORDER BY day DESC LIMIT 7"`.
+
+`GET /requests?day=YYYY-MM-DD` (same token; `day` defaults to today, UTC)
+sums up the request log for one day:
+
+```json
+{
+  "ok": true, "date": "2026-12-21", "total": 120, "distinctInstalls": 7,
+  "tokens": { "input": 180000, "output": 6000 },
+  "hours": [0, 0, 3, "... 24 counts, by UTC hour"],
+  "byOutcome": { "ok": 110, "rate-limited-burst": 6, "invalid": 4 },
+  "byCountry": { "BA": 90, "DE": 30 },
+  "byVersion": { "1.1.3": 100, "1.1.2": 20 },
+  "byOs": { "other": 120 },
+  "byLocale": { "bs": 80, "en": 40 }
+}
+```
+
+`distinctInstalls` counts distinct short hashes; requests rejected before
+the body was read (burst limit) have none. Missing values are grouped as
+`unknown`.
 
 ## Development
 

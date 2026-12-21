@@ -7,12 +7,14 @@ workers_dev = true
 MODEL = "claude-haiku-5-5"
 # Summaries per install per UTC day (installId is client-chosen, so this is a
 # courtesy limit; IP_DAILY is the real per-client cap).
-INSTALL_DAILY = "500"
+INSTALL_DAILY = "300"
 # Summaries per hashed client IP per UTC day.
-IP_DAILY = "1000"
+IP_DAILY = "400"
 # Whole service per UTC day: summaries, and input+output tokens.
 GLOBAL_DAILY = "3000"
 GLOBAL_DAILY_TOKENS = "6000000"
+# At most this many rows a day in the per-request log (request_log).
+LOG_DAILY = "20000"
 # USD per million tokens, for the estimate in GET /usage.
 PRICE_IN = "0.10"
 PRICE_OUT = "0.50"
