@@ -64,6 +64,10 @@ test('privacy describes Skripta AI suggestions in both languages', async () => {
     assert.match(bs, /Postavkama ▸ AI prijedlozi/);
     assert.match(bs, /ne sprema i ne bilježi u logove tekst scene/);
     assert.match(bs, /oko dva dana/);
+    assert.match(bs, /Za svaki AI zahtjev servis bilježi i vrijeme, zemlju, verziju aplikacije, operativni sistem, jezik, ishod i veličinu zahtjeva/);
+    assert.match(bs, /Taj zapis se čuva 90 dana, bez teksta i bez IP adrese\./);
+    assert.match(en, /For each AI request the service also records the time, country, app version, operating system, language, result and size of the request/);
+    assert.match(en, /This record is kept for 90 days, without the text and without the IP address\./);
     assert.match(bs, /mogu biti pogrešni/);
     for (const body of [en, bs]) {
       assert.match(body, /href="https:\/\/www\.anthropic\.com\/legal\/privacy"/);
@@ -96,13 +100,13 @@ test('terms render in both languages with licence, warranty, services, law and c
     const en = await enRes.text();
     assert.match(en, /<html lang="en">/);
     assert.match(en, /<h1>Terms of use<\/h1>/);
-    assert.match(en, /Last updated: 18 December 2026/);
+    assert.match(en, /Last updated: 21 December 2026/);
     assert.match(en, /GPL-3\.0-only/);
     assert.match(en, /AGPL-3\.0-only/);
     assert.match(en, /Nothing in these terms restricts any right the licence gives you\. Where these terms and the licence differ about the software, the licence prevails\./);
     assert.match(en, /provided “as is”, without any warranty, to the extent the law allows/);
     assert.match(en, /Nothing in these terms limits the rights you have as a consumer under the mandatory law of your country/);
-    assert.match(en, /currently 500 suggestions per install and 1,000 per IP address a day/);
+    assert.match(en, /currently 300 suggestions per install and 400 per IP address a day/);
     assert.match(en, /can be wrong or incomplete/);
     assert.match(en, /that store’s terms also apply/);
     assert.match(en, /law of Bosnia and Herzegovina, and the courts in Sarajevo/);
@@ -114,11 +118,11 @@ test('terms render in both languages with licence, warranty, services, law and c
     const bs = await bsRes.text();
     assert.match(bs, /<html lang="bs">/);
     assert.match(bs, /<h1>Uslovi korištenja<\/h1>/);
-    assert.match(bs, /Posljednja izmjena: 18\. 12\. 2026\./);
+    assert.match(bs, /Posljednja izmjena: 21\. 12\. 2026\./);
     assert.match(bs, /Gdje se ovi uslovi i licenca razlikuju u pogledu softvera, vrijedi licenca\./);
     assert.match(bs, /„takvi kakvi jesu“, bez ikakve garancije/);
     assert.match(bs, /obaveznim propisima svoje zemlje/);
-    assert.match(bs, /trenutno 500 prijedloga po instalaciji i 1\.000 po IP adresi dnevno/);
+    assert.match(bs, /trenutno 300 prijedloga po instalaciji i 400 po IP adresi dnevno/);
     assert.match(bs, /pravo Bosne i Hercegovine, a nadležni su sudovi u Sarajevu/);
     assert.match(bs, /O aplikaciji ▸ Napomene o softveru trećih strana/);
     assert.match(bs, /href="\/privacy\?lang=bs"/);

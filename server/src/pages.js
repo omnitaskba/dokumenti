@@ -161,7 +161,7 @@ function privacyBody(lang, days) {
 <article class="card prose">
 <h1>Privatnost</h1>
 <p class="lead">Aplikacije Dokumenti rade bez interneta. Osim provjere novih verzija u primjercima preuzetim s ove stranice ili s GitHuba, koju možete isključiti, ništa ne šalju dok to sami ne dozvolite.</p>
-<p class="muted">Posljednja izmjena: 18. 12. 2026.</p>
+<p class="muted">Posljednja izmjena: 21. 12. 2026.</p>
 
 <h2>Dijagnostika je isključena dok ne kažete „da“</h2>
 <p>Aplikacija vas pita želite li slati anonimnu dijagnostiku. Dok ne pristanete, ne šalje se ništa. Ako pristanete, aplikacija povremeno šalje sljedeće:</p>
@@ -191,11 +191,11 @@ function privacyBody(lang, days) {
 <ul>
   <li><strong>Scenu:</strong> njen naslov i tekst (radnju, imena likova, dijaloge i ostale elemente scenarija u toj sceni, ali ne bilješke ni postojeći Treatment).</li>
   <li><strong>Kratak uzorak scenarija:</strong> do oko 1.200 znakova radnje i dijaloga s početka scenarija, da bi Treatment bio napisan na jeziku scenarija.</li>
-  <li><strong>Nasumični AI identifikator</strong> koji Skripta napravi kad prvi put uključite AI prijedloge. Služi samo za AI prijedloge, za brojanje dnevnog besplatnog ograničenja, i nije povezan s vama ni s ID-om instalacije za dijagnostiku.</li>
+  <li><strong>Nasumični AI identifikator</strong> koji Skripta napravi kad prvi put uključite AI prijedloge. Služi samo za AI prijedloge: za brojanje dnevnog besplatnog ograničenja i za razlikovanje instalacija u zapisu zahtjeva opisanom niže. Nije povezan s vama ni s ID-om instalacije za dijagnostiku.</li>
   <li><strong>Verziju aplikacije i jezik aplikacije.</strong></li>
 </ul>
 <p>Servis prosljeđuje naslov i tekst scene te uzorak API-ju Claude kompanije Anthropic, koji piše Treatment. Anthropic taj tekst obrađuje za nas kao obrađivač, prema svojim uslovima za API: pogledajte <a href="${ANTHROPIC_PRIVACY}">Anthropicovu politiku privatnosti</a> i <a href="${ANTHROPIC_TERMS}">komercijalne uslove</a>. Prema tim uslovima Anthropic može tekst koji primi i Treatment koji napiše čuvati ograničeno vrijeme, npr. radi otkrivanja zloupotrebe. AI identifikator, verzija, jezik i vaša IP adresa se Anthropicu ne šalju.</p>
-<p>Dokumenti AI servis ne sprema i ne bilježi u logove tekst scene, uzorak ni Treatment. Čuva samo dnevne zbirne brojke za cijeli servis (zahtjevi, napisani prijedlozi, potrošeni tokeni), uz datum i bez ikakvog identifikatora, oko 13 mjeseci. Radi dnevnog besplatnog ograničenja čuva i izmiješan oblik (hash s tajnim dodatkom) AI identifikatora i vaše IP adrese, uz broj prijedloga tog dana. Taj zapis ostaje taj dan i sljedeći (po UTC vremenu) i briše se s prvim zahtjevom servisu nakon toga, obično nakon oko dva dana. Cloudflare kao pružalac hostinga obrađuje zahtjev i vidi vašu IP adresu, kao kod svake stranice koju poslužuje (<a href="${CLOUDFLARE_PRIVACY}">Cloudflareova politika privatnosti</a>); njegovo ograničenje broja zahtjeva dobija samo izmiješan oblik IP adrese.</p>
+<p>Dokumenti AI servis ne sprema i ne bilježi u logove tekst scene, uzorak ni Treatment. Čuva samo dnevne zbirne brojke za cijeli servis (zahtjevi, napisani prijedlozi, potrošeni tokeni), uz datum i bez ikakvog identifikatora, oko 13 mjeseci. Radi dnevnog besplatnog ograničenja čuva i izmiješan oblik (hash s tajnim dodatkom) AI identifikatora i vaše IP adrese, uz broj prijedloga tog dana. Taj zapis ostaje taj dan i sljedeći (po UTC vremenu) i briše se s prvim zahtjevom servisu nakon toga, obično nakon oko dva dana. Za svaki AI zahtjev servis bilježi i vrijeme, zemlju, verziju aplikacije, operativni sistem, jezik, ishod i veličinu zahtjeva te prvih nekoliko znakova izmiješanog oblika AI identifikatora (dovoljno da se razlikuju zahtjevi s različitih instalacija). Taj zapis se čuva 90 dana, bez teksta i bez IP adrese. Cloudflare kao pružalac hostinga obrađuje zahtjev i vidi vašu IP adresu, kao kod svake stranice koju poslužuje (<a href="${CLOUDFLARE_PRIVACY}">Cloudflareova politika privatnosti</a>); njegovo ograničenje broja zahtjeva dobija samo izmiješan oblik IP adrese.</p>
 <p>AI prijedlozi su besplatni, uz dnevno ograničenje, i ne traže nalog ni plaćanje. Prijedloge piše umjetna inteligencija i mogu biti pogrešni: pročitajte ih prije nego što ih zadržite.</p>
 
 <h2>Prijava problema i prijedlozi postaju javni</h2>
@@ -213,7 +213,7 @@ function privacyBody(lang, days) {
 <article class="card prose">
 <h1>Privacy</h1>
 <p class="lead">The Dokumenti apps work without an internet connection. Apart from a check for new versions in copies downloaded from this website or from GitHub, which you can turn off, they send nothing unless you allow it.</p>
-<p class="muted">Last updated: 18 December 2026.</p>
+<p class="muted">Last updated: 21 December 2026.</p>
 
 <h2>Diagnostics are off unless you say yes</h2>
 <p>The app asks whether you want to send anonymous diagnostics. Until you agree, nothing is sent. If you agree, the app sends the following from time to time:</p>
@@ -243,11 +243,11 @@ function privacyBody(lang, days) {
 <ul>
   <li><strong>The scene:</strong> its heading and text (action, character names, dialogue and the other script elements of that scene, but not its notes or an existing summary).</li>
   <li><strong>A short sample of the script:</strong> up to about 1,200 characters of action and dialogue from the start of the script, so that the summary is written in the script’s language.</li>
-  <li><strong>A random AI identifier</strong> that Skripta makes up when you first turn AI suggestions on. It is used only for AI suggestions, to count the daily free limit, and is not linked to you or to the diagnostics install ID.</li>
+  <li><strong>A random AI identifier</strong> that Skripta makes up when you first turn AI suggestions on. It is used only for AI suggestions: to count the daily free limit and to tell installs apart in the request record described below. It is not linked to you or to the diagnostics install ID.</li>
   <li><strong>The app version and the app’s language.</strong></li>
 </ul>
 <p>The service passes the scene heading, text and sample to Anthropic’s Claude API, which writes the summary. Anthropic processes this text for us as a processor, under its own terms for the API: see <a href="${ANTHROPIC_PRIVACY}">Anthropic’s privacy policy</a> and <a href="${ANTHROPIC_TERMS}">commercial terms</a>. Under those terms Anthropic may keep the text it receives and the summary it writes for a limited time, for example to detect misuse. The AI identifier, app version, language and your IP address are not sent to Anthropic.</p>
-<p>The Dokumenti AI service does not store or log scene text, samples or summaries. It keeps only daily totals for the whole service (requests, summaries written, tokens used), with the date and no identifier, for about 13 months. For the daily free limit it also keeps a scrambled form (a salted hash) of the AI identifier and of your IP address, with that day’s count. These are kept for that day and the next (UTC) and deleted with the service’s first request after that, normally after about two days. Cloudflare, as the hosting provider, handles the request and sees your IP address, as with any site it serves (<a href="${CLOUDFLARE_PRIVACY}">Cloudflare’s privacy policy</a>); its rate limiter gets only the scrambled form of the IP address.</p>
+<p>The Dokumenti AI service does not store or log scene text, samples or summaries. It keeps only daily totals for the whole service (requests, summaries written, tokens used), with the date and no identifier, for about 13 months. For the daily free limit it also keeps a scrambled form (a salted hash) of the AI identifier and of your IP address, with that day’s count. These are kept for that day and the next (UTC) and deleted with the service’s first request after that, normally after about two days. For each AI request the service also records the time, country, app version, operating system, language, result and size of the request, and the first few characters of the scrambled AI identifier (enough to tell requests from different installs apart). This record is kept for 90 days, without the text and without the IP address. Cloudflare, as the hosting provider, handles the request and sees your IP address, as with any site it serves (<a href="${CLOUDFLARE_PRIVACY}">Cloudflare’s privacy policy</a>); its rate limiter gets only the scrambled form of the IP address.</p>
 <p>AI suggestions are free within a daily limit, with no account and no payment. The suggestions are generated text and can be wrong: read them before you keep them.</p>
 
 <h2>Problem reports and requests are public</h2>
@@ -267,8 +267,9 @@ export function renderPrivacy(lang, days) {
   return page({ lang, title: lang === 'bs' ? 'Privatnost · Dokumenti' : 'Privacy · Dokumenti', body, nav: nav(lang, '/privacy') });
 }
 
-// The AI limits quoted on the terms page are the live values in ai-relay/wrangler.toml (INSTALL_DAILY, IP_DAILY);
-// update both together.
+// The AI limits quoted on the terms page (300 per install, 400 per IP address a day) are the live values in
+// ai-relay/wrangler.toml (INSTALL_DAILY, IP_DAILY); update both together. The privacy page's AI section describes
+// the Worker's per-request log (ai-relay/migrations/0002_request_log.sql, kept 90 days); keep them in step too.
 const GPL = `${SOURCE}/blob/main/LICENSE`;
 const AGPL = `${SOURCE}/blob/main/tekst/LICENSE`;
 
@@ -279,7 +280,7 @@ function termsBody(lang) {
 <article class="card prose">
 <h1>Uslovi korištenja</h1>
 <p class="lead">Aplikacije Dokumenti su besplatne i slobodan softver. Ovi uslovi objašnjavaju nekoliko pravila za njihovo korištenje i za online servise koji idu uz njih.</p>
-<p class="muted">Posljednja izmjena: 18. 12. 2026.</p>
+<p class="muted">Posljednja izmjena: 21. 12. 2026.</p>
 
 <h2>Ko smo mi</h2>
 <p>Ove uslove daje OMNITASK d.o.o. Sarajevo, Bosna i Hercegovina („mi“), koji objavljuje aplikacije Dokumenti (Tabele, Slova, Skripta i XML Prikaz) i vodi ovu web stranicu.</p>
@@ -301,7 +302,7 @@ function termsBody(lang) {
 <p>Kako ovi servisi postupaju s podacima opisano je na stranici <a href="/privacy?lang=bs">Privatnost</a>.</p>
 
 <h2>AI prijedlozi u Skripti</h2>
-<p>AI prijedlozi su isključeni dok ih ne uključite. Kad zatražite prijedlog, scenu i kratak uzorak scenarija obrađuje Claude kompanije Anthropic. Prijedlozi su besplatni uz dnevno ograničenje: trenutno 500 prijedloga po instalaciji i 1.000 po IP adresi dnevno, uz ukupno ograničenje za cijeli servis. Ograničenja se poništavaju u ponoć po UTC vremenu; kad se dostignu, prijedlozi su nedostupni do sljedećeg dana. Ograničenja možemo promijeniti.</p>
+<p>AI prijedlozi su isključeni dok ih ne uključite. Kad zatražite prijedlog, scenu i kratak uzorak scenarija obrađuje Claude kompanije Anthropic. Prijedlozi su besplatni uz dnevno ograničenje: trenutno 300 prijedloga po instalaciji i 400 po IP adresi dnevno, uz ukupno ograničenje za cijeli servis. Ograničenja se poništavaju u ponoć po UTC vremenu; kad se dostignu, prijedlozi su nedostupni do sljedećeg dana. Ograničenja možemo promijeniti.</p>
 <p>Prijedloge piše umjetna inteligencija i mogu biti pogrešni ili nepotpuni: pročitajte ih prije nego što ih zadržite. Za ono što zadržite u scenariju odgovorni ste vi. Šaljite samo tekst koji smijete poslati.</p>
 
 <h2>Primjerci iz prodavnica aplikacija</h2>
@@ -324,7 +325,7 @@ function termsBody(lang) {
 <article class="card prose">
 <h1>Terms of use</h1>
 <p class="lead">The Dokumenti apps are free of charge and free software. These terms explain the few rules for using them and the online services that come with them.</p>
-<p class="muted">Last updated: 18 December 2026.</p>
+<p class="muted">Last updated: 21 December 2026.</p>
 
 <h2>Who we are</h2>
 <p>These terms are from OMNITASK d.o.o. Sarajevo, Bosnia and Herzegovina (“we”), which publishes the Dokumenti apps (Tabele, Slova, Skripta and XML Prikaz) and runs this website.</p>
@@ -346,7 +347,7 @@ function termsBody(lang) {
 <p>How these services handle data is described on the <a href="/privacy">Privacy</a> page.</p>
 
 <h2>AI suggestions in Skripta</h2>
-<p>AI suggestions are off until you turn them on. When you ask for a suggestion, the scene and a short sample of the script are processed by Anthropic’s Claude. Suggestions are free within a daily limit: currently 500 suggestions per install and 1,000 per IP address a day, with an overall limit for the whole service. The limits reset at midnight UTC; when one is reached, suggestions are unavailable until the next day. We may change the limits.</p>
+<p>AI suggestions are off until you turn them on. When you ask for a suggestion, the scene and a short sample of the script are processed by Anthropic’s Claude. Suggestions are free within a daily limit: currently 300 suggestions per install and 400 per IP address a day, with an overall limit for the whole service. The limits reset at midnight UTC; when one is reached, suggestions are unavailable until the next day. We may change the limits.</p>
 <p>The suggestions are written by AI and can be wrong or incomplete: read them before you keep them. You are responsible for what you keep in your script. Send only text you are allowed to send.</p>
 
 <h2>Copies from an app store</h2>
