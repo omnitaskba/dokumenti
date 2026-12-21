@@ -51,7 +51,7 @@ Or install without the Store:
 1. Download the installer of the app you want:
    - [Tabele 1.0.7](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.7/Tabele-1.0.7-win-x64-setup.exe)
    - [Slova 1.1.1](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.1/Slova-1.1.1-win-x64-setup.exe)
-   - [Skripta 1.1.3](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.3/Skripta-1.1.3-win-x64-setup.exe)
+   - [Skripta 1.1.4](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.4/Skripta-1.1.4-win-x64-setup.exe)
 
    Each release on the [releases page](https://github.com/omnitaskba/dokumenti/releases) also has a portable
    `…-win-x64.zip` (unzip it anywhere and run the `.exe` inside).
