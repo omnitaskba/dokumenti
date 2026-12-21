@@ -9,7 +9,13 @@ const MAX_TEXT = 24000; // longer: "scene too long", no request (never truncated
 const MAX_HEADING = 200;
 const MAX_SUMMARY = 600; // characters of the answer kept
 const MAX_PARAGRAPHS = 3;
-const RATE_LIMIT_WAIT_MS = 15000; // a 429 rate_limited answer: wait once, then retry that scene
+// The service's burst limit (about 20 requests a minute per IP) answers 429 rate_limited: the queue pauses every new
+// request, then asks for the same scene again, for as long as answers keep getting through in between.
+const RATE_LIMIT_WAIT_MS = 20000; // a pause without Retry-After: 20 s, the next one in a row 40 s, then 60 s, ...
+const MAX_WAIT_MS = 65000; // ... never longer than this (Retry-After included)
+const MIN_WAIT_MS = 1000;
+const PACE_MS = 3500; // after the first burst answer: at most one request start per 3.5 s (~17 a minute)
+const MAX_PAUSES = 6; // this many pauses in a row with no answer in between: the run stops ("busy", about 5 min)
 const SAMPLE_CHARS = 1200; // scriptSample: the first characters (code points) of the script's action and dialogue
 const MAX_SAMPLE = 1500; // the service's limit for scriptSample (code points), checked in the main process
 
@@ -80,9 +86,24 @@ function sanitizeSummary(value) {
 
 const count = v => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
 
-// One answer of POST /summary -> { kind, paragraphs?, remaining, limit, resetAt? }. kind: 'ok', 'declined', 'invalid',
-// 'too_large' (this scene only: the batch goes on), 'rate_limited' (wait RATE_LIMIT_WAIT_MS, retry once), 'quota',
-// 'budget', 'unavailable' (the batch stops), 'cancelled'. r: { status, json, networkError, cancelled }.
+// A 429 is the daily cap (per install, per IP) only when its error code says so ('quota', or one starting with quota or
+// daily); any other 429 is the burst limit: wait and ask again.
+const DAILY = /^(quota|daily)/i;
+
+// Retry-After (header: seconds or an HTTP date; or a retryAfter number of seconds in the body) -> ms, or null
+function retryAfterMs(header, body, now = Date.now()) {
+  let ms = null;
+  const h = typeof header === 'string' ? header.trim() : '';
+  if (/^\d+(\.\d+)?$/.test(h)) ms = Number(h) * 1000;
+  else if (h && Number.isFinite(Date.parse(h))) ms = Date.parse(h) - now;
+  else if (Number.isFinite(body) && body >= 0) ms = body * 1000;
+  return ms === null || !Number.isFinite(ms) ? null : Math.max(0, Math.round(ms));
+}
+
+// One answer of POST /summary -> { kind, paragraphs?, remaining, limit, resetAt?, retryAfterMs? }. kind: 'ok',
+// 'declined', 'invalid', 'too_large' (this scene only: the batch goes on), 'rate_limited' (the burst limit: pause,
+// then ask again), 'quota', 'budget', 'unavailable' (the batch stops), 'cancelled'.
+// r: { status, json, retryAfter (the Retry-After header), networkError, cancelled }.
 function mapResponse(r) {
   const j = r && r.json && typeof r.json === 'object' ? r.json : {};
   const meta = { remaining: count(j.remaining), limit: count(j.limit) };
@@ -95,8 +116,11 @@ function mapResponse(r) {
   if (status === 422) return { kind: 'declined', ...meta };
   if (status === 400) return { kind: 'invalid', ...meta };
   if (status === 413) return { kind: 'too_large', ...meta };
-  if (status === 429 && j.error === 'quota') return { kind: 'quota', ...meta, resetAt: typeof j.resetAt === 'string' ? j.resetAt.slice(0, 40) : null };
-  if (status === 429) return { kind: 'rate_limited', ...meta };
+  if (status === 429 && typeof j.error === 'string' && DAILY.test(j.error)) return { kind: 'quota', ...meta, resetAt: typeof j.resetAt === 'string' ? j.resetAt.slice(0, 40) : null };
+  if (status === 429) {
+    const wait = retryAfterMs(r.retryAfter, j.retryAfter);
+    return wait === null ? { kind: 'rate_limited', ...meta } : { kind: 'rate_limited', ...meta, retryAfterMs: wait };
+  }
   if (status === 503 && j.error === 'budget') return { kind: 'budget', ...meta };
   return { kind: 'unavailable', ...meta }; // 502, other 5xx, network error, timeout, an unreadable answer
 }
@@ -113,28 +137,75 @@ function nextStep(kind) {
 // The suggestion queue of one window: jobs (one scene each) run in order with at most `concurrency` requests in
 // flight; a single suggestion and "all empty scenes" share it. request(job) -> mapped answer (never throws; a throw
 // counts as 'unavailable'); onResult(job, answer) for every final answer; onChange(state()) whenever the counts change.
-// A 'rate_limited' answer waits `waitMs` and retries that job once; a second one stops the queue (kind
-// 'rate_limited', answer.again). A stop drops the waiting jobs (answers already on their way still arrive). cancel()
-// drops everything: answers of the jobs in flight are discarded. Counts restart when jobs are added to an idle queue.
-function createQueue({ request, onResult = () => {}, onChange = () => {}, concurrency = 2, sleep = ms => new Promise(r => setTimeout(r, ms)), waitMs = RATE_LIMIT_WAIT_MS } = {}) {
+// A 'rate_limited' answer (the service's burst limit) pauses the queue: no request starts until the pause is over
+// (Retry-After when the answer has one, else waitMs, 2 x waitMs, ... for pauses in a row; between minWaitMs and
+// maxWaitMs), then that job is asked again. From the first such answer on, request starts are spaced paceMs apart.
+// After maxPauses pauses in a row without any other answer in between the queue stops (kind 'rate_limited',
+// answer.again). state().paused: a pause is on. A stop drops the waiting jobs (answers already on their way still
+// arrive) and ends a pause at once. cancel() drops everything, a pause included: answers of the jobs in flight are
+// discarded. Counts restart when jobs are added to an idle queue. sleep(ms) and now() can be replaced in tests.
+function createQueue({ request, onResult = () => {}, onChange = () => {}, concurrency = 2, sleep = ms => new Promise(r => setTimeout(r, ms)), now = Date.now,
+  waitMs = RATE_LIMIT_WAIT_MS, minWaitMs = MIN_WAIT_MS, maxWaitMs = MAX_WAIT_MS, paceMs = PACE_MS, maxPauses = MAX_PAUSES } = {}) {
   const waiting = [];
   let active = 0, live = 0, total = 0, done = 0, stopped = null, generation = 0; // live: in flight and not cancelled
-  const state = () => ({ total, done, active, waiting: waiting.length, stopped, busy: live > 0 || waiting.length > 0 });
+  let pause = null; // { started, until, promise } while new requests wait for the burst limit
+  let pausesInRow = 0, lastPauseStart = -Infinity, paced = false, nextStart = 0;
+  // every wait ends early on cancel() or a stop
+  let release, released;
+  const arm = () => { released = new Promise((r) => { release = r; }); };
+  arm();
+  const wakeAll = () => { const r = release; arm(); r(); };
+  const wait = ms => Promise.race([sleep(ms), released]);
+  const state = () => ({ total, done, active, waiting: waiting.length, stopped, busy: live > 0 || waiting.length > 0, paused: !!pause && live > 0 });
   const ask = async job => { try { return (await request(job)) || { kind: 'unavailable' }; } catch (e) { return { kind: 'unavailable' }; } };
+  function startPause(ms) {
+    const p = { started: now(), until: now() + ms };
+    p.promise = wait(ms).then(() => {
+      if (pause !== p) return;
+      pause = null;
+      onChange(state());
+    });
+    pause = p;
+    lastPauseStart = p.started;
+    onChange(state());
+  }
+  const gone = gen => gen !== generation || !!stopped;
   async function run(job, gen) {
     active++;
     live++;
     try {
-      let a = await ask(job);
-      if (a.kind === 'rate_limited' && gen === generation && !stopped) {
-        await sleep(waitMs);
-        if (gen !== generation) return;
+      let a;
+      for (;;) {
+        while (pause && !gone(gen)) await pause.promise;
+        if (gone(gen)) return;
+        if (paced) { // keep under the burst limit: one start per paceMs
+          const t = now();
+          const at = Math.max(t, nextStart);
+          nextStart = at + paceMs;
+          if (at > t) {
+            await wait(at - t);
+            if (gone(gen)) return;
+            if (pause) continue;
+          }
+        }
+        const sentAt = now();
         a = await ask(job);
-        if (a.kind === 'rate_limited') a = { ...a, again: true };
+        if (gen !== generation) return;
+        if (a.kind !== 'rate_limited') { pausesInRow = 0; break; }
+        if (stopped) return; // the run stopped meanwhile: this scene is dropped like the waiting ones
+        paced = true;
+        if (pause || sentAt < lastPauseStart) continue; // a pause is on, or this was sent before the latest one began
+        if (++pausesInRow > maxPauses) { a = { ...a, again: true }; break; }
+        const ms = a.retryAfterMs != null ? a.retryAfterMs : waitMs * pausesInRow;
+        startPause(Math.min(maxWaitMs, Math.max(minWaitMs, ms)));
       }
-      if (gen !== generation) return;
       done++;
-      if (nextStep(a.kind) === 'stop' || a.again) { stopped = stopped || a.kind; waiting.length = 0; }
+      if (nextStep(a.kind) === 'stop' || a.again) {
+        stopped = stopped || a.kind;
+        waiting.length = 0;
+        pause = null;
+        wakeAll();
+      }
       onResult(job, a);
     } finally {
       active--;
@@ -148,7 +219,7 @@ function createQueue({ request, onResult = () => {}, onChange = () => {}, concur
   }
   function add(jobs) {
     if (!jobs.length) return state();
-    if (!live && !waiting.length) { total = 0; done = 0; stopped = null; }
+    if (!live && !waiting.length) { total = 0; done = 0; stopped = null; pausesInRow = 0; }
     if (stopped) return state();
     waiting.push(...jobs);
     total += jobs.length;
@@ -160,9 +231,11 @@ function createQueue({ request, onResult = () => {}, onChange = () => {}, concur
     generation++;
     waiting.length = 0;
     live = 0; total = 0; done = 0; stopped = null;
+    pause = null; pausesInRow = 0;
+    wakeAll();
     onChange(state());
   }
   return { add, cancel, state };
 }
 
-module.exports = { MIN_TEXT, MAX_TEXT, MAX_HEADING, MAX_SUMMARY, MAX_PARAGRAPHS, RATE_LIMIT_WAIT_MS, SAMPLE_CHARS, MAX_SAMPLE, sceneText, scriptSample, textCheck, sanitizeSummary, mapResponse, nextStep, createQueue };
+module.exports = { MIN_TEXT, MAX_TEXT, MAX_HEADING, MAX_SUMMARY, MAX_PARAGRAPHS, RATE_LIMIT_WAIT_MS, MAX_WAIT_MS, PACE_MS, MAX_PAUSES, SAMPLE_CHARS, retryAfterMs, MAX_SAMPLE, sceneText, scriptSample, textCheck, sanitizeSummary, mapResponse, nextStep, createQueue };

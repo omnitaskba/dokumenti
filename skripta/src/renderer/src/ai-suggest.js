@@ -1,11 +1,11 @@
 'use strict';
 // AI "Suggest summary" in a window: which scenes are asked for, the queue (at most 2 requests in flight, shared by a
-// single suggestion and "all empty scenes"), the card statuses and writing the answers into the document. The request
-// itself is made by the main process ('ai:summary', src/main/ai.js); the scene text, the answer's sanitising and the
-// queue are src/shared/ai-summary.js. An answer becomes the scene's summary in one transaction of its own (one undo
-// step per scene, marks the script Edited) and only while that scene still has no summary: one typed meanwhile wins.
-// A scene is followed through every later transaction by its heading's position; a scene deleted (or moved) while its
-// request is on its way gets nothing.
+// single suggestion and "all empty scenes"; it waits out the service's burst limit by itself and goes on), the card
+// statuses and writing the answers into the document. The request itself is made by the main process ('ai:summary',
+// src/main/ai.js); the scene text, the answer's sanitising and the queue are src/shared/ai-summary.js. An answer becomes
+// the scene's summary in one transaction of its own (one undo step per scene, marks the script Edited) and only while
+// that scene still has no summary: one typed meanwhile wins. A scene is followed through every later transaction by
+// its heading's position; a scene deleted (or moved) while its request is on its way gets nothing.
 const { closeHistory } = require('prosemirror-history');
 const { sceneSummaries, setSummaryTr } = require('./summaries');
 const { fromPM } = require('./convert');
@@ -115,10 +115,11 @@ function createAiSuggest(opts) {
     opts.onChange();
   }
 
-  // the line for the Treatment view's bar: progress while busy, else nothing; and the daily allowance
+  // the line for the Treatment view's bar: progress while busy, else nothing; paused: waiting for the service's burst
+  // limit before going on by itself; and the daily allowance
   function progress() {
     const st = queue.state();
-    return { busy: st.busy, done: st.done, total: st.total, remaining: quota.remaining, limit: quota.limit };
+    return { busy: st.busy, paused: st.busy && st.paused, done: st.done, total: st.total, remaining: quota.remaining, limit: quota.limit };
   }
 
   return { suggest, cancel, mapThrough, statusAt, progress, state: () => queue.state(), entries: () => entries.map(e => ({ ...e })) };

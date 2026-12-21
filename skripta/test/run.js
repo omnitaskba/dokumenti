@@ -503,7 +503,7 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
       ['apply', 'skip', 'skip', 'skip', 'skip', 'retry', 'stop', 'stop', 'stop', 'stop']);
   });
 
-  await test('AI summary queue: at most 2 in flight, in order; rate limit waits once then retries, twice stops; a stop or Cancel drops the rest', async () => {
+  await test('AI summary queue: at most 2 in flight, in order; rate limit pauses then retries; a stop or Cancel drops the rest', async () => {
     const { createQueue } = require('../src/shared/ai-summary');
     const tick = () => new Promise(r => setImmediate(r));
     const make = (answers, extra = {}) => {
@@ -513,6 +513,7 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
         request: (job) => { log.asked.push(job.id); log.active++; log.maxActive = Math.max(log.maxActive, log.active); return new Promise(r => pendingAnswers.push(() => { log.active--; r(answers(job, log)); })); },
         onResult: (job, a) => log.results.push(job.id + ':' + a.kind + (a.again ? '!' : '')),
         sleep: async (ms) => { log.slept.push(ms); },
+        now: () => 0,
         ...extra,
       });
       const answerAll = async () => { for (let i = 0; i < 50 && (pendingAnswers.length || q.state().busy); i++) { while (pendingAnswers.length) pendingAnswers.shift()(); await tick(); } };
@@ -526,13 +527,13 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     await m.answerAll();
     assert.deepStrictEqual(m.log.results, ['j0:ok', 'j1:ok', 'j2:ok', 'j3:ok', 'j4:ok']);
     assert.strictEqual(m.log.maxActive, 2);
-    assert.deepStrictEqual(m.q.state(), { total: 5, done: 5, active: 0, waiting: 0, stopped: null, busy: false });
-    // declined goes on; rate limited once: wait 15 s and retry; twice: stop
+    assert.deepStrictEqual(m.q.state(), { total: 5, done: 5, active: 0, waiting: 0, stopped: null, busy: false, paused: false });
+    // declined goes on; rate limited once: pause 20 s and retry (then paced); always: six pauses, then stop
     m = make((job, log) => (job.id === 'j1' ? { kind: 'declined' } : job.id === 'j2' && log.asked.filter(x => x === 'j2').length === 1 ? { kind: 'rate_limited' } : { kind: 'ok' }));
     m.q.add(jobs(4));
     await m.answerAll();
     assert.deepStrictEqual(m.log.results.sort(), ['j0:ok', 'j1:declined', 'j2:ok', 'j3:ok']);
-    assert.deepStrictEqual(m.log.slept, [15000]);
+    assert.strictEqual(m.log.slept[0], 20000);
     m = make(job => (job.id === 'j0' ? { kind: 'rate_limited' } : { kind: 'ok' }), { concurrency: 1 });
     m.q.add(jobs(3));
     await m.answerAll();
@@ -562,6 +563,152 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     await m.answerAll();
     assert.strictEqual(m.log.maxActive, 2);
     assert.deepStrictEqual(m.log.results, ['j0:ok', 'j1:ok', 'j2:ok', 'one:ok']);
+  });
+
+  await test('AI summary queue and the burst limit (fake timers, fake fetch): pauses, honours Retry-After, paces itself and runs to the end; the daily cap stops at once; Cancel during a pause; the safety stop', async () => {
+    const A = require('../src/shared/ai-summary');
+    const ai = require('../src/main/ai');
+    const tick = () => new Promise(r => setImmediate(r));
+    // a fake clock: sleep(ms) resolves when the clock is advanced past it
+    const clock = () => {
+      const c = { t: 0, timers: [], slept: [] };
+      c.now = () => c.t;
+      c.sleep = ms => new Promise((r) => { c.slept.push(ms); c.timers.push({ at: c.t + ms, r }); });
+      c.fire = () => { c.timers.sort((x, y) => x.at - y.at); const x = c.timers.shift(); c.t = Math.max(c.t, x.at); x.r(); };
+      return c;
+    };
+    // a fake service behind the real requestSummary: the burst limit allows `limit` requests per 60 s window
+    const service = (c, { limit = 20, header = '60', body = 60, daily = () => false } = {}) => {
+      const s = { log: [], starts: [] };
+      s.fetch = async (url, init) => {
+        const heading = JSON.parse(init.body).scene.heading;
+        const t = c.now();
+        s.starts.push(t);
+        const inWindow = s.starts.filter(x => x > t - 60000 && x <= t).length;
+        const reply = (status, json, headers = {}) => ({ status, json: async () => json, headers: { get: k => headers[k.toLowerCase()] ?? null } });
+        if (daily(heading, s)) { s.log.push(heading + ':quota'); return reply(429, { ok: false, error: 'quota', limit: 300, resetAt: '2026-12-22T00:00:00.000Z' }, { 'retry-after': '40000' }); }
+        if (inWindow > limit) { s.log.push(heading + ':429'); return reply(429, body === null ? { ok: false, error: 'rate_limited' } : { ok: false, error: 'rate_limited', retryAfter: body }, header === null ? {} : { 'retry-after': header }); }
+        s.log.push(heading + ':ok');
+        return reply(200, { ok: true, summary: 'Summary of ' + heading + '.', remaining: 100, limit: 300 });
+      };
+      return s;
+    };
+    const run = async (n, c, svc, extra = {}) => {
+      const results = [], states = [];
+      const q = A.createQueue({
+        request: job => ai.requestSummary({ appVersion: '1', installId: ai.newInstallId(), locale: 'en', heading: job.id, text: 'Amra pours the tea and waits.' }, { fetchImpl: svc.fetch, env: { DOKUMENTI_AI_URL: 'http://127.0.0.1:9' } }),
+        onResult: (job, a) => results.push(job.id + ':' + a.kind + (a.again ? '!' : '')),
+        onChange: st => states.push(st),
+        sleep: c.sleep, now: c.now, ...extra,
+      });
+      q.add(Array.from({ length: n }, (_, i) => ({ id: 'S' + i })));
+      const drive = async (until = () => false) => {
+        for (let i = 0; i < 5000 && !until(); i++) {
+          for (let k = 0; k < 5; k++) await tick();
+          if (!q.state().busy) break;
+          if (c.timers.length) c.fire();
+        }
+      };
+      return { q, results, states, drive };
+    };
+    // Retry-After parsing: seconds, an HTTP date, the body's retryAfter; nothing -> null
+    assert.strictEqual(A.retryAfterMs('60'), 60000);
+    assert.strictEqual(A.retryAfterMs(new Date(70000).toUTCString(), undefined, 10000), 60000);
+    assert.strictEqual(A.retryAfterMs(null, 30), 30000);
+    assert.strictEqual(A.retryAfterMs('soon'), null);
+    assert.strictEqual(A.retryAfterMs(undefined, undefined), null);
+    // today's Worker (no Retry-After) and the new one (Retry-After, retryAfter) map to a burst wait; 'quota' is the daily cap
+    assert.deepStrictEqual(A.mapResponse({ status: 429, json: { ok: false, error: 'rate_limited' } }), { kind: 'rate_limited', remaining: null, limit: null });
+    assert.strictEqual(A.mapResponse({ status: 429, json: { ok: false, error: 'rate_limited', retryAfter: 60 }, retryAfter: '60' }).retryAfterMs, 60000);
+    assert.strictEqual(A.mapResponse({ status: 429, json: { ok: false, error: 'burst' }, retryAfter: '12' }).retryAfterMs, 12000);
+    assert.strictEqual(A.mapResponse({ status: 429, json: null }).kind, 'rate_limited', 'an unreadable 429: wait, bounded');
+    assert.strictEqual(A.mapResponse({ status: 429, json: { error: 'quota', resetAt: 'x' }, retryAfter: '40000' }).kind, 'quota');
+    assert.strictEqual(A.mapResponse({ status: 429, json: { error: 'quota_ip' } }).kind, 'quota');
+
+    // 1. a burst 429 with Retry-After: the queue pauses 60 s, then finishes every scene
+    let c = clock();
+    let svc = service(c, { limit: 20 });
+    let r = await run(30, c, svc);
+    await r.drive();
+    assert.strictEqual(r.results.length, 30);
+    assert.ok(r.results.every(x => /:ok$/.test(x)), r.results.join());
+    assert.ok(c.slept.includes(60000), 'Retry-After honoured: ' + c.slept.slice(0, 5));
+    assert.ok(r.states.some(st => st.paused), 'state says it is waiting');
+    assert.strictEqual(r.q.state().stopped, null);
+    assert.strictEqual(r.q.state().paused, false);
+    assert.deepStrictEqual(r.results.map(x => x.split(':')[0]).sort(), Array.from({ length: 30 }, (_, i) => 'S' + i).sort(), 'every scene, the 429 one included');
+
+    // 2. 60 scenes against today's Worker (no Retry-After, plain rate_limited) and a tight limit: many 429s, no stop
+    c = clock();
+    svc = service(c, { limit: 12, header: null, body: null });
+    r = await run(60, c, svc);
+    await r.drive();
+    assert.strictEqual(r.results.length, 60, r.results.length + ' results');
+    assert.ok(r.results.every(x => /:ok$/.test(x)));
+    const n429 = svc.log.filter(x => /:429$/.test(x)).length;
+    assert.ok(n429 >= 2, n429 + ' burst answers');
+    assert.ok(c.slept.includes(A.RATE_LIMIT_WAIT_MS), 'no Retry-After: the default pause');
+    assert.ok(c.slept.every(ms => ms <= A.MAX_WAIT_MS));
+    // after the first burst answer the starts are paced: never more than one per PACE_MS
+    const first429 = svc.starts[svc.log.findIndex(x => /:429$/.test(x))];
+    const later = svc.starts.filter(t => t > first429);
+    for (let i = 1; i < later.length; i++) assert.ok(later[i] - later[i - 1] >= A.PACE_MS, 'paced at ' + later[i]);
+    // and with the new Worker (Retry-After 60) over 60 scenes: no stop either
+    c = clock();
+    svc = service(c, { limit: 20 });
+    r = await run(60, c, svc);
+    await r.drive();
+    assert.strictEqual(r.results.filter(x => /:ok$/.test(x)).length, 60);
+
+    // 3. the daily cap: stops at once, nothing more is asked, even while another request waits out a pause
+    c = clock();
+    svc = service(c, { limit: 3, daily: (h, s) => s.log.length >= 4 });
+    r = await run(20, c, svc);
+    await r.drive();
+    assert.strictEqual(r.q.state().stopped, 'quota');
+    assert.strictEqual(r.results.filter(x => /:quota$/.test(x)).length, 1, r.results.join());
+    assert.ok(svc.log.length <= 6, svc.log.join());
+    assert.ok(!r.q.state().busy);
+    assert.ok(!c.slept.includes(40000000), 'the daily Retry-After is never waited for');
+
+    // 4. Cancel during a pause: no more requests, nothing reported, the queue idle at once
+    c = clock();
+    svc = service(c, { limit: 4 });
+    r = await run(10, c, svc);
+    await r.drive(() => r.q.state().paused);
+    assert.ok(r.q.state().paused, 'paused');
+    const asked = svc.log.length;
+    const reported = r.results.length;
+    r.q.cancel();
+    assert.deepStrictEqual([r.q.state().busy, r.q.state().paused], [false, false]);
+    for (let k = 0; k < 10; k++) await tick();
+    while (c.timers.length) { c.fire(); for (let k = 0; k < 5; k++) await tick(); }
+    assert.strictEqual(svc.log.length, asked, 'nothing asked after Cancel');
+    assert.strictEqual(r.results.length, reported, 'nothing reported after Cancel');
+    // the queue takes a new run afterwards
+    r.q.add([{ id: 'again' }]);
+    c.t += 120000;
+    await r.drive();
+    assert.deepStrictEqual(r.results.slice(-1), ['again:ok']);
+
+    // 5. the safety stop: the service never lets anything through -> MAX_PAUSES pauses in a row, then "busy"
+    c = clock();
+    svc = service(c, { limit: 0, header: null, body: null });
+    r = await run(10, c, svc);
+    await r.drive();
+    assert.strictEqual(r.q.state().stopped, 'rate_limited');
+    assert.deepStrictEqual(r.results.filter(x => /!$/.test(x)).length, 1, r.results.join());
+    assert.strictEqual(r.results.length, 1, 'only the scene that stopped it is reported');
+    const pauses = c.slept.filter(ms => ms >= A.RATE_LIMIT_WAIT_MS);
+    assert.deepStrictEqual(pauses, [20000, 40000, 60000, 65000, 65000, 65000]);
+    assert.ok(!r.q.state().busy);
+    // one answer getting through between pauses resets the count: no stop
+    c = clock();
+    let calls = 0;
+    const flaky = { fetch: async () => ({ status: (++calls % 2) ? 429 : 200, json: async () => (calls % 2 ? { error: 'rate_limited' } : { ok: true, summary: 'Ok.' }), headers: { get: () => null } }) };
+    r = await run(12, c, flaky, { concurrency: 1 });
+    await r.drive();
+    assert.strictEqual(r.results.filter(x => /:ok$/.test(x)).length, 12);
   });
 
   await test('AI summary in the window: written as one undo step per scene, never over a summary, discarded when one was typed or the scene deleted', async () => {

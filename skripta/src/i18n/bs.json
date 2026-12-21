@@ -257,6 +257,7 @@
   "ai.suggestAllTip": "AI piše Treatment za svaku scenu koja ga nema, jednu za drugom",
   "ai.progress": "{n} od {m} scena",
   "ai.remaining": "Danas preostalo prijedloga: {n} od {m}",
+  "ai.waiting": "Čeka se AI servis, pa se nastavlja…",
   "ai.status.pending": "Pisanje Treatmenta…",
   "ai.status.empty": "Nema teksta za Treatment",
   "ai.status.long": "Scena je preduga za Treatment",

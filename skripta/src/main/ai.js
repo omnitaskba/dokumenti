@@ -2,8 +2,8 @@
 // AI "Suggest summary", main process side (plain Node, no Electron: tested by npm test against a local mock server).
 // The only code that talks to the Dokumenti AI service; the renderer asks over IPC ('ai:summary', main.js) and
 // everything it sends is checked here first. One request per scene: POST /summary, 40 s timeout, no retries (the
-// renderer's batch waits and retries once on a 429 rate_limited answer). The answer is mapped and sanitised by
-// src/shared/ai-summary.js before it goes back to the page.
+// renderer's batch pauses and asks again on a 429 rate_limited answer, honouring its Retry-After header). The answer
+// is mapped and sanitised by src/shared/ai-summary.js before it goes back to the page.
 const crypto = require('crypto');
 const { MIN_TEXT, MAX_TEXT, MAX_HEADING, MAX_SAMPLE, mapResponse } = require('../shared/ai-summary');
 
@@ -75,7 +75,8 @@ async function requestSummary(input, { env = process.env, signal, fetchImpl = gl
     });
     let json = null;
     try { json = await res.json(); } catch (e) { json = null; }
-    return mapResponse({ status: res.status, json });
+    const retryAfter = res.headers && typeof res.headers.get === 'function' ? res.headers.get('retry-after') : null;
+    return mapResponse({ status: res.status, json, retryAfter });
   } catch (e) {
     if (ctrl.signal.aborted && !timedOut) return mapResponse({ cancelled: true });
     return mapResponse({ status: 0, networkError: timedOut ? 'timeout' : String(e && (e.cause && e.cause.code || e.name) || 'error') });

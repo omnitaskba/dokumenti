@@ -257,6 +257,7 @@
   "ai.suggestAllTip": "AI writes a summary for every scene that has none, one after another",
   "ai.progress": "{n} of {m} scenes",
   "ai.remaining": "{n} of {m} suggestions left today",
+  "ai.waiting": "Waiting for the AI service, then continuing…",
   "ai.status.pending": "Writing a summary…",
   "ai.status.empty": "Nothing to summarise",
   "ai.status.long": "Scene too long to summarise",

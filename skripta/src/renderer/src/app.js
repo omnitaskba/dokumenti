@@ -757,7 +757,8 @@ function aiTip(base) {
 }
 
 // The Treatment tab's AI group: "Suggest summary" (current scene), "Suggest scene summaries" (disabled while a run is
-// on), then while it runs "12 of 40 scenes · 38 of 50 suggestions left today" and Cancel; the allowance also in the
+// on), then while it runs "12 of 40 scenes · 38 of 50 suggestions left today" (while it waits for the service's burst
+// limit: "Waiting for the AI service, then continuing…" first) and Cancel; the allowance also in the
 // buttons' tooltips. preview (smoke only): show that line with the given text as if a run were on.
 let aiPreview = null;
 function renderAiBar() {
@@ -771,6 +772,7 @@ function renderAiBar() {
   if (!extra) { extra = document.createElement('span'); extra.className = 'tip-extra'; tip.querySelector('[data-i18n]').after(extra); }
   extra.textContent = p.limit != null && p.remaining != null ? t('ai.remaining', { n: p.remaining, m: p.limit }) : '';
   const parts = [];
+  if (p.busy && p.paused) parts.push(t('ai.waiting'));
   if (p.busy) parts.push(p.total > 1 ? t('ai.progress', { n: p.done, m: p.total }) : t('ai.status.pending'));
   if (p.busy && p.limit != null && p.remaining != null) parts.push(t('ai.remaining', { n: p.remaining, m: p.limit }));
   // The line shows only the count (it has just the button's width); the daily allowance is in its tooltip.
