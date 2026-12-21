@@ -833,6 +833,7 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     assert.deepStrictEqual(ai.checkRequest({ ...good, scriptSample: ' \u0007 ' }), good);
     assert.deepStrictEqual(ai.checkRequest({ ...good, scriptSample: '' }), good);
     assert.ok(!('scriptSample' in ai.body({ appVersion: '1', installId: id, locale: 'en', heading: 'H', text: 't' })));
+    assert.strictEqual(ai.body({ appVersion: '1', installId: id, locale: 'en', heading: 'H', text: 't' }).platform, process.platform, 'the operating system goes with every request');
     // the local mock: answers by the scene heading
     const seen = [];
     const server = http.createServer((req, res) => {
@@ -859,10 +860,10 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     try {
       assert.deepStrictEqual(await ai.requestSummary(input('OK'), { env }), { kind: 'ok', paragraphs: ['Amra waits.', 'Mujo leaves.'], remaining: 7, limit: 10 });
       assert.deepStrictEqual(seen[0], { method: 'POST', url: '/summary', type: 'application/json',
-        body: { app: 'skripta', appVersion: '1.0.4', installId: id, locale: 'bs', scene: { heading: 'OK', text: 'Amra pours the tea and waits.' } } });
+        body: { app: 'skripta', appVersion: '1.0.4', installId: id, locale: 'bs', platform: process.platform, scene: { heading: 'OK', text: 'Amra pours the tea and waits.' } } });
       // with a script sample: the top-level scriptSample field, locale still sent
       await ai.requestSummary({ ...input('OK'), scriptSample: 'Amra sipa čaj.\nDolazi li?' }, { env });
-      assert.deepStrictEqual(seen[1].body, { app: 'skripta', appVersion: '1.0.4', installId: id, locale: 'bs', scene: { heading: 'OK', text: 'Amra pours the tea and waits.' }, scriptSample: 'Amra sipa čaj.\nDolazi li?' });
+      assert.deepStrictEqual(seen[1].body, { app: 'skripta', appVersion: '1.0.4', installId: id, locale: 'bs', platform: process.platform, scene: { heading: 'OK', text: 'Amra pours the tea and waits.' }, scriptSample: 'Amra sipa čaj.\nDolazi li?' });
       seen.length = 1;
       const kinds = [];
       for (const h of ['DECLINED', 'RATE', 'QUOTA', 'BUDGET', 'BROKEN', 'OTHER']) kinds.push((await ai.requestSummary(input(h), { env })).kind);
@@ -1409,7 +1410,7 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     assert.strictEqual(pkg.license, 'GPL-3.0-only');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Skripta');
     assert.strictEqual(pkg.productName, 'Skripta');
-    assert.strictEqual(pkg.version, '1.1.3');
+    assert.strictEqual(pkg.version, '1.1.4');
     assert.strictEqual(pkg.author, 'OMNITASK d.o.o. Sarajevo');
     assert.ok(/^\^?45\./.test(pkg.devDependencies.electron));
     for (const d of ['prosemirror-model', 'prosemirror-state', 'prosemirror-view', 'prosemirror-history', 'prosemirror-keymap', 'prosemirror-commands', '@fontsource/courier-prime']) assert.ok(pkg.devDependencies[d], d);

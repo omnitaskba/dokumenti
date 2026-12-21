@@ -50,9 +50,10 @@ function checkRequest(req) {
   return sample ? { id, heading, text, scriptSample: sample } : { id, heading, text };
 }
 
-// The request body (the fixed contract); scriptSample only when there is one
+// The request body (the fixed contract); scriptSample only when there is one. platform: Node's process.platform
+// (darwin, win32, …), which the service records as the operating system (named in the privacy policy).
 function body({ appVersion, installId, locale, heading, text, scriptSample }) {
-  const b = { app: 'skripta', appVersion: String(appVersion || ''), installId, locale: locale === 'bs' ? 'bs' : 'en', scene: { heading, text } };
+  const b = { app: 'skripta', appVersion: String(appVersion || ''), installId, locale: locale === 'bs' ? 'bs' : 'en', platform: process.platform, scene: { heading, text } };
   if (typeof scriptSample === 'string' && scriptSample) b.scriptSample = scriptSample;
   return b;
 }
