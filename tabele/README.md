@@ -149,6 +149,10 @@ npm run smoke     # packaged app: edit/recalc/save, auto-fit, colours, chrome la
                   # primary menu per tab at 1200/830/620 px, File menu, Data/View/File features (sort, filter, find/replace, freeze,
                   # zoom, hide/unhide, wrap growth, PDF export, Save As CSV),
                   # save-all, exit
+                  # (it runs dist/Tabele-darwin-arm64; after `npm run release -- --universal` run the same command on
+                  # dist/Tabele-darwin-universal/Tabele.app/Contents/MacOS/Tabele --smoke-test sample.xlsx)
+                  # TABELE_SMOKE_AUTOFIT_FILE=<file> opens one more workbook; save-all then saves it in place too and
+                  # its saved-count check fails, so use it on a copy and not for the release smoke
 npm run sample    # regenerate sample.xlsx
 npm run icon      # regenerate build/icon.icns
 ```

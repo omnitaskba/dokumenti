@@ -373,7 +373,8 @@ sha256(Tabele-1.0.5-win-x64-setup.exe)= <hex>
 - [ ] **Notices regenerated**: they are generated on every build; read the warnings (assumed licences, exceptions)
       and re-review `scripts/licence-review.json` after any dependency update (keys are `name@version`).
 - [ ] `npm test` passes; `npm run release -- --skip-notarize`, then smoke the signed app
-      (`dist/<App>-darwin-arm64/<App>.app/Contents/MacOS/<App> --smoke-test …`).
+      (`dist/<App>-darwin-arm64/<App>.app/Contents/MacOS/<App> --smoke-test …`; after a `--universal` build the folder
+      is `dist/<App>-darwin-universal`, which Tabele's `npm run smoke` does not look in).
 - [ ] Licences: nothing in `scripts/licence-review.json` with `blocksPublicRelease: true` (currently none in any app;
       Slova pins SuperDoc to a version without the proprietary `@superdoc/docx-engine`, so it has no exceptions).
       `DOKUMENTI_ALLOW_BLOCKED_LICENCES=1` lets a notarised build through for testing only; never distribute it.
@@ -838,6 +839,12 @@ compliance (`usesNonExemptEncryption` false), content rights (no third-party con
 detail were already set as for XML Prikaz. By-hand sandbox test of all three passed the same day: Open, Save in place,
 Save As, the Print dialog, Open Recent after a restart; Slova's Insert ▸ Image; Skripta's real AI request. **Not tested
 by hand**: a file dropped from the Finder.
+
+**Tabele 1.0.8** (2026-12-23): build 202612231144 uploaded (VALID); the 1.0.7 submission `4778c47d-…`, still waiting
+for review, was cancelled (the version went to DEVELOPER_REJECTED), the same version record renamed 1.0.8 with the new
+build attached, and submitted again: reviewSubmission `69ad443b-d8ee-4260-8b89-535b21fc22b6`, WAITING_FOR_REVIEW.
+Export compliance came from the build's Info.plist (`usesNonExemptEncryption` already false; setting it again is refused
+with 409). Before the upload the sandbox test copy's automated smoke passed; the by-hand dialog test was not repeated.
 
 1. Sandbox test (above), then `npm run store:mac` with the profile → `dist/XMLPrikaz-<version>-mas.pkg`.
 2. Validate, then upload:
