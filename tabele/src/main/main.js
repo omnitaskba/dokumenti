@@ -8,6 +8,7 @@ const i18n = require('../i18n');
 const settings = require('./settings');
 const { saveAllTarget } = require('../core/savetarget');
 const { saveErrorDetail } = require('../core/saveerror');
+const { reportableError, isFileSystemError } = require('../core/openreport');
 const numfmt = require('../core/numfmt');
 const recent = require('../core/recent');
 const printer = require('../core/print');
@@ -305,8 +306,13 @@ async function openPath(file, { bookmark = null } = {}) {
   try {
     book = await Book.open(file, { sheetBase: t('sheet.defaultBase') }); // a CSV's one sheet: "List1" in Bosnian, as a new book
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: true, size: fileSize(file) });
+    // opened, but only by leaving features out: what made the full read fail goes to the error report
+    const fmt = formatOf(file);
+    if (book.loadCause) reportFileError(book.loadCause, `open ${fmt}, recovered without ${book.loadWarnings.filter(k => k !== 'formulas').join('+')}`);
+    if (book.hfError) reportFileError(book.hfError, `open ${fmt}, formulas as saved results`);
   } catch (e) {
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: false, error: e, size: fileSize(file) });
+    reportFileError(e, `open ${formatOf(file)}`);
     if (stop) stop();
     await dialog.showMessageBox({ type: 'error', message: t('dialog.openError.message', { name: path.basename(file) }), detail: e.message });
     return null;
@@ -321,11 +327,37 @@ async function openPath(file, { bookmark = null } = {}) {
     updateTitle(reuse);
     reuse.win.webContents.send('doc:reload');
     reveal(reuse.win);
+    notePartialOpen(reuse, file);
     return reuse;
   }
   const doc = createWindow(book);
   access.hold(doc, stop);
+  notePartialOpen(doc, file);
   return doc;
+}
+
+const formatOf = file => (path.extname(file).slice(1).toLowerCase() || 'none').replace(/[^a-z0-9]/g, '').slice(0, 10) || 'none';
+
+/** A failed open/save that is not the file system's doing (no permission, missing, busy, full): its message and
+ *  stack go to the opt-in error report (workbook content removed by reportableError, paths by the shared scrubber). */
+function reportFileError(e, context) {
+  if (isFileSystemError(e)) return;
+  try { support.error('main', reportableError(e, context)); } catch (err) { /* never fail the open/save over this */ }
+}
+
+/** Features the reader left out to open the file (Book.loadWarnings): said once, when the window is ready. */
+function notePartialOpen(doc, file) {
+  const left = doc.book.loadWarnings || [];
+  if (!left.length || SMOKE) return;
+  const features = left.map(k => t('loadFeature.' + k)).join(', ');
+  doc.ready.then(() => {
+    if (doc.win.isDestroyed()) return;
+    dialog.showMessageBox(doc.win, {
+      type: 'info',
+      message: t('dialog.partialOpen.message', { name: path.basename(file) }),
+      detail: t('dialog.partialOpen.detail', { features }),
+    }).catch(() => {});
+  });
 }
 
 /** Bytes on disk, or undefined (for the diagnostics file event: size only, never the name). */
@@ -434,6 +466,7 @@ async function saveDoc(doc, saveAs, si = 0) {
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: true, size: fileSize(target) });
   } catch (e) {
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: false, error: e });
+    reportFileError(e, `save ${asCsv ? 'csv' : 'xlsx'}`);
     console.error('[tabele] save failed:', target, e && e.code, e && e.message);
     await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveError.message'), detail: saveErrorDetail(e, path.basename(target), t) });
     return false;

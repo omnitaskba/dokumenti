@@ -308,7 +308,9 @@ src/core/      book.js (workbook model), style.js (style → CSS), importers.js 
                in sorted rows), rowheight.js (row height maths, shared with the renderer), csv.js, recent.js,
                print.js (print/PDF HTML + pagination), pdfcheck.js (page count / text of a PDF, for the checks),
                autofit.js (fit-width maths) and palette.js (colours), both shared with the renderer,
-               savetarget.js (where save-all saves), quickbar.js (quick bar candidates + ranking)
+               savetarget.js (where save-all saves), quickbar.js (quick bar candidates + ranking),
+               xlsxread.js (reads .xlsx/.xlsm through ExcelJS after repairing packages it cannot take, and
+               leaves out a feature it still throws on), openreport.js (failed open/save -> opt-in error report)
 build/         icons, entitlements.mac.plist (Developer ID release), entitlements.mas*.plist (Mac App Store)
 src/i18n/      en.json, bs.json (strings), t.js (t() helper, main + renderer), index.js (main side)
 src/main/      main.js (windows, menus, file IO, IPC), settings.js (settings.json), preload.js

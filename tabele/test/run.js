@@ -2416,6 +2416,251 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.ok(!fs.existsSync(path.join(tmp, 'no-such-folder')));
   });
 
+  // ---------------------------------------------------------------- opening real-world .xlsx (xlsxread.js)
+  // Tabele 1.0.7 diagnostics: half of the xlsx opens failed with a TypeError thrown inside ExcelJS. Each variant below
+  // is a package ExcelJS 4.4 alone could not open (or save); they all open now, with their cell data.
+
+  const JSZip = require(require.resolve('jszip', { paths: [path.dirname(require.resolve('exceljs'))] }));
+  const PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  let realBase = null;
+  async function realWorldBase() {
+    if (realBase) return realBase;
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Data');
+    wb.addWorksheet('Other').getCell('A1').value = 1;
+    ws.addRow(['Name', 'Qty', 'Price']);
+    for (let i = 1; i <= 10; i++) ws.addRow(['Item ' + i, i, i * 2]);
+    ws.getCell('E1').value = { formula: 'SUM(B2:B11)', result: 55 };
+    ws.getCell('A2').note = 'note';
+    ws.getCell('A3').value = { text: 'link', hyperlink: 'https://example.com' };
+    ws.addImage(wb.addImage({ buffer: PX, extension: 'png' }), 'G2:H4');
+    ws.addTable({ name: 'T1', ref: 'J1', headerRow: true, columns: [{ name: 'A' }, { name: 'B' }], rows: [[1, 2], [3, 4]] });
+    ws.dataValidations.add('B2:B11', { type: 'whole', operator: 'between', formulae: [1, 100] });
+    ws.addConditionalFormatting({ ref: 'C2:C11', rules: [{ type: 'cellIs', operator: 'greaterThan', formulae: [5], style: { font: { bold: true } } }] });
+    ws.pageSetup.printArea = 'A1:C11';
+    realBase = Buffer.from(await wb.xlsx.writeBuffer());
+    return realBase;
+  }
+  const edit = (z, p, f) => z.file(p).async('string').then(s => { const n = f(s); assert.notEqual(n, s, 'variant changed nothing in ' + p); z.file(p, n); });
+  const moveTo = async (z, from, to) => { z.file(to, await z.file(from).async('nodebuffer')); z.remove(from); };
+  async function variant(name, fn) {
+    const z = await JSZip.loadAsync(await realWorldBase());
+    await fn(z);
+    const f = path.join(tmp, `rw-${name}.xlsx`);
+    fs.writeFileSync(f, await z.generateAsync({ type: 'nodebuffer' }));
+    return f;
+  }
+  const sheet1 = 'xl/worksheets/sheet1.xml', rels1 = 'xl/worksheets/_rels/sheet1.xml.rels';
+  async function opensWithData(f, label, { warnings = [], names = ['Data', 'Other'] } = {}) {
+    const b = await Book.open(f);
+    assert.deepEqual(b.loadWarnings, warnings, label + ' loadWarnings');
+    assert.deepEqual(b.sheetNames(), names, label + ' sheets');
+    assert.equal(b.getValue(0, 2, 1), 2, label + ' B3');
+    assert.equal(b.getText(0, 4, 0), 'Item 4', label + ' A5');
+    assert.equal(b.getValue(0, 0, 4), 55, label + ' E1 =SUM');
+    for (let si = 0; si < b.sheets.length; si++) b.getBlock(si, 0, 50, 0, 20); // the grid model the window asks for
+    await b.save(f.replace(/\.xlsx$/, '-saved.xlsx'));
+    const again = await Book.open(f.replace(/\.xlsx$/, '-saved.xlsx'));
+    assert.equal(again.getValue(0, 2, 1), 2, label + ' B3 after save');
+    return b;
+  }
+
+  await test('open: a pandas/openpyxl workbook (comments in xl/comments/, absolute targets, default-namespace drawing with chart and picture, table without style) opens whole and saves', async () => {
+    // test/fixtures/openpyxl-features.xlsx, written by openpyxl 3.1 (TypeError "reading 'anchors'" in 1.0.7)
+    const f = path.join(__dirname, 'fixtures', 'openpyxl-features.xlsx');
+    const b = await Book.open(f);
+    assert.deepEqual(b.loadWarnings, []);
+    const ws = b.sheets[0];
+    assert.equal(ws.getCell('A2').note.texts ? ws.getCell('A2').note.texts.map(t => t.text).join('') : ws.getCell('A2').note, 'a note');
+    assert.equal(ws.getImages().length, 1, 'picture kept');
+    assert.deepEqual(Object.keys(ws.tables), ['Items']);
+    assert.equal(b.getValue(0, 0, 4), 15, 'E1 =SUM(B2:B6)');
+    assert.equal(b.getText(0, 2, 0), 'Item 2');
+    const out = path.join(tmp, 'openpyxl-saved.xlsx');
+    await b.save(out);
+    const again = await Book.open(out);
+    assert.equal(again.sheets[0].getImages().length, 1);
+    assert.deepEqual(Object.keys(again.sheets[0].tables), ['Items']);
+    assert.ok(again.sheets[0].getCell('A2').note, 'note kept');
+  });
+
+  await test('open: packages laid out by other writers (absolute targets, renamed parts, x: prefixed SpreadsheetML, Strict namespaces, rows/cells without r) open with every part', async () => {
+    const cases = {
+      absTargets: z => edit(z, rels1, s => s.replace(/Target="\.\.\//g, 'Target="/xl/')),
+      renamedParts: async z => {
+        await moveTo(z, 'xl/comments1.xml', 'xl/comments/comment1.xml');
+        await moveTo(z, 'xl/drawings/vmlDrawing1.vml', 'xl/drawings/commentsDrawing1.vml');
+        await moveTo(z, 'xl/tables/table1.xml', 'xl/tables/table_1.xml');
+        await edit(z, rels1, s => s.replace('../comments1.xml', '/xl/comments/comment1.xml').replace('../drawings/vmlDrawing1.vml', '/xl/drawings/commentsDrawing1.vml').replace('../tables/table1.xml', '../tables/table_1.xml'));
+      },
+      sheetPartRenamed: async z => {
+        await moveTo(z, 'xl/worksheets/sheet2.xml', 'xl/worksheets/data.xml');
+        await edit(z, 'xl/_rels/workbook.xml.rels', s => s.replace('worksheets/sheet2.xml', 'worksheets/data.xml'));
+      },
+      drawingDefaultNamespace: z => edit(z, 'xl/drawings/drawing1.xml', s => s.replace(/xmlns:xdr=/, 'xmlns=').replace(/<(\/?)xdr:/g, '<$1')),
+      prefixedSpreadsheetML: z => Promise.all(['xl/workbook.xml', sheet1, 'xl/worksheets/sheet2.xml', 'xl/sharedStrings.xml', 'xl/styles.xml'].map(p => edit(z, p, s =>
+        s.replace('xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', 'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"').replace(/<(\/?)([A-Za-z]\w*)(?=[\s>/])/g, '<$1x:$2')))),
+      strict: z => Promise.all(Object.keys(z.files).filter(p => /\.(xml|rels)$/.test(p)).map(async p => {
+        const s = await z.file(p).async('string');
+        z.file(p, s.split('http://schemas.openxmlformats.org/spreadsheetml/2006/main').join('http://purl.oclc.org/ooxml/spreadsheetml/main')
+          .split('http://schemas.openxmlformats.org/officeDocument/2006/relationships').join('http://purl.oclc.org/ooxml/officeDocument/relationships'));
+      })),
+      // rows and the cells of A..C (written in order) without r=""; E1 after a gap keeps its r
+      noCellRefs: z => edit(z, sheet1, s => s.replace(/<c r="[A-C]\d+"/g, '<c').replace(/<row r="\d+"/g, '<row')),
+    };
+    for (const [name, fn] of Object.entries(cases)) {
+      const b = await opensWithData(await variant(name, fn), name);
+      const ws = b.sheets[0];
+      assert.ok(ws.getCell('A2').note, name + ': comment kept');
+      assert.equal(ws.getImages().length, 1, name + ': picture kept');
+      assert.deepEqual(Object.keys(ws.tables), ['T1'], name + ': table kept');
+    }
+  });
+
+  await test('open: references to missing parts, a link without its relationship, an empty print area, conditional formats without <dxfs> or styles.xml', async () => {
+    const cases = {
+      commentsMissing: z => { z.remove('xl/comments1.xml'); },
+      vmlMissing: z => { z.remove('xl/drawings/vmlDrawing1.vml'); },
+      drawingMissing: z => { z.remove('xl/drawings/drawing1.xml'); },
+      tableMissing: z => { z.remove('xl/tables/table1.xml'); },
+      pictureWithoutImage: z => edit(z, 'xl/drawings/drawing1.xml', s => s.replace(/r:embed="[^"]*"/, 'r:embed="rId77"')),
+      linkWithoutRelationship: z => edit(z, sheet1, s => s.replace('</hyperlinks>', '<hyperlink ref="A4" r:id="rId99"/></hyperlinks>')),
+      emptyPrintArea: z => edit(z, 'xl/workbook.xml', s => s.replace(/(<definedName name="_xlnm.Print_Area"[^>]*>)[^<]*/, '$1')),
+      noDxfs: z => edit(z, 'xl/styles.xml', s => s.replace(/<dxfs[\s\S]*?<\/dxfs>|<dxfs[^>]*\/>/, '')),
+      noStyles: z => { z.remove('xl/styles.xml'); },
+    };
+    for (const [name, fn] of Object.entries(cases)) await opensWithData(await variant(name, fn), name);
+  });
+
+  await test('open: overlapping merges and sheet names ExcelJS refuses (same name twice, over 31 characters, quote at the end) are repaired', async () => {
+    const merges = await variant('mergeOverlap', z => edit(z, sheet1, s => s.replace(/(<\/sheetData>)/, '$1<mergeCells count="2"><mergeCell ref="A13:B14"/><mergeCell ref="B14:C15"/></mergeCells>')));
+    const b = await opensWithData(merges, 'mergeOverlap');
+    assert.deepEqual(b.getSheetInfo(0).merges, [[12, 0, 13, 1]]);
+    const dup = await variant('nameDup', z => edit(z, 'xl/workbook.xml', s => s.replace('name="Other"', 'name="DATA"')));
+    await opensWithData(dup, 'nameDup', { names: ['Data', 'DATA (2)'] });
+    const long = await variant('nameLong', z => edit(z, 'xl/workbook.xml', s => s.replace('name="Data"', `name="${'x'.repeat(40)}"`).replace('name="Other"', `name="${'x'.repeat(35)}'"`)));
+    const bl = await Book.open(long);
+    assert.deepEqual(bl.sheetNames(), ['x'.repeat(31), 'x'.repeat(27) + ' (2)']);
+  });
+
+  await test('open: a data validation on whole columns is clipped to the used rows (20 whole columns took minutes in 1.0.7)', async () => {
+    const f = await variant('dvColumns', z => edit(z, sheet1, s => s.replace(/<dataValidations[\s\S]*?<\/dataValidations>/, '').replace('</sheetData>', '</sheetData><dataValidations count="20">'
+      + Array.from({ length: 20 }, (_, i) => `<dataValidation type="list" allowBlank="1" sqref="${String.fromCharCode(65 + i)}1:${String.fromCharCode(65 + i)}1048576"><formula1>"a,b"</formula1></dataValidation>`).join('')
+      + '<dataValidation type="list" sqref="V:V"><formula1>"c"</formula1></dataValidation></dataValidations>')));
+    const t0 = Date.now();
+    const b = await opensWithData(f, 'dvColumns');
+    assert.ok(Date.now() - t0 < 20000, 'took ' + (Date.now() - t0) + ' ms');
+    const dv = b.sheets[0].dataValidations.model;
+    assert.equal(dv.A2.type, 'list');
+    assert.equal(dv.V5.formulae[0], '"c"');
+    assert.equal(dv.A1011 && dv.A1011.type, 'list', 'used rows + 1000 keep it');
+    assert.equal(dv.A5000, undefined, 'beyond is clipped');
+  });
+
+  await test('open: a shared formula whose master is missing keeps its saved result (never "[object Object]")', async () => {
+    const f = await variant('sharedOrphan', z => edit(z, sheet1, s => s.replace('<c r="B3"><v>2</v></c>', '<c r="B3"><f t="shared" si="7"/><v>2</v></c>')));
+    const b = await opensWithData(f, 'sharedOrphan');
+    assert.equal(b.getText(0, 2, 1), '2');
+    assert.equal(b.getInput(0, 2, 1), '2');
+  });
+
+  await test('open: a feature ExcelJS cannot read (a table with fewer columns than its range) is left out, the data stays, loadWarnings and loadCause say so', async () => {
+    const f = await variant('tableBroken', z => edit(z, 'xl/tables/table1.xml', s => s.replace(/<tableColumns count="2">[\s\S]*<\/tableColumns>/, '<tableColumns count="1"><tableColumn id="1" name="A"/></tableColumns>')));
+    const b = await opensWithData(f, 'tableBroken', { warnings: ['tables'] });
+    assert.equal(b.loadCause && b.loadCause.name, 'TypeError');
+    assert.deepEqual(Object.keys(b.sheets[0].tables), []);
+    assert.ok(b.sheets[0].getCell('A2').note, 'comments are not dropped with the table');
+    assert.equal(b.sheets[0].getImages().length, 1, 'pictures are not dropped with the table');
+  });
+
+  await test('open: a formula nested too deep for the calculation engine shows its saved result; the formula stays in the file', async () => {
+    // how deep HyperFormula's recursive evaluation gets depends on the stack left: far beyond it
+    const deep = Array(20000).fill('1').join('+');
+    const f = await variant('deepFormula', z => edit(z, sheet1, s => s.replace('<c r="B4"><v>3</v></c>', `<c r="B4"><f>${deep}</f><v>20000</v></c>`)));
+    const b = await Book.open(f);
+    assert.deepEqual(b.loadWarnings, ['formulas']);
+    assert.equal(b.hfError && b.hfError.name, 'RangeError');
+    assert.equal(b.getValue(0, 3, 1), 20000);
+    assert.equal(b.getValue(0, 0, 4), 55 - 3 + 20000, 'formulas around it still calculate');
+    const out = path.join(tmp, 'deep-saved.xlsx');
+    await b.save(out);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(out);
+    assert.equal(wb.worksheets[0].getCell('B4').formula, deep);
+  });
+
+  await test('save: conditional formats without a formula and tables without a style (openpyxl) no longer make Save throw', async () => {
+    const f = await variant('saveBreakers', async z => {
+      await edit(z, 'xl/tables/table1.xml', s => s.replace(/<tableStyleInfo[^>]*\/>/, ''));
+      await edit(z, sheet1, s => s.replace(/<\/conditionalFormatting>/, '</conditionalFormatting><conditionalFormatting sqref="A1:A11"><cfRule type="expression" priority="3"/><cfRule type="cellIs" operator="equal" priority="4"/></conditionalFormatting>'));
+    });
+    const b = await opensWithData(f, 'saveBreakers');
+    assert.equal(b.sheets[0].conditionalFormattings.length, 1, 'the unusable rules are gone, the good one stays');
+  });
+
+  await test('report: a failed open sends message and stack through the opt-in error report, with no path, file name or workbook text', async () => {
+    const { reportableError, isFileSystemError } = require('../src/core/openreport');
+    const dc = require('../src/main/generated/diagnostics-core');
+    const dir = fs.mkdtempSync(path.join(tmp, 'diag-'));
+    let state = { asked: true, enabled: true, installId: dc.newInstallId() };
+    const client = dc.createClient({
+      app: 'tabele', dir, getState: () => state, setState: s => { state = s; }, allowNetwork: false,
+      info: () => ({ appVersion: '1.0.7', os: 'test', arch: 'x64', locale: 'en' }),
+      scrub: { home: os.homedir(), user: os.userInfo().username, appPaths: [path.join(__dirname, '..')] },
+    });
+    // a real failed open: a worksheet whose XML is cut off (the open still fails; what is sent?)
+    const folder = path.join(tmp, 'Plate Marko');
+    fs.mkdirSync(folder);
+    const file = path.join(folder, 'Plate Marko 2026.xlsx');
+    const z = await JSZip.loadAsync(await realWorldBase());
+    z.file(sheet1, (await z.file(sheet1).async('string')).replace('</sheetData>', '<row r="99"><c r="A99" t="inlineStr"><is><t>Marko Markovic</t></is></c></sheetData>').slice(0, -40));
+    fs.writeFileSync(file, await z.generateAsync({ type: 'nodebuffer' }));
+    let err = null;
+    try { await Book.open(file); } catch (e) { err = e; }
+    assert.ok(err, 'the open must fail');
+    assert.equal(isFileSystemError(err), false);
+    client.error('main', reportableError(err, 'open xlsx'));
+    // ExcelJS names the sheet in some messages; a TypeError with a path in its stack
+    const named = new Error('Worksheet name already exists: Plate Marko');
+    named.stack = `Error: Worksheet name already exists: Plate Marko\n    at Worksheet.set name (${path.join(__dirname, '..', 'node_modules', 'exceljs', 'lib', 'doc', 'worksheet.js')}:170:13)\n    at open (${file}:1:1)`;
+    client.error('main', reportableError(named, 'open xlsx'));
+    const te = new TypeError("Cannot read properties of undefined (reading 'anchors')");
+    client.error('main', reportableError(te, 'open xlsx'));
+    const events = client._queue().events.filter(e => e.kind === 'error');
+    assert.equal(events.length, 3);
+    for (const ev of events) {
+      const all = JSON.stringify(ev);
+      assert.ok(ev.message.startsWith('[open xlsx] '), ev.message);
+      assert.ok(ev.stack && /\n\s+at /.test(ev.stack), 'stack frames kept: ' + ev.stack);
+      for (const bad of ['Plate', 'Marko', tmp, os.homedir(), os.userInfo().username, '.xlsx']) assert.ok(!all.includes(bad), `"${bad}" in ${all}`);
+    }
+    assert.match(events[1].message, /^\[open xlsx\] Worksheet name already exists: \[text\]$/);
+    assert.ok(!events[1].stack.includes('at open ('), 'a frame that is not code is left out');
+    assert.match(events[1].stack, /node_modules\/exceljs\/lib\/doc\/worksheet\.js:170:13/);
+    assert.equal(events[2].name, 'TypeError');
+    assert.match(events[2].message, /reading 'anchors'/);
+    // not opted in: nothing is recorded; file-system errors are not reported at all
+    state = { asked: true, enabled: false, installId: null };
+    client.error('main', reportableError(new TypeError('x'), 'open xlsx'));
+    assert.equal(client._queue().events.filter(e => e.kind === 'error').length, 3);
+    assert.equal(isFileSystemError(Object.assign(new Error('denied'), { code: 'EACCES' })), true);
+  });
+
+  await test('report: main reports failed opens and saves and features left out, and tells the user what was left out', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+    const open = main.slice(main.indexOf('async function openPath'), main.indexOf('/** Bytes on disk'));
+    assert.match(open, /catch \(e\) \{\s*support\.fileEvent\(\{ action: 'open'[^\n]*\n\s*reportFileError\(e, `open \$\{formatOf\(file\)\}`\)/);
+    assert.match(open, /if \(book\.loadCause\) reportFileError\(book\.loadCause,/);
+    assert.match(open, /notePartialOpen\(doc, file\)/);
+    assert.match(open, /notePartialOpen\(reuse, file\)/);
+    assert.match(main, /support\.fileEvent\(\{ action: 'save'[^\n]*ok: false[^\n]*\n\s*reportFileError\(e, `save /);
+    assert.match(main, /function reportFileError\(e, context\) \{\s*if \(isFileSystemError\(e\)\) return;\s*try \{ support\.error\('main', reportableError\(e, context\)\);/);
+    const en = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', 'en.json'), 'utf8'));
+    const bs = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', 'bs.json'), 'utf8'));
+    const { FEATURES } = require('../src/core/xlsxread');
+    for (const k of [...FEATURES.map(f => f.key), 'formulas']) assert.ok(en['loadFeature.' + k] && bs['loadFeature.' + k], k);
+  });
+
   console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);
   fs.rmSync(tmp, { recursive: true, force: true });
 })();

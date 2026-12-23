@@ -16,6 +16,7 @@ const fillSeries = require('./fill');
 const autosum = require('./autosum');
 const sorting = require('./sort');
 const csv = require('./csv');
+const { readXlsx } = require('./xlsxread');
 const { tEn } = require('../i18n');
 
 /** Error whose message can be shown translated: main uses err.i18nKey / err.i18nVars. */
@@ -71,7 +72,8 @@ function addr(r, c) { return colName(c) + (r + 1); }
 function richToText(v) {
   if (v == null) return '';
   if (typeof v === 'string') return v;
-  if (v.richText) return v.richText.map(p => p.text).join('');
+  if (Array.isArray(v.richText)) return v.richText.map(p => (p && p.text != null ? String(p.text) : '')).join('');
+  if (typeof v === 'object' && !(v instanceof Date)) return typeof v.text === 'string' ? v.text : ''; // never "[object Object]"
   return String(v);
 }
 
@@ -177,21 +179,36 @@ function parseInput(input) {
 function normalizeSheet(ws) {
   const slaves = [];
   const masters = [];
+  const orphans = [];
   ws.eachRow({ includeEmpty: false }, row => {
     row.eachCell({ includeEmpty: false }, cell => {
       if (cell.type !== VT.Formula) return;
       const v = cell.value;
-      if (v.sharedFormula !== undefined) slaves.push(cell);
+      // <f t="shared" si="…"/> whose master is missing (or comes later in the file): ExcelJS keeps only the result
+      if (v.formula === undefined && v.sharedFormula === undefined) orphans.push(cell);
+      else if (v.sharedFormula !== undefined) slaves.push(cell);
       else if (v.shareType === 'shared') masters.push(cell);
     });
   });
-  // translate children first (they need the master's formula), then demote masters
-  const translated = slaves.map(cell => ({ cell, formula: cell.formula, result: cell.value.result }));
-  for (const t of translated) t.cell.value = { formula: t.formula, result: t.result };
+  // translate children first (they need the master's formula), then demote masters. A child whose master is
+  // missing or cannot be translated keeps its cached result as a plain value.
+  const formulaOf = cell => { try { return cell.formula; } catch (e) { return undefined; } };
+  const translated = slaves.map(cell => ({ cell, formula: formulaOf(cell), result: cell.value.result }));
+  for (const t of translated) {
+    t.cell.value = t.formula ? { formula: t.formula, result: t.result } : plainResult(t.result);
+  }
   for (const cell of masters) {
     const v = cell.value;
     cell.value = { formula: v.formula, result: v.result };
   }
+  for (const cell of orphans) cell.value = plainResult(cell.value.result);
+}
+
+// a formula's cached result as a cell value (rich text and dates as ExcelJS keeps them; nothing -> empty)
+function plainResult(res) {
+  if (res === undefined || res === null) return null;
+  if (typeof res === 'object' && !(res instanceof Date) && !res.error && !res.richText) return null;
+  return res;
 }
 
 function sheetToArray(ws) {
@@ -234,6 +251,7 @@ class Book {
     this._filterLegacy = new WeakMap();   // ws -> Set of rows a file arrived filtered with (criteria not readable)
     this._autoRows = new WeakMap();       // ws -> Set of rows whose height Tabele fitted (not set by hand)
     this.csvExport = null;                // {si} after "Save As CSV": Save keeps writing that CSV
+    this.loadWarnings = (info.dropped || []).slice(); // features left out while reading (xlsxread FEATURES keys, 'formulas')
     this._buildHF();
   }
 
@@ -244,14 +262,25 @@ class Book {
   static async open(file, { sheetBase = 'Sheet' } = {}) {
     const ext = path.extname(file).toLowerCase().slice(1);
     let wb;
+    let dropped = [];
+    let cause = null;
     if (ext === 'xls' || ext === 'csv' || ext === 'tsv') {
       wb = require('./importers').importWithSheetJS(file, ext, { sheetBase });
     } else {
-      wb = new ExcelJS.Workbook();
-      await wb.xlsx.readFile(file);
+      // robust against files ExcelJS alone cannot read (see xlsxread.js); `dropped` lists what was left out
+      const r = await readXlsx(fs.readFileSync(file));
+      wb = r.wb;
+      dropped = r.dropped;
+      cause = r.cause || null;
+      if (r.dropped.length) {
+        console.error('[tabele] workbook read with repairs:', JSON.stringify({ dropped: r.dropped, repaired: r.repaired }),
+          r.cause ? `${r.cause.name}: ${r.cause.message}` : '');
+      }
     }
     if (wb.worksheets.length === 0) wb.addWorksheet(sheetBase + '1');
-    return new Book(wb, { filePath: file, format: ext || 'xlsx' });
+    const book = new Book(wb, { filePath: file, format: ext || 'xlsx', dropped });
+    book.loadCause = cause; // the error that made the reader leave features out (for the error report)
+    return book;
   }
 
   /** New empty workbook. sheetBase is the localised default sheet name stem ("Sheet", "List"). */
@@ -269,7 +298,33 @@ class Book {
   _buildHF() {
     const data = {};
     for (const ws of this.sheets) data[ws.name] = sheetToArray(ws);
-    this.hf = HyperFormula.buildFromSheets(data, HF_CONFIG);
+    try {
+      this.hf = HyperFormula.buildFromSheets(data, HF_CONFIG);
+      return;
+    } catch (e) {
+      // HyperFormula refused the book (a formula nested deeper than its parser's stack, ...): the longest formulas,
+      // then all of them, take part with their saved results; they keep their formula in the file.
+      console.error('[tabele] calculation engine refused the workbook:', e && e.name, e && e.message);
+      this.loadWarnings.push('formulas');
+      this.hfError = e;
+    }
+    for (const limit of [1000, 0]) {
+      for (const ws of this.sheets) {
+        const arr = data[ws.name];
+        ws.eachRow({ includeEmpty: false }, (row, rn) => {
+          row.eachCell({ includeEmpty: false }, (cell, cn) => {
+            const v = cell.value;
+            if (!isFormulaValue(v) || String(v.formula || '').length < limit) return;
+            const r = normalizeResult(v.result);
+            arr[rn - 1][cn - 1] = r == null ? null : typeof r === 'object' ? "'" + r.error : typeof r === 'string' ? "'" + r : r;
+          });
+        });
+      }
+      try {
+        this.hf = HyperFormula.buildFromSheets(data, HF_CONFIG);
+        return;
+      } catch (e) { if (limit === 0) throw this.hfError; }
+    }
   }
 
   _hfId(ws) { return this.hf.getSheetId(ws.name); }
