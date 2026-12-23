@@ -20,6 +20,7 @@
 //   support.refresh()               after a language change
 //   opts.docFile(webContents)       optional: the path of the document shown in that window, for a page error that
 //                                   happens while the document loads (its structural fingerprint is attached)
+//   opts.docContext(wc, pageContext)  optional: structural context the main process holds for that window's document
 //   opts.allow                      optional: the app's own identifiers that may stay quoted in error messages
 //   support.fileFailure({…}) / support.report(proc, err, { source, context, window })   see below
 // The app's renderer windows talk to it through their own invoke bridge (channels support:*, see support-settings.js);
@@ -135,9 +136,24 @@ module.exports = function createSupport(opts) {
     try {
       if (!client.enabled()) return false;
       const snap = extra.window === null ? null : await snapshotOf(extra.window);
-      const context = { ...(snap && typeof snap === 'object' ? snap : {}), ...(extra.context || {}) };
+      let w = extra.window;
+      if (w === undefined) { try { w = BrowserWindow.getFocusedWindow(); } catch (e) { w = null; } }
+      const context = withDocContext(w && !w.isDestroyed() ? w.webContents : null, { ...(snap && typeof snap === 'object' ? snap : {}), ...(extra.context || {}) });
       return client.error(proc, err, { source: extra.source, context, file: extra.file });
     } catch (e) { return false; }
+  }
+
+  // opts.docContext(webContents, pageContext) -> extra structural context the main process knows about that window's
+  // document (Tabele: the workbook's shape). pageContext.cellRef = { sheet, row, col } may be read there (e.g. to say
+  // what kind of value the active cell holds) and never leaves the process.
+  function withDocContext(wc, context) {
+    const out = { ...(context || {}) };
+    const ref = out.cellRef;
+    delete out.cellRef;
+    if (wc && typeof opts.docContext === 'function') {
+      try { const extra = opts.docContext(wc, { ...out, cellRef: ref }); if (extra && typeof extra === 'object') Object.assign(out, extra); } catch (e) { out.docContextError = String(e && e.name || 'Error').slice(0, 40); }
+    }
+    return out;
   }
 
   // fileFailure({ action: 'open'|'save'|'import'|'export'|'print', format, error, stage, path?, bytes?, size?, window? }):
@@ -360,7 +376,7 @@ module.exports = function createSupport(opts) {
     if (!client.enabled() || !err || typeof err !== 'object') return false;
     const c = v => (typeof v === 'string' ? v.slice(0, 20000) : undefined);
     const source = ['uncaught', 'rejection', 'caught', 'test'].includes(err.source) ? err.source : undefined;
-    const context = err.context && typeof err.context === 'object' ? err.context : undefined;
+    const context = withDocContext(e.sender, err.context && typeof err.context === 'object' ? err.context : {});
     let file;
     if (context && context.loading === true && typeof opts.docFile === 'function') {
       try {

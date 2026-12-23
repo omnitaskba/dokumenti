@@ -698,9 +698,22 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     sup.client.optOut();
   });
 
+  await test('support-main: opts.docContext adds what main knows about the window (Tabele workbook); the page\'s cellRef never leaves', async () => {
+    const seen = [];
+    const h = loadSupportMain({ extraOpts: { docContext: (wc, page) => { seen.push(page.cellRef); return { book: { sheets: 2, activeCell: page.cellRef ? 'formula' : null, functions: ['SUM', 'VLOOKUP'] } }; } } });
+    h.support.client.optIn();
+    await h.handlers['support:error']({ sender: {} }, { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f (app.js:1:2)', source: 'caught', context: { cellRef: { sheet: 0, row: 41, col: 3 }, grid: { selection: 'range' } } });
+    const ev = h.support.client.batches()[0].body.events.find(e => e.kind === 'error');
+    assert.deepStrictEqual(seen, [{ sheet: 0, row: 41, col: 3 }]);
+    assert.deepStrictEqual(ev.context.book, { sheets: 2, activeCell: 'formula', functions: ['SUM', 'VLOOKUP'] });
+    assert.strictEqual(ev.context.cellRef, undefined);
+    assert.strictEqual(ev.source, 'caught');
+    h.support.client.optOut();
+  });
+
   // ------------------------------------------------------------------ window placement (support-main.js, fake Electron)
   // Loaded the way the apps load it (generated/: next to the updater's update-core.js, which holds placeWindow).
-  function loadSupportMain({ withPlacement = true } = {}) {
+  function loadSupportMain({ withPlacement = true, extraOpts = {} } = {}) {
     const dir = fs.mkdtempSync(path.join(tmpRoot, 'gen-'));
     for (const f of ['support-main.js', 'support-server.js', 'feedback-core.js', 'diagnostics-core.js', 'file-fingerprint.js', 'support-strings.json']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
     if (withPlacement) fs.copyFileSync(path.join(__dirname, '..', 'update', 'update-core.js'), path.join(dir, 'update-core.js'));
@@ -747,7 +760,7 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     let support;
     try {
       support = require(path.join(dir, 'support-main.js'))({ app: 'tekst', pkg: { productName: 'Tekst' }, testMode: true, env: { DOKUMENTI_SERVER: '' },
-        settings: { get: () => diagState, set: v => { diagState = v; } } });
+        settings: { get: () => diagState, set: v => { diagState = v; } }, ...extraOpts });
     } finally {
       Module._load = origLoad;
       // the module hooks process errors for diagnostics; not in this test process

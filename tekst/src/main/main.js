@@ -642,7 +642,10 @@ async function printDocument(doc, bytes, kind, target) {
       return { ok: true, pages: report.pages, bytes: pdf.length, file: target };
     }
     const ok = await new Promise(resolve => win.webContents.print({ silent: false, printBackground: true }, (success, reason) => {
-      if (!success && reason && reason !== 'cancelled') console.error('[tekst] print failed:', reason);
+      if (!success && reason && reason !== 'cancelled') {
+        console.error('[tekst] print failed:', reason);
+        support.fileFailure({ action: 'print', format: 'docx', error: new Error('print failed: ' + String(reason).replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 40)), stage: 'print', window: doc.win });
+      }
       resolve(success);
     }));
     return { ok, pages: report.pages };
@@ -669,6 +672,8 @@ async function exportOrPrint(doc, bytes, kind) {
     return result;
   } catch (e) {
     console.error('[tekst] ' + kind + ' failed:', e.message);
+    // opt-in diagnostics: message + stack, the print/export stage, the page's context (nothing while off)
+    support.fileFailure({ action: kind === 'pdf' ? 'export' : 'print', format: kind === 'pdf' ? 'pdf' : 'docx', error: e, stage: kind === 'pdf' ? 'export.pdf' : 'print', size: bytes ? bytes.byteLength || bytes.length : undefined, window: doc.win });
     if (!SMOKE) await dialog.showMessageBox(doc.win, { type: 'error', message: t(kind === 'pdf' ? 'dialog.pdfFailed' : 'dialog.printFailed'), detail: e.message });
     doc.lastPrint = { ok: false, error: e.message };
     return doc.lastPrint;
