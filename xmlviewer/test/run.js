@@ -487,6 +487,23 @@ const throwsXml = (src, reason, line, column) => {
     assert.ok(require('../src/main/generated/feedback-core').APPS.includes('xmlviewer') && require('../src/main/generated/update-core').APPS.includes('xmlviewer'));
   });
 
+  await test('offered report: a failed read carries the offer in its box; a not-well-formed file is described without one name; leak test', () => {
+    const main = read('src/main/main.js');
+    assert.match(main, /if \(smokeDialog\) smokeDialog\(box\); else if \(!TEST_MODE\) await support\.failureBox\(null, box\);/);
+    const app = read('src/renderer/src/app.js');
+    assert.match(app, /support\.setReportContext\(\(\) => \{/);
+    const rc = require('../src/main/generated/report-core');
+    const fx = require('../../dokumenti-ui/support/report-fixtures');
+    const broken = fx.markerXml().replace(/<\/Imenik>\s*$/, '<IvanHorvat a="Plata">');
+    const sk = rc.fileSkeleton(Buffer.from(broken), { format: 'xml' });
+    assert.strictEqual(sk.kind, 'xml');
+    assert.ok(sk.shape.elements === '6-20' && sk.shape.unclosed === '2-5' && sk.shape.maxDepth === 3, JSON.stringify(sk.shape));
+    assert.deepStrictEqual(rc.deepClean(sk), sk, 'every key survives the sanitiser (histograms are lists)');
+    assert.deepStrictEqual(fx.leaks(sk), []);
+    assert.ok(!/Imenik|Horvat|Adresa|email/i.test(JSON.stringify(sk)), 'no names at all');
+    assert.ok(require('../scripts/sync-ui').MAIN_FILES.includes('support/report-core.js'));
+  });
+
   await test('Windows installer: .xml "Open with" only (never the default), the shared wait block identical to Skripta\'s, the installer check knows the app', () => {
     const nsh = read('scripts/installer-win.nsh');
     const skripta = fs.readFileSync(path.join(root, '..', 'skripta', 'scripts', 'installer-win.nsh'), 'utf8');

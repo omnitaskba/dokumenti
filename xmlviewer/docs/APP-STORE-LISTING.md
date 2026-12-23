@@ -36,6 +36,8 @@ captured at 2x on Retina, does). `1-tree`, `2-search` and `3-large` are uploaded
 
 ## App Privacy (set in the App Store Connect web page; there is no API for it)
 
+Updated 23 December 2026 (offer to send a detailed error report): no change to the answers below (the same data types, purposes, not linked, no tracking); only the descriptions grew. With diagnostics off, a sent error report carries no install ID.
+
 Data is collected only if the user opts in (diagnostics) or chooses to send a report; none of it is linked to the
 user's identity or used for tracking.
 
@@ -43,11 +45,11 @@ user's identity or used for tracking.
 
 | Data type | What exactly | Purposes | Linked to the user | Tracking |
 | --- | --- | --- | --- | --- |
-| Diagnostics → Crash Data | error kind, message and stack trace, folder paths, file names, web and e-mail addresses, long numbers and quoted text removed; with an error, structural facts about the document and a failed file (counts of element types, format, size bucket, the program and version that created the file; never content, names or values) (opt-in diagnostics) | Analytics, App Functionality | No | No |
-| Diagnostics → Other Diagnostic Data | app name, version and build, OS and version, processor type, app language, install channel, Electron/Chromium version, system language, window count, uptime and memory buckets (opt-in diagnostics; the OS, app version and language also go with a problem report) | Analytics, App Functionality | No | No |
+| Diagnostics → Crash Data | error kind, message and stack trace, folder paths, file names, web and e-mail addresses, long numbers and quoted text removed; with an error, structural facts about the document and a failed file (counts of element types, format, size bucket, the program and version that created the file; never content, names or values) (opt-in diagnostics); and, only when the user presses Send report on the offer the app shows after something went wrong (diagnostics on or off), a detailed report of that one error: the same, with the last ~150 action names, the app's recent error and warning log lines (scrubbed the same way), the structure around the cursor or of a failed file (element, part and node type names from the published file formats, counts and text lengths; never text, values or names the user wrote) | Analytics, App Functionality | No | No |
+| Diagnostics → Other Diagnostic Data | app name, version and build, OS and version, processor type, app language, install channel, Electron/Chromium version, system language, window count, uptime and memory buckets (opt-in diagnostics; the OS, app version and language also go with a problem report); in a detailed error report the user chose to send, also graphics feature status, display count and scale factors and the app's settings as on/off values and choices (never recent files or paths) | Analytics, App Functionality | No | No |
 | Usage Data → Product Interaction | that the app started that day, counters per command, file opens by format, success, error category and size bucket; with an error, the names of the last ~30 actions before it (commands, non-text keys such as Backspace, dialogs; never typed text) (opt-in diagnostics) | Analytics | No | No |
-| Identifiers → Device ID | the random install ID the app makes itself (resettable, not a hardware or advertising ID; opt-in diagnostics) | Analytics | No | No |
-| User Content → Customer Support | title and description of a "Report a problem" message, only when the user sends one; it becomes a public GitHub issue | App Functionality | No | No |
+| Identifiers → Device ID | the random install ID the app makes itself (resettable, not a hardware or advertising ID; opt-in diagnostics) (a detailed error report the user sends carries it only while diagnostics are on) | Analytics | No | No |
+| User Content → Customer Support | title and description of a "Report a problem" message, only when the user sends one; it becomes a public GitHub issue. Also the optional “What were you doing?” note of a detailed error report, only when the user writes one and presses Send report (file names, paths, e-mail and web addresses and long numbers removed; kept on our server for 90 days, never published) | App Functionality | No | No |
 
 Not collected: contact info, location, contacts, files' contents, browsing or search history, purchases, financial,
 health, sensitive info, user ID, advertising data. No third-party SDKs.

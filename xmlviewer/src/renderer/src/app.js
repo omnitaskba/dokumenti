@@ -67,6 +67,24 @@ if (support && support.setContext) support.setContext(() => {
   }
   return { loading: !ready, xml: x };
 });
+// The OFFERED report only (sent when the user presses Send report after an error): the tree's shape without a single
+// name: nodes per depth, children per element and attributes per element as histograms, the selected node's depth.
+if (support && support.setReportContext) support.setReportContext(() => {
+  if (!m) return { xml: { ready, model: false } };
+  const perDepth = {}, children = {}, attrs = {};
+  const bump = (o, k) => { o[k] = (o[k] || 0) + 1; };
+  const kids = new Map();
+  const n = Math.min(m.count, 2000000);
+  for (let i = 0; i < n; i++) {
+    bump(perDepth, m.depth[i] > 30 ? '31+' : String(m.depth[i]));
+    if (m.parent && m.parent[i] >= 0) kids.set(m.parent[i], (kids.get(m.parent[i]) || 0) + 1);
+    if (m.kind[i] === 1 && m.attrStart) bump(attrs, bucket(m.attrStart[i + 1] - m.attrStart[i]));
+  }
+  for (const c of kids.values()) bump(children, bucket(c));
+  // histograms as 'bucket:count' lists (object keys must be plain names on the way to the server)
+  const list = h => Object.entries(h).map(([k, c]) => `${k}:${c}`);
+  return { xml: { ready, nodes: bucket(m.count), perDepth: list(perDepth), children: list(children), attributes: list(attrs), selectedDepth: selected >= 0 ? m.depth[selected] : null } };
+});
 const find = { term: '', result: null, expanded: null, index: -1, searchIndex: null, timer: null };
 const filtering = () => !!find.result;
 

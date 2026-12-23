@@ -190,12 +190,12 @@ async function openPath(file, { smokeDialog = null, bookmark = null } = {}) {
       : openFile.readXml(file);
     support.fileEvent({ action: 'open', format: file, ok: true, size: bytes.length });
   } catch (e) {
-    support.fileEvent({ action: 'open', format: file, ok: false, error: e, size: 0, path: file, stage: 'read' });
+    support.fileEvent({ action: 'open', format: file, ok: false, error: e, size: 0, path: file, stage: 'read', box: !TEST_MODE });
     console.error('[xmlviewer] open failed:', e.message); // the raw error (with its path) only here
     const forgotten = forgetRecent(file);
     const detail = openFile.openErrorDetail(e, t) + (forgotten ? '\n\n' + t('dialog.openError.removedFromRecent') : '');
     const box = { type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail };
-    if (smokeDialog) smokeDialog(box); else if (!TEST_MODE) await dialog.showMessageBox(box);
+    if (smokeDialog) smokeDialog(box); else if (!TEST_MODE) await support.failureBox(null, box);
     return null;
   }
   noteRecent(file, bookmark);
