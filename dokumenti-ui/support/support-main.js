@@ -335,8 +335,17 @@ module.exports = function createSupport(opts) {
     const url = feedback.fallbackUrl({ ...payloadOf(sanitizeForm(form)), appName: name });
     return { ok: openExternal(url), url };
   }));
+  // the app's pages start or stop sending breadcrumbs at once (they otherwise ask again when their window is focused)
+  function tellPages() {
+    const on = client.enabled();
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (w.isDestroyed() || Object.values(windows).includes(w)) continue;
+      try { w.webContents.executeJavaScript(`window.DokumentiSupport && window.DokumentiSupport._diagOn && window.DokumentiSupport._diagOn(${on})`, false).catch(() => {}); } catch (e) { /* ignore */ }
+    }
+  }
   ipcMain.handle('support:consent', guard((e, yes) => {
     if (yes) { client.optIn(); startTimer(); } else client.optOut();
+    tellPages();
     const w = BrowserWindow.fromWebContents(e.sender);
     if (w) w.close();
     return client.state();
@@ -372,6 +381,7 @@ module.exports = function createSupport(opts) {
   ipcMain.handle('support:diag:get', () => diagInfo());
   ipcMain.handle('support:diag:set', (_e, on) => {
     if (on) { client.optIn(); startTimer(); } else { client.optOut(); stopTimer(); }
+    tellPages();
     return diagInfo();
   });
   ipcMain.handle('support:diag:delete', async () => ({ ...diagInfo(), result: await client.deleteData() }));
@@ -503,6 +513,7 @@ module.exports = function createSupport(opts) {
     report,
     crumb: name => client.crumb(name),
     testErrors,
+    tellPages,
     client, windows, opened, details, openExternal,
   };
 };

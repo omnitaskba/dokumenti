@@ -161,7 +161,7 @@ function privacyBody(lang, days) {
 <article class="card prose">
 <h1>Privatnost</h1>
 <p class="lead">Aplikacije Dokumenti rade bez interneta. Osim provjere novih verzija u primjercima preuzetim s ove stranice ili s GitHuba, koju možete isključiti, ništa ne šalju dok to sami ne dozvolite.</p>
-<p class="muted">Posljednja izmjena: 21. 12. 2026.</p>
+<p class="muted">Posljednja izmjena: 23. 12. 2026.</p>
 
 <h2>Dijagnostika je isključena dok ne kažete „da“</h2>
 <p>Aplikacija vas pita želite li slati anonimnu dijagnostiku. Dok ne pristanete, ne šalje se ništa. Ako pristanete, aplikacija povremeno šalje sljedeće:</p>
@@ -169,14 +169,15 @@ function privacyBody(lang, days) {
   <li><strong>Nasumični ID instalacije</strong> koji aplikacija sama napravi. Nije povezan s vama, s vašim računarom ni s nalogom, i možete ga ponovo postaviti.</li>
   <li><strong>Podatke o aplikaciji i sistemu:</strong> naziv aplikacije, verziju i build, operativni sistem i njegovu verziju (npr. „macOS 15.1“), vrstu procesora (arm64 ili x64) i jezik aplikacije.</li>
   <li><strong>Pokretanje:</strong> da je aplikacija pokrenuta tog dana. Tako brojimo koliko se instalacija koristi dnevno.</li>
-  <li><strong>Greške:</strong> vrstu greške, poruku greške i mjesto u programu gdje je nastala (stack trace). Aplikacija prije slanja uklanja putanje do foldera i nazive datoteka; server dodatno briše korisnička imena iz putanja i e-mail adrese.</li>
+  <li><strong>Greške:</strong> vrstu greške, poruku greške i mjesto u programu gdje je nastala (stack trace). Aplikacija prije slanja iz poruke uklanja putanje do foldera, nazive datoteka, web adrese, e-mail adrese, duge brojeve i sav tekst pod navodnicima; server dodatno briše korisnička imena iz putanja i e-mail adrese.</li>
+  <li><strong>Uz grešku, ono što joj je prethodilo:</strong> posljednje radnje koje ste uradili u aplikaciji (do 30, po nazivu, npr. „umetni sliku“ ili tipka Backspace, i koliko je to bilo prije greške; nikad ono što ste upisali) i tehničke podatke o strukturi dokumenta u tom trenutku (npr. koliko ima pasusa, tabela ili listova, u kakvom se dijelu dokumenta nalazio kursor, format i okvirnu veličinu dokumenta te, ako se datoteka nije mogla otvoriti ili spremiti, kojim programom i kojom verzijom je napravljena i koje vrste dijelova sadrži). Nikad njegov tekst, brojeve, imena ni naziv datoteke. Uz to: odakle je aplikacija instalirana (s ove stranice ili s GitHuba, iz Mac App Storea ili iz Microsoft Storea), verziju Electrona i Chromiuma, jezik sistema, koliko je prozora otvoreno, koliko dugo aplikacija radi i okvirno koliko memorije ima računar i koliko je slobodno.</li>
   <li><strong>Korištenje funkcija:</strong> brojače po naredbi, npr. „umetni red: 12“. Ne i šta ste upisali.</li>
   <li><strong>Otvaranje i spremanje datoteka:</strong> format (npr. xlsx), da li je uspjelo, kratku oznaku vrste greške i okvirnu veličinu (manje od 1 MB, 1–10 MB, više od 10 MB).</li>
 </ul>
 <p><strong>Nikad se ne prikuplja:</strong> sadržaj dokumenata, nazivi datoteka i foldera, vaše ime, e-mail adresa, podaci o nalogu, hardverski ili reklamni identifikatori uređaja (nasumični ID instalacije iznad je ono što prodavnice aplikacija nazivaju ID-om uređaja) niti vaša IP adresa. Server vidi IP adresu kao dio svake internet veze, ali je ne sprema: koristi je samo u memoriji, u izmiješanom obliku, da ograniči zloupotrebu, i zaboravlja je nakon ponovnog pokretanja.</p>
 
 <h2>Koliko dugo čuvamo podatke</h2>
-<p>Podaci vezani uz ID instalacije čuvaju se ${days} dana. Nakon toga se spajaju u dnevne zbirne brojke bez ikakvog ID-a (npr. „120 instalacija na dan 3. 5.“) i brišu. Iz zbirnih brojki se ne može saznati ništa o pojedinoj instalaciji.</p>
+<p>Podaci vezani uz ID instalacije čuvaju se ${days} dana. Od izvještaja o greškama server za svaku vrstu greške zadržava samo 5 najnovijih. Nakon toga se spajaju u dnevne zbirne brojke bez ikakvog ID-a (npr. „120 instalacija na dan 3. 5.“) i brišu. Iz zbirnih brojki se ne može saznati ništa o pojedinoj instalaciji.</p>
 
 <h2>Kako isključiti i obrisati podatke</h2>
 <p>Dijagnostiku možete isključiti u postavkama aplikacije, kad god želite. Tamo je i dugme za brisanje vaših dijagnostičkih podataka: ono briše sve što je na serveru spremljeno uz vaš ID instalacije. Ostaju samo zbirne brojke koje ne sadrže nijedan ID.</p>
@@ -213,7 +214,7 @@ function privacyBody(lang, days) {
 <article class="card prose">
 <h1>Privacy</h1>
 <p class="lead">The Dokumenti apps work without an internet connection. Apart from a check for new versions in copies downloaded from this website or from GitHub, which you can turn off, they send nothing unless you allow it.</p>
-<p class="muted">Last updated: 21 December 2026.</p>
+<p class="muted">Last updated: 23 December 2026.</p>
 
 <h2>Diagnostics are off unless you say yes</h2>
 <p>The app asks whether you want to send anonymous diagnostics. Until you agree, nothing is sent. If you agree, the app sends the following from time to time:</p>
@@ -221,14 +222,15 @@ function privacyBody(lang, days) {
   <li><strong>A random install ID</strong> that the app makes up itself. It is not linked to you, your computer or any account, and you can reset it.</li>
   <li><strong>App and system details:</strong> app name, version and build, operating system and its version (for example “macOS 15.1”), processor type (arm64 or x64) and the app’s language.</li>
   <li><strong>Starts:</strong> that the app was started on a given day. This is how we count how many installs are in use each day.</li>
-  <li><strong>Errors:</strong> the kind of error, the error message and where in the program it happened (the stack trace). The app removes folder paths and file names before sending; the server also removes user names from paths and e-mail addresses.</li>
+  <li><strong>Errors:</strong> the kind of error, the error message and where in the program it happened (the stack trace). Before sending, the app removes folder paths, file names, web addresses, e-mail addresses, long numbers and any quoted text from the message; the server also removes user names from paths and e-mail addresses.</li>
+  <li><strong>With an error, what led to it:</strong> the last actions you took in the app (up to 30, by name, such as “insert image” or the Backspace key, and how long before the error; never what you typed), and technical facts about the document’s structure at that moment (such as how many paragraphs, tables or sheets it has, what kind of part of the document the cursor was in, the document’s format and rough size and, if a file could not be opened or saved, which program and version created it and what kinds of parts it contains). Never its text, numbers, names or file name. Also: where the app was installed from (this website or GitHub, the Mac App Store or the Microsoft Store), the Electron and Chromium versions, the system language, how many windows are open, how long the app has been running and roughly how much memory the computer has and how much is free.</li>
   <li><strong>Feature use:</strong> counters per command, for example “insert row: 12”. Not what you typed.</li>
   <li><strong>Opening and saving files:</strong> the format (for example xlsx), whether it worked, a short error category and a rough size (under 1 MB, 1–10 MB, over 10 MB).</li>
 </ul>
 <p><strong>Never collected:</strong> document contents, file or folder names, your name, e-mail address, account details, hardware or advertising identifiers of your device (the random install ID above is what app stores call a device ID) or your IP address. The server sees an IP address as part of any internet connection but does not store it: it uses a scrambled form only in memory to limit abuse, and forgets it when it restarts.</p>
 
 <h2>How long we keep it</h2>
-<p>Data tied to an install ID is kept for ${days} days. After that it is merged into daily totals without any ID (for example “120 installs on 3 May”) and deleted. The totals say nothing about any single install.</p>
+<p>Data tied to an install ID is kept for ${days} days. Of the error reports, the server keeps only the 5 latest for each kind of error. After that it is merged into daily totals without any ID (for example “120 installs on 3 May”) and deleted. The totals say nothing about any single install.</p>
 
 <h2>How to turn it off and delete your data</h2>
 <p>You can turn diagnostics off in the app’s settings at any time. The same place has a button to delete your diagnostics data: it deletes everything the server stored with your install ID. Only the totals that contain no ID remain.</p>

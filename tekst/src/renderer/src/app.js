@@ -43,6 +43,7 @@ const view = {
 // Diagnostics (opt-in, sent only with an error report): the document's structure at that moment: node type names
 // around the selection, where it is (body, header, footer, table cell, text box), node and mark type counts, pages.
 // Never text, attributes, names or the file name (only its extension).
+let docBytes = 0;
 const SIZE_LABEL = n => (n < 10240 ? '0-10KB' : n < 102400 ? '10-100KB' : n < 1048576 ? '100KB-1MB' : n < 10485760 ? '1-10MB' : n < 104857600 ? '10-100MB' : '100MB+');
 if (support && support.setContext) support.setContext(() => {
   const editor = superdoc && superdoc.activeEditor;
@@ -59,7 +60,7 @@ if (support && support.setContext) support.setContext(() => {
   return {
     loading: !ready, // main attaches the file's structural fingerprint to an error while the document loads
     doc: { state: info && info.fileName ? 'opened' : 'new', dirty, format: ext ? ext.toLowerCase() : 'none',
-      sizeBucket: info && info.bytes ? SIZE_LABEL(info.bytes.byteLength || info.bytes.length || 0) : null },
+      sizeBucket: docBytes ? SIZE_LABEL(docBytes) : null },
     editor: { ...shape, where, ready, pages: counts.pages, page: counts.page, group: view.group, mode: view.mode, commentsPanel: view.commentsPanel,
       spelling: view.spelling, zoom: view.zoom, exporting: exporting > 0 },
   };
@@ -1846,6 +1847,7 @@ async function printReady() {
 
 async function init() {
   info = await api.invoke('doc:init');
+  docBytes = info && info.bytes ? (info.bytes.byteLength || info.bytes.length || 0) : 0; // for diagnostics: a size bucket only
   i18n.setLanguage(info.language);
   if (info.printView) { await initPrintView(); return; }
   view.spelling = info.spelling !== false;

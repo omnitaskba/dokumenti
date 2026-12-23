@@ -57,7 +57,7 @@
   let provider = null;
   function setContext(fn) { provider = typeof fn === 'function' ? fn : null; }
   function snapshot() {
-    const out = { page: { visible: document.visibilityState === 'visible', focused: document.hasFocus(), zoom: Math.round((window.devicePixelRatio || 1) * 100) / 100,
+    const out = { page: { visible: document.visibilityState === 'visible', focused: document.hasFocus(), pixelRatio: Math.round((window.devicePixelRatio || 1) * 100) / 100,
       width: Math.round(window.innerWidth / 100) * 100, height: Math.round(window.innerHeight / 100) * 100 } };
     if (!provider) return out;
     try { const c = provider(); if (c && typeof c === 'object') Object.assign(out, c); } catch (e) { out.contextError = String(e && e.name || 'Error').slice(0, 40); }
@@ -244,5 +244,6 @@
     return { refresh, element: el, state: () => d };
   }
 
-  window.DokumentiSupport = { forwardErrors, caught, track, mountDiagnostics, setContext, snapshot, crumb, keyName, pmShape };
+  window.DokumentiSupport = { forwardErrors, caught, track, mountDiagnostics, setContext, snapshot, crumb, keyName, pmShape,
+    _diagOn: on => { if (crumbsStarted) crumbsOn = on === true; return crumbsOn; } }; // main tells every window on opt-in / opt-out
 })();

@@ -151,6 +151,51 @@ module.exports = async function supportSmoke(support, { viaMenu, setLanguage, sh
     const check = batch && stubServer.checkDiagnostics(batch.body);
     if (!fl.sent || !check || check.field || check.dropped) fails.push('diagnostics flush ' + JSON.stringify({ fl, check }));
     notes.push(`diagnostics on (installId v4), flushed ${batch ? batch.body.events.map(e => e.kind).join('+') : 'nothing'} -> stub ${JSON.stringify(check)}`);
+    // ---------------------------------------------------------------- reproduction data end to end: a real page error
+    // and a main-process error (support.testErrors) reach the stub with breadcrumbs, context and scrubbed fields
+    if (parent && !parent.isDestroyed()) {
+      support.tellPages();
+      await sleep(150);
+      for (const keyCode of ['Left', 'Left', 'Right']) { // keys that do not change the document, to the page only
+        parent.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+        parent.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+      }
+      await sleep(200);
+      support.track('smoke.before-error');
+      const before3 = stub.requests.length;
+      await support.testErrors(parent);
+      await sleep(500);
+      await support.client.flush({ timeoutMs: 5000 });
+      const sent = stub.requests.slice(before3).filter(r => r.path === '/api/diagnostics').flatMap(r => r.body.events).filter(e => e.kind === 'error' && e.source === 'test');
+      const page = sent.find(e => e.process === 'renderer'), mainErr = sent.find(e => e.process === 'main');
+      const raw = JSON.stringify(sent);
+      // DOKUMENTI_DIAG_DUMP=<file>: the error events exactly as the stub received them (to inspect a real payload)
+      if (process.env.DOKUMENTI_DIAG_DUMP) { try { require('fs').writeFileSync(process.env.DOKUMENTI_DIAG_DUMP, JSON.stringify(sent, null, 2)); } catch (e) { /* ignore */ } }
+      if (!page || !mainErr) fails.push('test errors not sent ' + raw.slice(0, 300));
+      else {
+        for (const e of sent) { const p = stubServer.errorExtrasProblem(e); if (p) fails.push('test error extras: ' + p); }
+        if (!(page.crumbs || []).some(c => c.a === 'key.left' && c.n === 2)) fails.push('no key breadcrumbs ' + JSON.stringify(page.crumbs));
+        if (!(page.crumbs || []).some(c => c.a === 'smoke.before-error')) fails.push('no usage breadcrumb');
+        if (!page.context || !page.context.app || !page.context.page) fails.push('page context ' + JSON.stringify(page.context));
+        if (!mainErr.context || !mainErr.context.app || !mainErr.context.app.electron) fails.push('main context ' + JSON.stringify(mainErr.context));
+        if (/Ivan Horvat|\/Users\/ivan|ivan@example|Budget\.xlsx|Plan 2026/i.test(raw)) fails.push('not scrubbed: ' + raw.slice(0, 400));
+        const appKeys = Object.keys(page.context).filter(k => !['app', 'page', 'loading'].includes(k));
+        console.log(`[support-smoke] test errors: page ${page.crumbs.length} breadcrumbs, context ${Object.keys(page.context).join('+')}; main ${Object.keys(mainErr.context).join('+')}`);
+        notes.push(`test errors: page "${page.message}" with ${page.crumbs.length} breadcrumbs and context ${appKeys.join('+') || '(page only)'}; main "${mainErr.message}"`);
+      }
+      // diagnostics off: the same errors send nothing
+      support.client.optOut();
+      support.tellPages();
+      await sleep(150);
+      const before4 = stub.requests.length;
+      await support.testErrors(parent);
+      await sleep(500);
+      await support.client.flush({ timeoutMs: 3000 });
+      if (stub.requests.slice(before4).some(r => r.path === '/api/diagnostics')) fails.push('sent while diagnostics are off');
+      else notes.push('diagnostics off: test errors sent nothing');
+      support.client.optIn();
+      support.tellPages();
+    }
     support.track('smoke.pending'); // something for the Settings section to show
   } catch (e) {
     fails.push('exception ' + (e && e.stack || e));

@@ -65,9 +65,9 @@ user's identity or used for tracking. Same answers as XML Prikaz: the diagnostic
 
 | Data type | What exactly | Purposes | Linked to the user | Tracking |
 | --- | --- | --- | --- | --- |
-| Diagnostics → Crash Data | error kind, message and stack trace, folder paths and file names removed (opt-in diagnostics) | Analytics, App Functionality | No | No |
-| Diagnostics → Other Diagnostic Data | app name, version and build, OS and version, processor type, app language (opt-in diagnostics; the OS, app version and language also go with a problem report) | Analytics, App Functionality | No | No |
-| Usage Data → Product Interaction | that the app started that day, counters per command, file opens and saves by format, success, error category and size bucket (opt-in diagnostics) | Analytics | No | No |
+| Diagnostics → Crash Data | error kind, message and stack trace, folder paths, file names, web and e-mail addresses, long numbers and quoted text removed; with an error, structural facts about the document and a failed file (counts of element types, format, size bucket, the program and version that created the file; never content, names or values) (opt-in diagnostics) | Analytics, App Functionality | No | No |
+| Diagnostics → Other Diagnostic Data | app name, version and build, OS and version, processor type, app language, install channel, Electron/Chromium version, system language, window count, uptime and memory buckets (opt-in diagnostics; the OS, app version and language also go with a problem report) | Analytics, App Functionality | No | No |
+| Usage Data → Product Interaction | that the app started that day, counters per command, file opens and saves by format, success, error category and size bucket; with an error, the names of the last ~30 actions before it (commands, non-text keys such as Backspace, dialogs; never typed text) (opt-in diagnostics) | Analytics | No | No |
 | Identifiers → Device ID | the random install ID the app makes itself (resettable, not a hardware or advertising ID; opt-in diagnostics) | Analytics | No | No |
 | User Content → Customer Support | title and description of a "Report a problem" message, only when the user sends one; it becomes a public GitHub issue | App Functionality | No | No |
 
