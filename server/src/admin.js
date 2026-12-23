@@ -385,6 +385,13 @@ export function serveErrorDetail(ctx, req, res, fp, session) {
   const versions = ctx.db.prepare('SELECT app_version, count, last_seen FROM error_versions WHERE fingerprint = ? ORDER BY last_seen DESC').all(fp);
   const days = lastDays(ctx.now(), 90);
   const daily = new Map(ctx.db.prepare('SELECT day, count FROM error_daily WHERE fingerprint = ? AND day >= ?').all(fp, days[0]).map((r) => [r.day, r.count]));
+  const samples = ctx.db.prepare('SELECT * FROM error_samples WHERE fingerprint = ? ORDER BY at DESC, id DESC').all(fp);
+  const pretty = (label, json) => {
+    if (json === null) return '';
+    let text = json;
+    try { text = JSON.stringify(JSON.parse(json), null, 2); } catch { /* show as stored */ }
+    return html`<h3>${label}</h3><pre class="stack">${text}</pre>`;
+  };
   const body = html`
 <p><a href="/admin">← Dashboard</a></p>
 <section class="card">
@@ -394,6 +401,12 @@ export function serveErrorDetail(ctx, req, res, fp, session) {
   ${lineChart(days, [{ name: g.name, color: ACCENTS[g.app] || '#4a566b', values: daily }], { label: 'Occurrences per day', height: 160 })}
   <h2>Sample</h2>
   ${g.sample_message !== null ? html`<p class="msg">${g.sample_message}</p><pre class="stack">${g.sample_stack || '(no stack)'}</pre><p class="muted">Sample from ${g.sample_at.slice(0, 10)}.</p>` : html`<p class="muted">The sample was deleted (retention or a delete request). The next occurrence becomes the new sample.</p>`}
+  <h2>Latest samples</h2>
+  ${samples.length ? samples.map((x) => html`<div class="sample">
+    <p class="muted">${x.at.slice(0, 19).replace('T', ' ')} · ${x.app_version} · ${x.os} ${x.arch} · ${x.process}${x.source ? html` · source <code>${x.source}</code>` : ''}</p>
+    <p class="msg">${x.message}</p><pre class="stack">${x.stack || '(no stack)'}</pre>
+    ${pretty('Breadcrumbs', x.crumbs)}${pretty('Context', x.context)}${pretty('File', x.file)}
+  </div>`) : html`<p class="muted">No stored samples (retention or delete requests remove them).</p>`}
   <h2>Grouped by</h2>
   <pre class="stack">${g.frames || '(no frames: grouped by message shape)'}</pre>
   <h2>Versions</h2>

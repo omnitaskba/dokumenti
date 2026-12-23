@@ -135,7 +135,8 @@ test('dashboard and error detail escape attacker-controlled strings', async () =
     const evil = '<script>alert(1)</script><img src=x onerror=alert(2)>"\'';
     await s.post('/api/diagnostics', batch({ installId: uuid(), os: `macOS ${evil}` }, [
       { kind: 'start', t: '2026-12-01T10:00:00Z' },
-      { kind: 'error', t: '2026-12-01T10:00:00Z', process: 'renderer', name: `X${evil}`, message: evil, stack: `Error\n    at ${evil} (a.js:1:1)` },
+      { kind: 'error', t: '2026-12-01T10:00:00Z', process: 'renderer', name: `X${evil}`, message: evil, stack: `Error\n    at ${evil} (a.js:1:1)`,
+        source: 'uncaught', crumbs: [{ a: 'key.backspace', ms: 840, n: 3 }], context: { sheet: { rows: 12 } }, file: { action: 'open', format: 'xlsx', stage: 'parse.worksheet' } },
       { kind: 'usage', t: '2026-12-01T10:00:00Z', counts: { 'cell.bold': 2 } },
       { kind: 'file', t: '2026-12-01T10:00:00Z', action: 'open', format: 'xlsx', ok: false, errorClass: 'Bad' },
     ]));
@@ -148,6 +149,11 @@ test('dashboard and error detail escape attacker-controlled strings', async () =
     const detail = await (await s.req(`/admin/errors/${fp}`, { headers: { cookie: sc } })).text();
     assert.ok(!detail.includes('<script>') && !detail.includes('<img'));
     assert.ok(detail.includes('&lt;img src=x onerror=alert(2)&gt;&quot;&#39;'));
+    assert.match(detail, /Latest samples/);
+    assert.match(detail, /<code>uncaught<\/code>/);
+    assert.ok(detail.includes('&quot;a&quot;: &quot;key.backspace&quot;'), 'crumbs pretty-printed and escaped');
+    assert.ok(detail.includes('&quot;rows&quot;: 12'));
+    assert.ok(detail.includes('&quot;stage&quot;: &quot;parse.worksheet&quot;'));
     assert.equal((await s.req('/admin/errors/nothex', { headers: { cookie: sc } })).status, 404);
     const d90 = await s.req('/admin?range=90', { headers: { cookie: sc } });
     assert.equal(d90.status, 200);

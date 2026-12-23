@@ -22,6 +22,17 @@ const ARCHES = ['arm64', 'x64'];
 const PROCESSES = ['main', 'renderer'];
 const DAY_MS = 86_400_000;
 
+export const MAX_ERROR_EVENT_BYTES = 32_768;
+export const MAX_SAMPLES_PER_GROUP = 5;
+export const CONTEXT_MAX_BYTES = 8192;
+export const FP_MAX_BYTES = 4096;
+export const ERROR_SOURCES = ['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'test'];
+const MAX_CRUMBS = 30;
+const CRUMB_ACTION = /^[a-z0-9._:+-]{1,60}$/;
+const FILE_ACTIONS = ['open', 'save', 'import', 'export', 'print'];
+const FILE_STAGE = /^[a-z0-9._:-]{1,60}$/;
+const FILE_SIZE_BUCKETS = ['<10KB', '10-100KB', '100KB-1MB', '1-10MB', '10-100MB', '>100MB'];
+
 // ---------- scrubbing ----------
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
@@ -37,6 +48,83 @@ const cut = (s, n) => {
   const cps = [...s];
   return cps.length > n ? cps.slice(0, n).join('') : s;
 };
+
+// ---------- structural context (context, file.fp) ----------
+
+const SAFE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+const SAFE_STRING = /^[A-Za-z0-9 ._:+\/()#,-]{0,80}$/;
+const MAX_DEPTH = 4;
+const MAX_KEYS = 40;
+const MAX_ARRAY = 30;
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** One value: a scalar, a sanitised object or undefined (dropped). `depth` is the depth an object here would have. */
+function safeValue(v, depth) {
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'string') return SAFE_STRING.test(v) ? scrub(v) : undefined;
+  if (isPlainObject(v)) return depth <= MAX_DEPTH ? safeObject(v, depth) : undefined;
+  return undefined;
+}
+
+function safeObject(obj, depth) {
+  const out = {};
+  let keys = 0;
+  for (const [k, v] of Object.entries(obj)) {
+    if (keys >= MAX_KEYS) break;
+    if (!SAFE_KEY.test(k)) continue;
+    let val;
+    if (Array.isArray(v)) {
+      if (v.length > MAX_ARRAY) continue;
+      val = [];
+      for (const item of v) {
+        const x = safeValue(item, depth + 1);
+        if (x !== undefined) val.push(x);
+      }
+    } else {
+      val = safeValue(v, depth + 1);
+      if (val === undefined) continue;
+    }
+    out[k] = val;
+    keys += 1;
+  }
+  return out;
+}
+
+/**
+ * The generic rule for `context` and `file.fp` (see API.md): depth at most 4, at most 40 keys per object,
+ * safe keys, safe scalar values, arrays of at most 30 values; a key/value that breaks a rule is dropped.
+ * Returns the sanitised object, or null when the input is not an object or its JSON is over `maxBytes`.
+ */
+export function sanitiseStructure(v, maxBytes) {
+  if (!isPlainObject(v)) return null;
+  const out = safeObject(v, 1);
+  return Buffer.byteLength(JSON.stringify(out)) > maxBytes ? null : out;
+}
+
+function validCrumbs(c) {
+  if (!Array.isArray(c) || c.length > MAX_CRUMBS) return null;
+  const out = [];
+  for (const x of c) {
+    if (!isPlainObject(x) || typeof x.a !== 'string' || !CRUMB_ACTION.test(x.a)) continue;
+    if (!Number.isInteger(x.ms) || x.ms < 0 || x.ms > DAY_MS) continue;
+    if (x.n !== undefined && (!Number.isInteger(x.n) || x.n < 2 || x.n > 100_000)) continue;
+    out.push(x.n === undefined ? { a: x.a, ms: x.ms } : { a: x.a, ms: x.ms, n: x.n });
+  }
+  return out.length ? out : null;
+}
+
+function validFile(f) {
+  if (!isPlainObject(f) || !FILE_ACTIONS.includes(f.action)) return null;
+  if (typeof f.format !== 'string' || !FORMAT.test(f.format)) return null;
+  const out = { action: f.action, format: f.format };
+  if (typeof f.stage === 'string' && FILE_STAGE.test(f.stage)) out.stage = f.stage;
+  if (FILE_SIZE_BUCKETS.includes(f.sizeBucket)) out.sizeBucket = f.sizeBucket;
+  const fp = sanitiseStructure(f.fp, FP_MAX_BYTES);
+  if (fp) out.fp = fp;
+  return out;
+}
 
 // ---------- grouping ----------
 
@@ -121,11 +209,17 @@ function validateEvent(e, now) {
     case 'error': {
       if (!PROCESSES.includes(e.process)) return null;
       if (typeof e.name !== 'string' || typeof e.message !== 'string') return null;
+      if (Buffer.byteLength(JSON.stringify(e)) > MAX_ERROR_EVENT_BYTES) return null;
       const stack = typeof e.stack === 'string' ? e.stack : '';
       const name = cut(scrub(cleanLine(e.name)), 100) || 'Error';
       const message = cut(scrub(cleanMultiline(e.message)), 500);
       const st = cut(scrub(cleanMultiline(stack)), 4000);
-      return { kind: 'error', at, process: e.process, name, message, stack: st };
+      // Optional fields: a bad one is ignored, the error itself still counts.
+      const source = ERROR_SOURCES.includes(e.source) ? e.source : '';
+      const crumbs = validCrumbs(e.crumbs);
+      const context = sanitiseStructure(e.context, CONTEXT_MAX_BYTES);
+      const file = validFile(e.file);
+      return { kind: 'error', at, process: e.process, name, message, stack: st, source, crumbs, context, file };
     }
     case 'usage': {
       const c = e.counts;
@@ -178,6 +272,10 @@ export function ingest(db, { batch, events }) {
         s.errVersion.run(fp, appVersion, iso);
         s.errDaily.run(fp, day);
         s.errInstall.run(fp, day, installId);
+        const json = (v) => (v ? JSON.stringify(v) : null);
+        s.sampleInsert.run(fp, iso, day, installId, app, appVersion, os, arch, ev.process, ev.source,
+          ev.message, ev.stack, json(ev.crumbs), json(ev.context), json(ev.file));
+        s.sampleTrim.run(fp, fp, MAX_SAMPLES_PER_GROUP);
       } else if (ev.kind === 'usage') {
         for (const [cmd, n] of ev.counts) s.usage.run(day, installId, app, cmd, n);
       } else if (ev.kind === 'file') {
@@ -217,6 +315,10 @@ function statements(db) {
     errDaily: db.prepare(`INSERT INTO error_daily (fingerprint, day, count) VALUES (?, ?, 1)
       ON CONFLICT (fingerprint, day) DO UPDATE SET count = count + 1`),
     errInstall: db.prepare('INSERT OR IGNORE INTO error_installs (fingerprint, day, install_id) VALUES (?, ?, ?)'),
+    sampleInsert: db.prepare(`INSERT INTO error_samples (fingerprint, at, day, install_id, app, app_version, os, arch,
+      process, source, message, stack, crumbs, context, file) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    sampleTrim: db.prepare(`DELETE FROM error_samples WHERE fingerprint = ? AND id NOT IN
+      (SELECT id FROM error_samples WHERE fingerprint = ? ORDER BY at DESC, id DESC LIMIT ?)`),
     usage: db.prepare(`INSERT INTO usage (day, install_id, app, command, count) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (day, install_id, app, command) DO UPDATE SET count = count + excluded.count`),
     file: db.prepare(`INSERT INTO file_ops (day, install_id, app, action, format, ok, error_class, size_bucket, count)
@@ -231,7 +333,7 @@ function statements(db) {
 export function deleteInstall(db, installId) {
   return tx(db, () => {
     let n = 0;
-    for (const t of ['active', 'usage', 'file_ops', 'error_installs']) {
+    for (const t of ['active', 'usage', 'file_ops', 'error_installs', 'error_samples']) {
       n += Number(db.prepare(`DELETE FROM ${t} WHERE install_id = ?`).run(installId).changes);
     }
     n += Number(
@@ -247,7 +349,7 @@ export function deleteInstall(db, installId) {
 /**
  * Retention: rows tied to an install id that are older than `days` are rolled
  * up into anonymous daily aggregates and deleted; error samples older than
- * that are cleared. Aggregates stay.
+ * that are cleared (error_groups) or deleted (error_samples). Aggregates stay.
  */
 export function runRetention(db, now, days) {
   const cutoff = dayOf(new Date(now.getTime() - days * DAY_MS));
@@ -263,7 +365,7 @@ export function runRetention(db, now, days) {
       GROUP BY day, app, action, format, ok, error_class, size_bucket
       ON CONFLICT (day, app, action, format, ok, error_class, size_bucket) DO UPDATE SET count = count + excluded.count`).run(cutoff);
     const deleted = {};
-    for (const t of ['active', 'usage', 'file_ops', 'error_installs']) {
+    for (const t of ['active', 'usage', 'file_ops', 'error_installs', 'error_samples']) {
       deleted[t] = Number(db.prepare(`DELETE FROM ${t} WHERE day < ?`).run(cutoff).changes);
     }
     deleted.samples = Number(

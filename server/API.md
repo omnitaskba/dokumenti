@@ -168,6 +168,47 @@ frames, the message's shape (numbers and quoted strings blanked) is used. The se
 group (first/last seen, count, versions, one sample message + stack), a per-day counter and, for the
 retention period, which installs saw it on which day.
 
+Optional fields (apps that do not send them keep working unchanged). A bad optional field is ignored;
+the error itself is still accepted:
+
+```json
+{
+  "kind": "error", "t": "2026-12-23T10:16:02.120Z",
+  "process": "renderer",
+  "name": "TypeError",
+  "message": "Cannot read properties of undefined (reading 'cells')",
+  "stack": "TypeError: Cannot read properties of undefined (reading 'cells')\n    at Grid.render (dist/grid.js:120:17)",
+  "source": "file",
+  "crumbs": [ { "a": "key.backspace", "ms": 840, "n": 3 }, { "a": "edit.paste-plain", "ms": 5210 } ],
+  "context": { "sheet": { "rows": 1200, "cols": 30, "merged": true }, "view": "normal" },
+  "file": { "action": "open", "format": "xlsx", "stage": "parse.worksheet", "sizeBucket": "100KB-1MB",
+            "fp": { "sheets": 3, "sharedStrings": true } }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `source` | optional: `"uncaught"` \| `"rejection"` \| `"render-gone"` \| `"child-gone"` \| `"ipc"` \| `"file"` \| `"print"` \| `"export"` \| `"ai"` \| `"test"`. Anything else is ignored. |
+| `crumbs` | optional: the last actions before the error, oldest first, at most 30 items (more: the field is ignored). Each item: `a` `/^[a-z0-9._:+-]{1,60}$/`; `ms` integer 0–86,400,000 (milliseconds before the error); `n` optional integer 2–100,000 (the same action repeated `n` times in a row; `ms` is then for the last one). An invalid item is skipped. |
+| `context` | optional object of structural facts (sizes, counts, modes), never document text. Rules below; at most 8192 bytes as JSON, larger: ignored. |
+| `file` | optional, only for a failed file operation. `action` `"open"` \| `"save"` \| `"import"` \| `"export"` \| `"print"`; `format` `/^[a-z0-9]{1,10}$/`; `stage` optional `/^[a-z0-9._:-]{1,60}$/`; `sizeBucket` optional `"<10KB"` \| `"10-100KB"` \| `"100KB-1MB"` \| `"1-10MB"` \| `"10-100MB"` \| `">100MB"`; `fp` optional object (rules below, at most 4096 bytes). A bad `action` or `format`: the whole `file` is ignored; a bad `stage`, `sizeBucket` or `fp`: only that part. |
+
+Rules for `context` and `file.fp` (the app and the server apply the same rule):
+
+- at most 4 levels deep (the object itself is level 1) and at most 40 keys per object;
+- keys match `/^[A-Za-z][A-Za-z0-9_]{0,31}$/`;
+- values are `true`, `false`, `null`, finite numbers, strings matching `/^[A-Za-z0-9 ._:+\/()#,-]{0,80}$/`,
+  nested objects, or arrays of at most 30 scalars or objects;
+- a key or value that breaks a rule is dropped, not the whole object;
+- the server also runs its home-path and e-mail replacement (above) over every string.
+
+An `error` event whose JSON is larger than 32 KB (32,768 bytes) is dropped (counted in `dropped`).
+
+Samples: besides the one sample on the group row, the server stores every accepted error event as a full
+sample (time, app version, OS, arch, process, `source`, message, stack, `crumbs`, `context`, `file`, and
+the install id) and keeps only the latest 5 per group. Samples follow the same retention as the other rows
+tied to an install id and are removed by `DELETE` (§3).
+
 #### `usage`: aggregated feature counters
 
 ```json
@@ -213,8 +254,9 @@ DELETE /api/diagnostics/3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b
 
 - Same `200` whether or not anything was stored. `400 {"ok":false,"error":"invalid","field":"installId"}`
   if it is not a UUID v4. Rate-limited together with `POST /api/diagnostics`.
-- Removes: daily-active rows, usage counters, file outcomes, the error-install links, and any error
-  sample (message + stack) that came from this install.
+- Removes: daily-active rows, usage counters, file outcomes, the error-install links, the stored error
+  samples (up to 5 per group, with breadcrumbs and context) from this install, and the group's own sample
+  (message + stack) if it came from this install.
 - Keeps: anonymous totals that contain no install id (per-day error counts, per-version error counts,
   and daily aggregates made by the retention job).
 - After deleting, the app should generate a new `installId` if diagnostics stay on.
@@ -223,7 +265,8 @@ DELETE /api/diagnostics/3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b
 
 A job runs at start-up and every 24 hours. Rows tied to an install id older than `RETENTION_DAYS`
 (default 90) are rolled up into daily aggregates without any install id and deleted; error samples older
-than that are cleared (the next occurrence becomes the new sample). The anonymous update-check totals
+than that are cleared on the group row (the next occurrence becomes the new sample) and deleted from the
+samples table. The anonymous update-check totals
 (`install_counts`, §4) hold no install id and are kept.
 
 ---

@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-const SCHEMA = `
+export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS active (
   day TEXT NOT NULL, install_id TEXT NOT NULL, app TEXT NOT NULL,
   app_version TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL,
@@ -51,6 +51,19 @@ CREATE TABLE IF NOT EXISTS error_installs (
   PRIMARY KEY (fingerprint, day, install_id)
 );
 CREATE INDEX IF NOT EXISTS error_installs_install ON error_installs (install_id);
+
+-- Latest full samples per error group (at most 5 per fingerprint, trimmed on insert). Tied to an install id:
+-- deleted by retention (day) and by DELETE /api/diagnostics/<installId>. crumbs/context/file: JSON text or NULL.
+CREATE TABLE IF NOT EXISTS error_samples (
+  id INTEGER PRIMARY KEY,
+  fingerprint TEXT NOT NULL, at TEXT NOT NULL, day TEXT NOT NULL, install_id TEXT NOT NULL,
+  app TEXT NOT NULL, app_version TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL,
+  process TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL, stack TEXT NOT NULL,
+  crumbs TEXT, context TEXT, file TEXT
+);
+CREATE INDEX IF NOT EXISTS error_samples_fp ON error_samples (fingerprint, at);
+CREATE INDEX IF NOT EXISTS error_samples_install ON error_samples (install_id);
 
 CREATE TABLE IF NOT EXISTS usage (
   day TEXT NOT NULL, install_id TEXT NOT NULL, app TEXT NOT NULL,

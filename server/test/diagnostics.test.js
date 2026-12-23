@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { start, batch, uuid } from './helpers.js';
-import { scrub, topFrames, fingerprint, runRetention } from '../src/diagnostics.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { scrub, topFrames, fingerprint, runRetention, deleteInstall, sanitiseStructure } from '../src/diagnostics.js';
+import { openDb, SCHEMA } from '../src/db.js';
 
 const T = '2026-12-01T11:00:00Z';
 const count = (db, table) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
@@ -199,7 +204,7 @@ test('DELETE /api/diagnostics/<installId> removes everything for that install', 
     const r = await s.req(`/api/diagnostics/${mine}`, { method: 'DELETE' });
     assert.equal(r.status, 200);
     assert.deepEqual(await r.json(), { ok: true });
-    for (const t of ['active', 'usage', 'file_ops', 'error_installs']) {
+    for (const t of ['active', 'usage', 'file_ops', 'error_installs', 'error_samples']) {
       assert.equal(s.db.prepare(`SELECT count(*) AS n FROM ${t} WHERE install_id = ?`).get(mine).n, 0, t);
       assert.equal(s.db.prepare(`SELECT count(*) AS n FROM ${t} WHERE install_id = ?`).get(other).n, 1, t);
     }
@@ -236,7 +241,8 @@ test('retention rolls old raw rows into anonymous aggregates and deletes them', 
 
     const r = runRetention(s.db, new Date(s.clock.t), 90);
     assert.equal(r.cutoff, '2026-09-02');
-    assert.deepEqual(r.deleted, { active: 2, usage: 2, file_ops: 2, error_installs: 2, samples: 1 });
+    assert.deepEqual(r.deleted, { active: 2, usage: 2, file_ops: 2, error_installs: 2, error_samples: 2, samples: 1 });
+    assert.equal(count(s.db, 'error_samples'), 1); // only December's sample is left
     assert.equal(count(s.db, 'active'), 1);
     assert.equal(count(s.db, 'usage'), 1);
     const agg = s.db.prepare('SELECT * FROM active_agg').get();
@@ -259,7 +265,181 @@ test('retention rolls old raw rows into anonymous aggregates and deletes them', 
     // run again much later: everything raw is gone
     const later = runRetention(s.db, new Date('2027-06-01T00:00:00Z'), 90);
     assert.equal(later.deleted.samples, 1);
+    assert.equal(later.deleted.error_samples, 2);
+    assert.equal(count(s.db, 'error_samples'), 0);
     assert.equal(count(s.db, 'active'), 0);
     assert.equal(s.db.prepare('SELECT sum(installs) AS n FROM active_agg').get().n, 3);
   } finally { await s.close(); }
+});
+
+// ---------- error samples (crumbs, context, file) ----------
+
+const err = (over = {}) => ({ kind: 'error', t: T, process: 'renderer', name: 'TypeError', message: 'x is undefined', stack: 'TypeError: x\n    at f (app.js:1:2)', ...over });
+const samples = (db) => db.prepare('SELECT * FROM error_samples ORDER BY id').all();
+
+test('old-style error event (no new fields) is accepted and stored as a sample', async () => {
+  const s = await start();
+  try {
+    const r = await s.post('/api/diagnostics', batch({}, [err()]));
+    assert.deepEqual(await r.json(), { ok: true, accepted: 1, dropped: 0 });
+    const [x] = samples(s.db);
+    const g = s.db.prepare('SELECT fingerprint FROM error_groups').get();
+    assert.equal(x.fingerprint, g.fingerprint);
+    assert.equal(x.install_id, '3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b');
+    assert.deepEqual([x.app, x.app_version, x.os, x.arch, x.process, x.source], ['tabele', '1.1.0', 'macOS 15.1', 'arm64', 'renderer', '']);
+    assert.equal(x.at, '2026-12-01T11:00:00.000Z');
+    assert.equal(x.day, '2026-12-01');
+    assert.equal(x.message, 'x is undefined');
+    assert.equal(x.crumbs, null);
+    assert.equal(x.context, null);
+    assert.equal(x.file, null);
+  } finally { await s.close(); }
+});
+
+test('source, crumbs, context and file are validated, sanitised and stored', async () => {
+  const s = await start();
+  try {
+    const r = await s.post('/api/diagnostics', batch({}, [err({
+      source: 'file',
+      crumbs: [
+        { a: 'key.backspace', ms: 840, n: 3 }, { a: 'edit.paste-plain', ms: 5210 },
+        { a: 'BAD', ms: 1 }, { a: 'x', ms: -1 }, { a: 'x', ms: 1.5 }, { a: 'x', ms: 1, n: 1 }, 'nope',
+      ],
+      context: {
+        sheet: { rows: 1200, cols: 30, merged: true, kind: 'normal' },
+        'bad-key': 1, _x: 2, path: '/Users/armin/Documents', email: 'a@b.ba', inf: null,
+        deep: { a: { b: { c: 1, d: { e: 1 } } } },
+        list: [1, 'ok', { z: 1 }, [1], 'not ok!'],
+        long: Array.from({ length: 31 }, () => 1),
+      },
+      file: { action: 'open', format: 'xlsx', stage: 'parse.worksheet', sizeBucket: '100KB-1MB', fp: { sheets: 3, bad$: 1 }, extra: 'x' },
+    })]));
+    assert.deepEqual(await r.json(), { ok: true, accepted: 1, dropped: 0 });
+    const [x] = samples(s.db);
+    assert.equal(x.source, 'file');
+    assert.deepEqual(JSON.parse(x.crumbs), [{ a: 'key.backspace', ms: 840, n: 3 }, { a: 'edit.paste-plain', ms: 5210 }]);
+    assert.deepEqual(JSON.parse(x.context), {
+      sheet: { rows: 1200, cols: 30, merged: true, kind: 'normal' },
+      path: '/Users/<user>/Documents', inf: null,
+      deep: { a: { b: { c: 1 } } }, // the object at depth 5 is dropped
+      list: [1, 'ok', { z: 1 }],
+    });
+    assert.deepEqual(JSON.parse(x.file), { action: 'open', format: 'xlsx', stage: 'parse.worksheet', sizeBucket: '100KB-1MB', fp: { sheets: 3 } });
+  } finally { await s.close(); }
+});
+
+test('bad optional fields are ignored; the error still counts', async () => {
+  const s = await start();
+  try {
+    const r = await s.post('/api/diagnostics', batch({}, [
+      err({ source: 'cosmic-ray' }),
+      err({ crumbs: Array.from({ length: 31 }, () => ({ a: 'x', ms: 1 })) }),
+      err({ crumbs: 'x', context: [1, 2] }),
+      err({ context: { big: Array.from({ length: 30 }, () => 'y'.repeat(80)), more: Array.from({ length: 30 }, () => 'z'.repeat(80)), m3: Array.from({ length: 30 }, () => 'w'.repeat(80)), m4: Array.from({ length: 30 }, () => 'v'.repeat(80)) } }),
+      err({ file: { action: 'delete', format: 'xlsx' } }),
+      err({ file: { action: 'save', format: 'XLSX' } }),
+      err({ file: { action: 'export', format: 'pdf', stage: 'BAD STAGE', sizeBucket: '<1MB', fp: { a: 'x'.repeat(81) } } }),
+    ]));
+    assert.deepEqual(await r.json(), { ok: true, accepted: 7, dropped: 0 });
+    const rows = s.db.prepare('SELECT source, crumbs, context, file FROM error_samples ORDER BY id').all();
+    // only the latest 5 of the one group are kept: rows for events 3..7
+    assert.equal(rows.length, 5);
+    for (const x of rows.slice(0, 4)) assert.deepEqual([x.source, x.crumbs, x.context, x.file], ['', null, null, null]);
+    assert.deepEqual(JSON.parse(rows[4].file), { action: 'export', format: 'pdf', fp: {} });
+  } finally { await s.close(); }
+});
+
+test('an error event over 32 KB is dropped', async () => {
+  const s = await start();
+  try {
+    const r = await s.post('/api/diagnostics', batch({}, [err({ padding: 'p'.repeat(33_000) }), { kind: 'start', t: T }]));
+    assert.deepEqual(await r.json(), { ok: true, accepted: 1, dropped: 1 });
+    assert.equal(count(s.db, 'error_groups'), 0);
+    assert.equal(count(s.db, 'error_samples'), 0);
+  } finally { await s.close(); }
+});
+
+test('only the latest 5 samples are kept per group', async () => {
+  const s = await start({ env: { DIAGNOSTICS_PER_IP: '100' } });
+  try {
+    const at = (m) => `2026-12-01T10:${String(m).padStart(2, '0')}:00.000Z`;
+    // out of order on purpose: the newest by `at` stay
+    const mins = [5, 1, 9, 3, 7, 2, 8];
+    await s.post('/api/diagnostics', batch({}, mins.map((m) => err({ t: at(m), message: `m${m}` }))));
+    await s.post('/api/diagnostics', batch({}, [err({ name: 'RangeError' })]));
+    const fp = s.db.prepare("SELECT fingerprint FROM error_groups WHERE name = 'TypeError'").get().fingerprint;
+    const kept = s.db.prepare('SELECT message FROM error_samples WHERE fingerprint = ? ORDER BY at DESC').all(fp).map((x) => x.message);
+    assert.deepEqual(kept, ['m9', 'm8', 'm7', 'm5', 'm3']);
+    assert.equal(count(s.db, 'error_samples'), 6);
+    assert.equal(s.db.prepare("SELECT count FROM error_groups WHERE name = 'TypeError'").get().count, 7);
+  } finally { await s.close(); }
+});
+
+test('deleteInstall counts and removes the install\'s samples', () => {
+  const db = openDb(':memory:');
+  db.prepare(`INSERT INTO error_samples (fingerprint, at, day, install_id, app, app_version, os, arch, process, message, stack)
+    VALUES ('f', '2026-12-01T00:00:00Z', '2026-12-01', 'a', 'tabele', '1', 'macOS', 'arm64', 'main', 'm', '')`).run();
+  assert.equal(deleteInstall(db, 'b'), 0);
+  assert.equal(deleteInstall(db, 'a'), 1);
+  assert.equal(count(db, 'error_samples'), 0);
+});
+
+test('sanitiseStructure: generic rule for context and file.fp', () => {
+  assert.equal(sanitiseStructure([1], 100), null);
+  assert.equal(sanitiseStructure('x', 100), null);
+  assert.equal(sanitiseStructure(null, 100), null);
+  assert.deepEqual(sanitiseStructure({ a: NaN, b: Infinity, c: 1.5, d: undefined, e: () => 1, f: false }, 1000), { c: 1.5, f: false });
+  const many = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`k${i}`, i]));
+  assert.equal(Object.keys(sanitiseStructure(many, 10_000)).length, 40);
+  assert.deepEqual(sanitiseStructure({ a: 'x'.repeat(80), b: 'x'.repeat(81), c: 'a\nb', d: 'ü' }, 1000), { a: 'x'.repeat(80) });
+  assert.deepEqual(sanitiseStructure({ a1: 1, '1a': 1, ['k'.repeat(33)]: 1, ['k'.repeat(32)]: 2 }, 1000), { a1: 1, ['k'.repeat(32)]: 2 });
+  assert.equal(sanitiseStructure({ a: 'x'.repeat(80) }, 50), null);
+  assert.deepEqual(sanitiseStructure({ l: [[1], { a: { b: { c: { d: 1 }, e: 2 } } }] }, 1000), { l: [{ a: { b: { e: 2 } } }] });
+  assert.deepEqual(sanitiseStructure({ s: 'C:/Users/Emina/x' }, 1000), { s: 'C:/Users/<user>/x' });
+});
+
+test('MAX_ERROR_GROUPS: a dropped group stores no sample', async () => {
+  const s = await start();
+  try {
+    // fill error_groups to the limit with fake rows
+    const ins = s.db.prepare(`INSERT INTO error_groups (fingerprint, app, process, name, frames, first_seen, last_seen, count)
+      VALUES (?, 'tabele', 'main', 'E', '', 'x', 'x', 1)`);
+    s.db.exec('BEGIN');
+    for (let i = 0; i < 20_000; i++) ins.run(`fake${i}`);
+    s.db.exec('COMMIT');
+    const r = await s.post('/api/diagnostics', batch({}, [err()]));
+    assert.deepEqual(await r.json(), { ok: true, accepted: 0, dropped: 1 });
+    assert.equal(count(s.db, 'error_samples'), 0);
+  } finally { await s.close(); }
+});
+
+test('openDb adds error_samples to a database made with the old schema, keeping its data', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dk-schema-'));
+  try {
+    const path = join(dir, 'old.sqlite');
+    const oldSchema = SCHEMA.replace(/CREATE TABLE IF NOT EXISTS error_samples[\s\S]*?ON error_samples \(install_id\);/, '');
+    assert.ok(!oldSchema.includes('error_samples'));
+    const old = new DatabaseSync(path);
+    old.exec(oldSchema);
+    old.prepare(`INSERT INTO error_groups (fingerprint, app, process, name, frames, sample_message, first_seen, last_seen, count)
+      VALUES ('abc', 'tabele', 'main', 'E', '', 'kept', '2026-01-01', '2026-01-02', 7)`).run();
+    old.close();
+    for (let i = 0; i < 2; i++) {
+      const db = openDb(path);
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name);
+      assert.ok(tables.includes('error_samples'));
+      const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'error_samples'").all().map((t) => t.name).sort();
+      assert.deepEqual(idx, ['error_samples_fp', 'error_samples_install']);
+      const g = db.prepare('SELECT * FROM error_groups').get();
+      assert.deepEqual([g.fingerprint, g.sample_message, g.count], ['abc', 'kept', 7]);
+      if (i === 0) {
+        db.prepare(`INSERT INTO error_samples (fingerprint, at, day, install_id, app, app_version, os, arch, process, message, stack)
+          VALUES ('abc', 'x', '2026-12-01', 'i', 'tabele', '1', 'macOS', 'arm64', 'main', 'm', '')`).run();
+      } else {
+        assert.equal(count(db, 'error_samples'), 1); // second open keeps the new table's rows
+        assert.equal(db.prepare('SELECT source FROM error_samples').get().source, '');
+      }
+      db.close();
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
