@@ -9,7 +9,7 @@ const settings = require('./settings');
 const { saveAllTarget } = require('../core/savetarget');
 const { saveErrorDetail } = require('../core/saveerror');
 const { reportableError, isFileSystemError } = require('../core/openreport');
-const { bookShape } = require('../core/diagshape');
+const { bookShape, reportShape } = require('../core/diagshape');
 const numfmt = require('../core/numfmt');
 const recent = require('../core/recent');
 const printer = require('../core/print');
@@ -69,6 +69,10 @@ const support = require('./generated/support-main')({
   // kind, function names; never values, sheet names or text), and the window's file for its structural fingerprint
   docContext: (wc, page) => { const d = docs.get(wc.id); return d ? bookShape(d.book, page && page.cellRef) : null; },
   docFile: wc => { const d = docs.get(wc.id); return (d && d.book && d.book.filePath) || null; },
+  // the OFFERED report only (sent when the user presses Send report): the active cell's formula as a skeleton (function
+  // names and operators; every reference, literal, string and name a placeholder) and its neighbours' kinds
+  reportContext: (wc, page) => { const d = docs.get(wc.id); return d ? reportShape(d.book, page && page.cellRef) : null; },
+  reportSettings: () => ({ language: i18n.language(), quickBar: settings.get('quickBar') !== false, currencySet: !!settings.get('currency') }),
 });
 // In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
 // Settings "Updates" block; installs by saving every document like --save-all-and-quit, then restarting.
@@ -319,7 +323,8 @@ async function openPath(file, { bookmark = null } = {}) {
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: false, error: e, size: fileSize(file), report: false });
     reportFileError(e, `open ${formatOf(file)}`, { action: 'open', format: formatOf(file), path: file, size: fileSize(file) });
     if (stop) stop();
-    await dialog.showMessageBox({ type: 'error', message: t('dialog.openError.message', { name: path.basename(file) }), detail: e.message });
+    // with a "Send a report…" button when the failure is offered (support.failureBox; never for no permission / missing)
+    await support.failureBox(null, { type: 'error', message: t('dialog.openError.message', { name: path.basename(file) }), detail: e.message });
     return null;
   }
   rememberRecent(file, bookmark);
@@ -350,7 +355,8 @@ const formatOf = file => (path.extname(file).slice(1).toLowerCase() || 'none').r
 function reportFileError(e, context, file = {}) {
   if (isFileSystemError(e)) return;
   try {
-    support.fileFailure({ ...file, error: reportableError(e, context), stage: file.stage || (e && e.diagStage) || undefined });
+    // box: the app shows its own message box for it (support.failureBox puts the offer to send a report there)
+    support.fileFailure({ box: true, ...file, error: reportableError(e, context), stage: file.stage || (e && e.diagStage) || undefined });
   } catch (err) { /* never fail the open/save over this */ }
 }
 
@@ -361,7 +367,8 @@ function notePartialOpen(doc, file) {
   const features = left.map(k => t('loadFeature.' + k)).join(', ');
   doc.ready.then(() => {
     if (doc.win.isDestroyed()) return;
-    dialog.showMessageBox(doc.win, {
+    // a recovered open is the most useful report: the box offers it (support.failureBox) when it is due
+    support.failureBox(doc.win, {
       type: 'info',
       message: t('dialog.partialOpen.message', { name: path.basename(file) }),
       detail: t('dialog.partialOpen.detail', { features }),
@@ -477,7 +484,7 @@ async function saveDoc(doc, saveAs, si = 0) {
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: false, error: e, report: false });
     reportFileError(e, `save ${asCsv ? 'csv' : 'xlsx'}`, { action: 'save', format: asCsv ? 'csv' : 'xlsx', stage: 'write', window: doc.win });
     console.error('[tabele] save failed:', target, e && e.code, e && e.message);
-    await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveError.message'), detail: saveErrorDetail(e, path.basename(target), t) });
+    await support.failureBox(doc.win, { type: 'error', message: t('dialog.saveError.message'), detail: saveErrorDetail(e, path.basename(target), t) });
     return false;
   }
   doc.untitledN = 0;
@@ -536,7 +543,8 @@ async function exportPdf(doc, si, o, file = null) {
     fs.writeFileSync(file, data);
     return { file, pages: pw.pages };
   } catch (e) {
-    await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.pdfError.message'), detail: e.message });
+    reportFileError(e, 'export pdf', { action: 'export', format: 'pdf', stage: 'export.pdf', window: doc.win });
+    await support.failureBox(doc.win, { type: 'error', message: t('dialog.pdfError.message'), detail: e.message });
     return null;
   } finally { pw.cleanup(); }
 }
@@ -548,7 +556,10 @@ async function printSheet(doc, si, o) {
   return new Promise(resolve => {
     pw.win.webContents.print({ silent: false, printBackground: true, landscape: opts.landscape, pageSize: 'A4', margins: { marginType: 'none' } }, (ok, reason) => {
       pw.cleanup();
-      if (!ok && reason && !/cancel/i.test(reason)) dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.printError.message'), detail: String(reason) });
+      if (!ok && reason && !/cancel/i.test(reason)) {
+        support.fileFailure({ action: 'print', format: 'xlsx', error: new Error('print failed: ' + String(reason).replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 40)), stage: 'print', window: doc.win, box: true });
+        support.failureBox(doc.win, { type: 'error', message: t('dialog.printError.message'), detail: String(reason) }).catch(() => {});
+      }
       resolve(ok ? { pages: pw.pages } : null);
     });
   });

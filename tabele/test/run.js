@@ -2681,6 +2681,41 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.match(app, /\.catch\(err => \{ if \(support && support\.caught\) support\.caught\(err\);/);
   });
 
+  await test('offered report: the active cell’s formula as a skeleton and its neighbours’ kinds; a failed or recovered open’s structure; leak test with marker workbooks', async () => {
+    const { reportShape, formulaSkeleton } = require('../src/core/diagshape');
+    const rc = require('../src/main/generated/report-core');
+    const fx = require('../../dokumenti-ui/support/report-fixtures');
+    assert.equal(formulaSkeleton('=IF(SUM(A1:B2)>10,"Ivan",VLOOKUP(C1,\'Plate 2026\'!A:B,2,FALSE))'), 'IF(SUM(<range>)><num>,<str>,VLOOKUP(<ref>,<range>,<num>,<bool>))');
+    assert.equal(formulaSkeleton('=_xlfn.XLOOKUP(IVANOVE_PLATE,TabelaRadnika[Ivan],Horvat!$B$2)+IvanUDF(31415.9265)&#N/A'), 'XLOOKUP(<name>,<tableref>,<ref>)+<fn>(<num>)&#N/A');
+    assert.equal(formulaSkeleton('=SUM(\'Plate Ivan Horvat\'!A1:A9)*58302917&"Horvat"'), 'SUM(<range>)*<num>&<str>');
+    const b = Book.create();
+    b.renameSheet(0, 'Plate Ivan Horvat');
+    b.setCellInput(0, 0, 0, 'Ivan Horvat');
+    b.setCellInput(0, 0, 1, '58302917');
+    b.setCellInput(0, 1, 0, '=IF(B1>31415.9265,"Plata Ivan",VLOOKUP(A1,\'Plate Ivan Horvat\'!A1:B1,2,FALSE))');
+    const shape = reportShape(b, { sheet: 0, row: 1, col: 0 });
+    assert.equal(shape.cell.formula, 'IF(<ref>><num>,<str>,VLOOKUP(<ref>,<range>,<num>,<bool>))');
+    assert.deepEqual(shape.neighbours, [[null, 'text', 'number'], [null, 'formula', 'empty'], [null, 'empty', 'empty']]);
+    assert.deepEqual(fx.leaks(shape), []);
+    assert.equal(reportShape(b, null), null);
+    // the marker workbook: a failed or recovered open, its skeleton
+    const file = path.join(tmp, 'Plata Ivan Horvat.xlsx');
+    fs.writeFileSync(file, fx.markerXlsx());
+    const opened = await Book.open(file).then(bk => ({ bk }), e => ({ e }));
+    const sk = rc.fileSkeleton(file, { format: 'xlsx' });
+    assert.ok(sk.parts.length > 5 && sk.trees.some(t => t.part === 'xl/worksheets/sheet1.xml'));
+    assert.deepEqual(fx.leaks(sk), [], 'no marker in the skeleton');
+    if (opened.e) assert.deepEqual(fx.leaks(rc.deepClean({ stage: opened.e.diagStage })), []);
+    // main wires it, and every failed-file box can carry the offer
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /reportContext: \(wc, page\) => \{ const d = docs\.get\(wc\.id\); return d \? reportShape\(d\.book, page && page\.cellRef\) : null; \}/);
+    for (const key of ['dialog.openError.message', 'dialog.partialOpen.message', 'dialog.saveError.message', 'dialog.pdfError.message', 'dialog.printError.message']) {
+      assert.match(main, new RegExp(`support\\.failureBox\\([^)]{0,120}?t\\('${key.replace(/\./g, '\\.')}'`), key);
+    }
+    assert.match(main, /support\.fileFailure\(\{ box: true, \.\.\.file,/);
+    assert.ok(require('../scripts/sync-ui').MAIN_FILES.includes('support/report-core.js'));
+  });
+
   await test('report: main reports failed opens and saves and features left out, and tells the user what was left out', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
     const open = main.slice(main.indexOf('async function openPath'), main.indexOf('/** Bytes on disk'));
@@ -2690,7 +2725,7 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.match(open, /notePartialOpen\(reuse, file\)/);
     assert.match(main, /support\.fileEvent\(\{ action: 'save'[^\n]*ok: false[^\n]*report: false \}\);\n\s*reportFileError\(e, `save [^\n]*stage: 'write', window: doc\.win \}\)/);
     // one report per failure: through support.fileFailure (stage, size bucket, structural fingerprint from the path)
-    assert.match(main, /function reportFileError\(e, context, file = \{\}\) \{\s*if \(isFileSystemError\(e\)\) return;\s*try \{\s*support\.fileFailure\(\{ \.\.\.file, error: reportableError\(e, context\), stage: file\.stage \|\| \(e && e\.diagStage\) \|\| undefined \}\);/);
+    assert.match(main, /function reportFileError\(e, context, file = \{\}\) \{\s*if \(isFileSystemError\(e\)\) return;\s*try \{\s*(?:\/\/[^\n]*\n\s*)?support\.fileFailure\(\{ box: true, \.\.\.file, error: reportableError\(e, context\), stage: file\.stage \|\| \(e && e\.diagStage\) \|\| undefined \}\);/);
     const en = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', 'en.json'), 'utf8'));
     const bs = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', 'bs.json'), 'utf8'));
     const { FEATURES } = require('../src/core/xlsxread');

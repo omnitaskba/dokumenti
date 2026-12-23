@@ -114,4 +114,85 @@ function bookShape(book, cellRef) {
   return { book: out };
 }
 
-module.exports = { bookShape, functionNames, bucket, CELL_LIMIT };
+// ------------------------------------------------------------------ the offered report (richer; sent only on Send)
+// formulaSkeleton('=IF(SUM(A1:B2)>10,"Ivan",VLOOKUP(C1,'Plate 2026'!A:B,2,FALSE))')
+//   -> 'IF(SUM(<range>)><num>,<str>,VLOOKUP(<ref>,<range>,<num>,<bool>))'
+// Function names stay when HyperFormula knows them (else '<fn>'); every literal, string, reference, sheet, defined or
+// table name becomes a placeholder; error constants (#N/A) and operators stay. Never throws.
+const ERROR_LIT = /#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA|SPILL!|CALC!|FIELD!|BLOCKED!|UNKNOWN!|BUSY!)/iy;
+const STRING = /"(?:[^"]|"")*"?/y;
+const SPACE = /\s+/y;
+const SHEET = /(?:\[\d+\])?(?:'(?:[^']|'')*'|[\p{L}_\\][\p{L}\p{N}_.]*)(?::(?:'(?:[^']|'')*'|[\p{L}_][\p{L}\p{N}_.]*))?!/uy;
+const CELL = '\\$?[A-Za-z]{1,3}\\$?\\d{1,7}';
+const RANGE = new RegExp(`(?:${CELL}:${CELL}|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d{1,7}:\\$?\\d{1,7})(?![\\p{L}\\p{N}_(])`, 'uy');
+const REF = new RegExp(`${CELL}(?![\\p{L}\\p{N}_(])`, 'uy');
+const NUMBER = /(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/y;
+const STRUCT = /(?:[\p{L}_\\][\p{L}\p{N}_.]*)?\[(?:[^[\]]|\[[^\]]*\])*\]/uy;
+const IDENT = /(?:_xl(?:fn|ws|l)\.)?[\p{L}_\\][\p{L}\p{N}_.]*/uy;
+function formulaSkeleton(formula) {
+  try {
+    let src = String(formula == null ? '' : formula);
+    if (src.startsWith('=')) src = src.slice(1);
+    src = src.slice(0, 8192);
+    const out = [];
+    let i = 0;
+    const at = re => { re.lastIndex = i; const m = re.exec(src); return m ? m[0] : null; };
+    while (i < src.length && out.length < 2000) {
+      let m;
+      if ((m = at(SPACE))) { i += m.length; continue; }
+      if ((m = at(STRING))) { out.push('<str>'); i += m.length; continue; }
+      if ((m = at(ERROR_LIT))) { out.push(m.toUpperCase()); i += m.length; continue; }
+      const sheet = at(SHEET);
+      if (sheet) {
+        i += sheet.length;
+        if ((m = at(RANGE))) { out.push('<range>'); i += m.length; } else if ((m = at(REF))) { out.push('<ref>'); i += m.length; } else if ((m = at(IDENT))) { out.push('<name>'); i += m.length; } else out.push('<sheet>!');
+        continue;
+      }
+      if ((m = at(RANGE))) { out.push('<range>'); i += m.length; continue; }
+      if ((m = at(IDENT))) {
+        let j = i + m.length;
+        while (src[j] === ' ') j++;
+        if (src[j] === '(') {
+          const n = m.replace(/^_xl(?:fn|ws|l)\./i, '').toUpperCase();
+          out.push(knownFunctions().has(n) ? n : '<fn>');
+          i += m.length;
+          continue;
+        }
+        const s2 = at(STRUCT);
+        if (s2 && s2.length > m.length) { out.push('<tableref>'); i += s2.length; continue; }
+        if ((m = at(REF)) ) { out.push('<ref>'); i += m.length; continue; }
+        m = at(IDENT);
+        out.push(/^(?:TRUE|FALSE)$/i.test(m) ? '<bool>' : '<name>');
+        i += m.length;
+        continue;
+      }
+      if ((m = at(STRUCT))) { out.push('<tableref>'); i += m.length; continue; }
+      if ((m = at(NUMBER))) { out.push('<num>'); i += m.length; continue; }
+      const ch = src[i];
+      out.push('+-*/^&=<>%,;(){}:!'.includes(ch) ? ch : '?');
+      i++;
+    }
+    return out.join('');
+  } catch (e) { return '<unreadable>'; }
+}
+
+// reportShape(book, { sheet, row, col }) -> the active cell for the offered report: its kind, its formula as a skeleton
+// (above) and the kinds of the 3 x 3 cells around it (row by row; null outside the sheet). Never a value or a name.
+function reportShape(book, cellRef) {
+  if (!book || !cellRef || !Number.isInteger(cellRef.sheet) || !Number.isInteger(cellRef.row) || !Number.isInteger(cellRef.col)) return null;
+  const { sheet: si, row: r, col: c } = cellRef;
+  const out = { sheetIndex: si };
+  try {
+    out.cell = cellKind(book, si, r, c);
+    const input = book.getInput(si, r, c);
+    if (typeof input === 'string' && input.startsWith('=')) { out.cell.formula = formulaSkeleton(input); out.cell.formulaLength = bucket(input.length); }
+  } catch (e) { out.cell = { kind: 'unknown' }; }
+  out.neighbours = [-1, 0, 1].map(dr => [-1, 0, 1].map(dc => {
+    if (r + dr < 0 || c + dc < 0) return null;
+    try { return cellKind(book, si, r + dr, c + dc).kind; } catch (e) { return 'unknown'; }
+  }));
+  out.position = { rowBucket: bucket(r + 1), colBucket: bucket(c + 1) };
+  return out;
+}
+
+module.exports = { bookShape, reportShape, formulaSkeleton, functionNames, bucket, CELL_LIMIT };
