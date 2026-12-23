@@ -128,6 +128,12 @@ if (support && support.setContext) support.setContext(() => {
   return { loading: !ready, script }; // loading: main attaches the file's structural fingerprint
 });
 
+// The OFFERED report only (sent when the user presses Send report after an error): the element types 20 either side of
+// the cursor with their text lengths. Never text, character or scene names.
+if (support && support.setReportContext) support.setReportContext(() => ({
+  script: support.pmSequence ? support.pmSequence(view && view.state, { around: 20 }) : null, ready, pages: pagination ? pagination.pageCount : null,
+}));
+
 // ------------------------------------------------------------------ document <-> files
 
 function parseFile(text, format) {

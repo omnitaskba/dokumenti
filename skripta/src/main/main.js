@@ -78,6 +78,8 @@ const support = require('./generated/support-main')({
   settings: { get: () => settings.load().diagnostics, set: d => settings.update({ diagnostics: d }) },
   // a page error while its document loads gets that file's structural fingerprint (never its name or content)
   docFile: wc => { const d = docs.get(wc.id); return (d && d.filePath) || null; },
+  // the OFFERED report only (sent when the user presses Send report): settings as booleans and enums
+  reportSettings: () => { const s = settings.load(); return { language: i18n.getLanguage(), spelling: s.spelling !== false }; },
 });
 // In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
 // Settings "Updates" block; installs by saving every script like --save-all-and-quit (saveAllDocs), then restarting.
@@ -388,14 +390,14 @@ async function openPath(file, { bookmark = null } = {}) {
     loaded = loadFile(file);
     support.fileEvent({ action: 'open', format: formatOf(file), ok: true, size: Buffer.byteLength(loaded.text) });
   } catch (e) {
-    support.fileEvent({ action: 'open', format: OPENABLE.includes(ext(file)) ? formatOf(file) : 'none', ok: false, error: e, size: fileSize(file), path: file, stage: e && e.diagStage });
+    support.fileEvent({ action: 'open', format: OPENABLE.includes(ext(file)) ? formatOf(file) : 'none', ok: false, error: e, size: fileSize(file), path: file, stage: e && e.diagStage, box: !TEST_MODE || SMOKE });
     console.error('[skripta] open failed:', e.message); // the raw error (with its path) only here
     if (stop) stop();
     // a refused or vanished file leaves Open Recent, said in the same message (no second dialog)
     const forgotten = forgetRecent(file);
     const detail = saveError.openErrorDetail(e, path.basename(file), t) + (forgotten ? '\n\n' + t('dialog.openError.removedFromRecent') : '');
     // (the smoke run shows it too, through its stubbed dialog)
-    if (!TEST_MODE || SMOKE) await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail });
+    if (!TEST_MODE || SMOKE) await support.failureBox(null, { type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail });
     return null;
   }
   noteRecent(file, bookmark);
@@ -472,7 +474,7 @@ async function saveDoc(doc, payload, saveAs) {
     writeOut(target, text); // in a Mac App Store copy in place (write-file.js writeInPlace), else atomically
     support.fileEvent({ action: 'save', format, ok: true, size: Buffer.byteLength(text) });
   } catch (e) {
-    support.fileEvent({ action: 'save', format, ok: false, error: e, size: Buffer.byteLength(text), stage: 'write', window: doc.win });
+    support.fileEvent({ action: 'save', format, ok: false, error: e, size: Buffer.byteLength(text), stage: 'write', window: doc.win, box: !doc.silent });
     // a Mac App Store copy without access to the file (e.g. one dropped on the window, if the sandbox granted it for
     // reading only): the Save dialog grants it, so ask there (once; the same file may be picked again)
     if (MAS && !saveAs && !doc.silent && !doc.forcedTarget && !(SMOKE && doc.smokeTarget) && (e.code === 'EPERM' || e.code === 'EACCES')) {
@@ -482,7 +484,7 @@ async function saveDoc(doc, payload, saveAs) {
     console.error('[skripta] save failed:', e.message); // the raw error (with its path) only here
     const detail = saveError.saveErrorDetail(e, path.basename(target), t);
     if (doc.silent) doc.silentError = detail;
-    else await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail });
+    else await support.failureBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail });
     return false;
   }
   if (!(SMOKE && doc.smokeTarget)) {
@@ -711,7 +713,8 @@ async function exportOrPrint(doc, job, kind) {
   } catch (e) {
     console.error('[skripta] ' + kind + ' failed:', e.message); // the raw error (with its path) only here
     const detail = target ? saveError.saveErrorDetail(e, path.basename(target), t) : undefined;
-    if (!TEST_MODE) await dialog.showMessageBox(doc.win, { type: 'error', message: t(kind === 'pdf' ? 'dialog.pdfFailed' : 'dialog.printFailed'), detail });
+    support.fileFailure({ action: kind === 'pdf' ? 'export' : 'print', format: kind === 'pdf' ? 'pdf' : 'fountain', error: e, stage: kind === 'pdf' ? 'export.pdf' : 'print', window: doc.win, box: !TEST_MODE });
+    if (!TEST_MODE) await support.failureBox(doc.win, { type: 'error', message: t(kind === 'pdf' ? 'dialog.pdfFailed' : 'dialog.printFailed'), detail });
     doc.lastPrint = { ok: false, error: e.message, detail };
     return doc.lastPrint;
   }

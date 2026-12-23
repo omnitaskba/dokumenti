@@ -22,7 +22,7 @@ const MAIN_TARGET = path.join(root, 'src', 'main', 'generated');
 // plus the support module (report form, opt-in diagnostics; see ../dokumenti-ui/support/support-main.js)
 const MAIN_FILES = ['about/about-main.js', 'about/about-preload.js',
   'support/support-main.js', 'support/support-preload.js', 'support/support-server.js', 'support/feedback-core.js',
-  'support/diagnostics-core.js', 'support/file-fingerprint.js', 'support/support-strings.json', 'support/stub-server.js', 'support/support-smoke.js',
+  'support/diagnostics-core.js', 'support/file-fingerprint.js', 'support/report-core.js', 'support/support-strings.json', 'support/stub-server.js', 'support/support-smoke.js',
   // the in-app updater (see ../dokumenti-ui/update/update-main.js; needs support-server.js above)
   'update/update-main.js', 'update/update-preload.js', 'update/update-core.js', 'update/win-installer.js',
   'update/update-strings.json', 'update/update-stub-server.js', 'update/update-smoke.js',

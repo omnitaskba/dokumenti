@@ -1486,6 +1486,34 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     } finally { await stub.close(); }
   });
 
+  await test('support: the offered report in Skripta (failed open/save/print boxes carry the offer; element sequence around the cursor without text; leak test)', () => {
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /if \(!TEST_MODE \|\| SMOKE\) await support\.failureBox\(null, \{ type: 'error', message: t\('dialog\.openFailed'/);
+    assert.match(main, /else await support\.failureBox\(doc\.win, \{ type: 'error', message: t\('dialog\.saveFailed'\), detail \}\);/);
+    assert.match(main, /if \(!TEST_MODE\) await support\.failureBox\(doc\.win, \{ type: 'error', message: t\(kind === 'pdf'/);
+    const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'app.js'), 'utf8');
+    assert.match(app, /support\.setReportContext\(\(\) => \(\{\s*script: support\.pmSequence \? support\.pmSequence\(view && view\.state, \{ around: 20 \}\)/);
+    // the real schema, a script full of markers: the sequence has types and lengths only
+    const vm = require('vm');
+    const sandbox = { document: { visibilityState: 'visible', hasFocus: () => true }, devicePixelRatio: 1, innerWidth: 1000, innerHeight: 700 };
+    sandbox.window = sandbox;
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'renderer', 'generated', 'support-settings.js'), 'utf8'), sandbox);
+    const fx = require(path.join(root, '..', 'dokumenti-ui', 'support', 'report-fixtures.js'));
+    const { Schema } = require('prosemirror-model');
+    const { EditorState, TextSelection } = require('prosemirror-state');
+    const schema = new Schema({ nodes: { doc: { content: 'block+' }, text: { group: 'inline' },
+      scene: { group: 'block', content: 'text*' }, action: { group: 'block', content: 'text*' }, character: { group: 'block', content: 'text*' }, dialogue: { group: 'block', content: 'text*' } } });
+    const blocks = [];
+    for (let i = 0; i < 30; i++) for (const [n, x] of [['scene', 'INT. KUĆA IVANA HORVATA - NOĆ'], ['character', 'IVAN HORVAT'], ['dialogue', 'Plata Ivan 58302917, Sarajevo, ivan@example.com'], ['action', 'Tajna Povjerljivo Zmajevac']]) blocks.push(schema.node(n, null, [schema.text(x)]));
+    const doc = schema.node('doc', null, blocks);
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, doc.content.size - 3) });
+    const seq = JSON.parse(JSON.stringify(sandbox.DokumentiSupport.pmSequence(state, { around: 20 })));
+    assert.deepStrictEqual(fx.leaks(seq), []);
+    assert.strictEqual(seq.count, 120);
+    assert.ok(seq.items.length === 21 && seq.items.every(it => /^(scene|character|dialogue|action)$/.test(it.n) && Number.isInteger(it.x)));
+    assert.ok(require('../scripts/sync-ui').MAIN_FILES.includes('support/report-core.js'));
+  });
+
   await test('support: Skripta wiring (Help menu, About button, file events, fixed usage ids, settings entry default off, Settings section)', () => {
     const main = read('src/main/main.js');
     assert.match(main, /report: support\.menuItem\(\)/); // Help ▸ Report… (src/main/menu.js puts it in Help on every platform)
@@ -1494,13 +1522,14 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     assert.match(main, /app: 'skripta'/);
     assert.match(main, /support\.afterLaunch\(/);
     assert.ok(main.indexOf('support.afterLaunch(') > main.indexOf("if (SMOKE_HOST) return"), 'no prompt in smoke / save-all runs');
-    // every file event: only action, format, ok, error, size, plus for a failure the stage, the window and the path
-    // (the path only lets support-main read the file's structural fingerprint; it is never sent)
+    // every file event: only action, format, ok, error, size, plus for a failure the stage, the window, the path and
+    // box (the path only lets support-main read the file's structural fingerprint; it is never sent; box: the app shows
+    // its own message box, where the offer to send a report goes)
     const events = [...main.matchAll(/support\.fileEvent\((\{[^}]*\})\)/g)].map(m => m[1]);
     assert.ok(events.length >= 5, events.length + ' file events');
     for (const ev of events) {
       const keys = [...ev.matchAll(/(\w+):/g)].map(m => m[1]);
-      assert.deepStrictEqual(keys.filter(k => !['action', 'format', 'ok', 'error', 'size', 'stage', 'window', 'path'].includes(k)), [], ev);
+      assert.deepStrictEqual(keys.filter(k => !['action', 'format', 'ok', 'error', 'size', 'stage', 'window', 'path', 'box'].includes(k)), [], ev);
       if (/path:/.test(ev)) assert.match(ev, /ok: false/, 'a path only with a failure');
       assert.match(ev, /action: '(open|save)'/);
     }
