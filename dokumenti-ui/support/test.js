@@ -1079,6 +1079,23 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     assert.strictEqual(sup.windows.offer, null, 'no second window after the box');
   });
 
+  await test('offer: a page dialog or menu holds the offer back, a non-modal [role=dialog] (comment threads) does not', async () => {
+    const src = fs.readFileSync(path.join(__dirname, 'support-main.js'), 'utf8');
+    const sel = /querySelectorAll\('([^']+)'\)\]\.some\(vis\)/.exec(src)[1].split(', ');
+    assert.deepStrictEqual(sel, ['dialog[open]', '[role=alertdialog]', '[aria-modal=true]', '.modal', '.dk-menu']);
+    const h = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: '' } } });
+    h.support.allowOffersInTest(true);
+    let modal = true;
+    h.docWin.page = code => (/querySelectorAll/.test(code) ? modal : null);
+    await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f (app.js:1:2)', source: 'uncaught' });
+    await wait(700);
+    assert.strictEqual(h.support.windows.offer, null, 'held back while the page shows a dialog');
+    assert.strictEqual(h.support.offers.queue[0].waited, 'page-dialog');
+    modal = false;
+    assert.ok(await until(() => h.support.windows.offer, 4000), 'shown once it closed');
+    h.support.windows.offer.close();
+  });
+
   await test('offer: a crashed page is offered after the window recovers, and kept for the next launch if not answered', async () => {
     const h = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: '' } } });
     const sup = h.support;

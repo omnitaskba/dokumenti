@@ -203,7 +203,8 @@ module.exports = async function supportSmoke(support, { viaMenu, setLanguage, sh
         const before5 = stub.requests.length;
         await support.testErrors(parent);
         const ow = await until(() => support.windows.offer, 15000);
-        if (!ow || !(await loaded(ow))) fails.push('no offer for a test error');
+        const waited = () => support.offers.queue.map(e => e.waited || 'queued').join('/') || 'none queued';
+        if (!ow || !(await loaded(ow))) fails.push('no offer for a test error (' + waited() + ')');
         else {
           await sleep(300);
           const od = await js(ow, `(() => ({ title: document.getElementById('offer-title').textContent, lang: document.documentElement.lang,
@@ -243,7 +244,7 @@ module.exports = async function supportSmoke(support, { viaMenu, setLanguage, sh
         }
         // the other test error (main or page) is the session's second offer: Not now sends nothing
         const ow2 = await until(() => support.windows.offer, 15000);
-        if (!ow2 || !(await loaded(ow2))) fails.push('no second offer');
+        if (!ow2 || !(await loaded(ow2))) fails.push('no second offer (' + waited() + ')');
         else {
           const n0 = stub.requests.length;
           await click(ow2, '#offer-notnow');

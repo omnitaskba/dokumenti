@@ -753,7 +753,8 @@ module.exports = function createSupport(opts) {
     if (showTimer.unref) showTimer.unref();
   }
   const MODAL_CHECK = `(() => { const vis = el => !el.hidden && !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
-    return [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true], .modal, .dk-menu')].some(vis); })()`;
+    return [...document.querySelectorAll('dialog[open], [role=alertdialog], [aria-modal=true], .modal, .dk-menu')].some(vis); })()`;
+  // (not every [role=dialog]: Slova's comment threads beside the page are non-modal "dialogs" that stay on screen)
   async function busy(parent) {
     if (Object.values(windows).some(w => w && !w.isDestroyed())) return 'support-window';
     if ((dialog && dialog.__dkOpenBoxes) > 0) return 'message-box';
