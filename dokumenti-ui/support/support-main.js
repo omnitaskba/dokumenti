@@ -18,6 +18,10 @@
 //   support.fileEvent({ action: 'open'|'save', format, ok, error, size })   format: 'xlsx', '.xlsx' or the file's path
 //                                   (only its extension is kept, never the name)
 //   support.refresh()               after a language change
+//   opts.docFile(webContents)       optional: the path of the document shown in that window, for a page error that
+//                                   happens while the document loads (its structural fingerprint is attached)
+//   opts.allow                      optional: the app's own identifiers that may stay quoted in error messages
+//   support.fileFailure({…}) / support.report(proc, err, { source, context, window })   see below
 // The app's renderer windows talk to it through their own invoke bridge (channels support:*, see support-settings.js);
 // the Help tab's "Report a problem" / "Request a feature" buttons invoke 'support:open-feedback' with 'problem' /
 // 'request' to open the form with that type preselected (the app's renderer counts them as usage `app.report` /
@@ -149,7 +153,7 @@ module.exports = function createSupport(opts) {
     if (!Number.isFinite(size) && f.bytes) size = f.bytes.length;
     const err = f.error instanceof Error || (f.error && typeof f.error === 'object') ? f.error : new Error(String(f.error));
     const source = f.action === 'print' ? 'print' : f.action === 'export' ? 'export' : 'file';
-    return report('main', err, { source, window: f.window, file: { action: f.action, format: fmt, stage: f.stage || (err && err.diagStage), size, fp } });
+    return report('main', err, { source, window: f.window, context: f.context, file: { action: f.action, format: fmt, stage: f.stage || (err && err.diagStage), size, fp } });
   }
 
   let build;
@@ -340,12 +344,27 @@ module.exports = function createSupport(opts) {
   // from any of the app's windows (Settings section, error forwarding, usage, the privacy link, the Help tab's report buttons)
   ipcMain.handle('support:open-external', (_e, url) => openExternal(url));
   ipcMain.handle('support:open-feedback', (e, type) => { openFeedback(BrowserWindow.fromWebContents(e.sender), { type }); return true; });
-  ipcMain.handle('support:error', (_e, err) => {
+  // A page error. When the page says it happened while its document was still loading (context.loading === true: the
+  // file is parsed in the page, e.g. Slova's docx import), the app's opts.docFile(webContents) names that window's
+  // file and its structural fingerprint goes with the report (the path is only used to look).
+  ipcMain.handle('support:error', (e, err) => {
     if (!client.enabled() || !err || typeof err !== 'object') return false;
     const c = v => (typeof v === 'string' ? v.slice(0, 20000) : undefined);
-    const source = ['uncaught', 'rejection', 'test'].includes(err.source) ? err.source : undefined;
-    return client.error('renderer', { name: c(err.name) || 'Error', message: c(err.message) || '', stack: c(err.stack) },
-      { source, context: err.context && typeof err.context === 'object' ? err.context : undefined });
+    const source = ['uncaught', 'rejection', 'caught', 'test'].includes(err.source) ? err.source : undefined;
+    const context = err.context && typeof err.context === 'object' ? err.context : undefined;
+    let file;
+    if (context && context.loading === true && typeof opts.docFile === 'function') {
+      try {
+        const p = opts.docFile(e.sender);
+        if (p) {
+          const format = diagnostics.formatOf(p);
+          let size;
+          try { size = require('fs').statSync(p).size; } catch (x) { /* gone */ }
+          file = { action: 'open', format, stage: 'load', size, fp: fileFingerprint.fingerprint(p, { format }) };
+        }
+      } catch (x) { file = undefined; }
+    }
+    return client.error('renderer', { name: c(err.name) || 'Error', message: c(err.message) || '', stack: c(err.stack) }, { source, context, file });
   });
   ipcMain.handle('support:track', (_e, id) => { client.track(id); return true; });
   ipcMain.handle('support:crumb', (_e, name) => { client.crumb(name); return true; });

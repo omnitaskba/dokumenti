@@ -98,8 +98,10 @@ function keepQuoted(inner, before, allow) {
   if (/^[a-z_$][\w$:.-]{0,59}$/.test(inner) && TEMPLATE_BEFORE.test(before)) return true;
   return false;
 }
+// XML/HTML tags in a message carry element and attribute names, which can be data (<Imenik>, <Ivan_Horvat id="7">)
+const TAG_RE = /<\/?(?!(?:path|file|email|user|url|ip|uuid|n|str|tag|anonymous)>)[A-Za-z_][\w.:-]{0,100}(?:\s[^<>]{0,300})?\/?>/g;
 function scrubMessage(input, ctx = {}) {
-  const s = scrub(input, ctx);
+  const s = scrub(input, ctx).replace(TAG_RE, '<tag>');
   const allow = ctx.allow instanceof Set ? ctx.allow : new Set(ctx.allow || []);
   return s.replace(QUOTE_RE, (m, ...groups) => {
     const offset = groups[groups.length - 2];
@@ -170,7 +172,7 @@ function sanitizeShape(v, maxBytes, ctx = {}) {
   return Buffer.byteLength(JSON.stringify(out)) > maxBytes ? null : out;
 }
 
-const SOURCES = ['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'test'];
+const SOURCES = ['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'caught', 'test'];
 const FILE_ACTIONS = ['open', 'save', 'import', 'export', 'print'];
 const STAGE_RE = /^[a-z0-9._:-]{1,60}$/;
 const CRUMB_RE = /^[a-z0-9._:+-]{1,60}$/;

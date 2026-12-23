@@ -8,8 +8,11 @@
      DokumentiSupport.setContext(() => ({ … }))        the app's structural context at the time of an error (node
                                                        types, counts, buckets; never text, values or names). Must be
                                                        cheap and synchronous; errors in it are ignored.
+     DokumentiSupport.caught(err)                      an error the app caught and only logged, reported too
      DokumentiSupport.crumb(invoke, 'dialog.find')     an extra breadcrumb (an id /^[a-z0-9._:+-]{1,60}$/)
      DokumentiSupport.snapshot()                       the context now (main asks for it after a failed file operation)
+     DokumentiSupport.pmShape(editorState)             a ProseMirror state's shape for setContext: selection kind, node
+                                                       type names around it, node type counts
      DokumentiSupport.track(invoke, 'format.bold')     a usage counter (fire and forget)
      const section = DokumentiSupport.mountDiagnostics(el, invoke)   the Settings "Diagnostics" section in `el`;
                                                        section.refresh() after a language change
@@ -61,6 +64,43 @@
     return out;
   }
 
+  // ---- ProseMirror shape (Slova, Skripta): node TYPE names and counts only, never text, marks' values or attrs.
+  // pmShape(state, { countLimit }) -> { selection: { kind, empty, depth, ancestors, before, after, span? }, counts, nodes }
+  function pmShape(state, { countLimit = 200000, marks = false } = {}) {
+    const out = {};
+    if (!state || !state.doc) return out;
+    const sel = state.selection;
+    try {
+      const $from = sel.$from, $to = sel.$to;
+      const ancestors = [];
+      for (let d = 0; d <= $from.depth && ancestors.length < 12; d++) ancestors.push($from.node(d).type.name);
+      const j = sel.toJSON ? sel.toJSON() : {};
+      out.selection = {
+        kind: typeof j.type === 'string' ? j.type : 'unknown', empty: !!sel.empty, depth: $from.depth, ancestors,
+        before: $from.nodeBefore ? $from.nodeBefore.type.name : null, after: $from.nodeAfter ? $from.nodeAfter.type.name : null,
+        atStart: $from.parentOffset === 0, atEnd: $from.parentOffset === $from.parent.content.size,
+      };
+      if (!sel.empty) out.selection.span = $from.sameParent($to) ? 'same-block' : 'multi-block';
+      if (j.type === 'node' && sel.node) out.selection.node = sel.node.type.name;
+    } catch (e) { out.selection = { error: true }; }
+    try {
+      const counts = {}, markCounts = {};
+      let n = 0;
+      state.doc.descendants(node => {
+        if (++n > countLimit) return false;
+        const k = node.type.name;
+        if (/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(k)) counts[k] = (counts[k] || 0) + 1;
+        if (marks && node.marks) for (const mk of node.marks) { const mn = mk.type.name; if (/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(mn)) markCounts[mn] = (markCounts[mn] || 0) + 1; }
+        return true;
+      });
+      out.counts = counts;
+      if (marks) out.marks = markCounts;
+      out.nodes = n;
+      out.docSize = state.doc.content.size;
+    } catch (e) { /* ignore */ }
+    return out;
+  }
+
   // ---- breadcrumbs: names of actions, never what was typed. Sent to main only while diagnostics are on (asked at
   // start and whenever the window gets the focus back, e.g. after Settings).
   const KEYS = { Backspace: 'backspace', Delete: 'delete', Enter: 'enter', Tab: 'tab', Escape: 'escape', ArrowLeft: 'left', ArrowRight: 'right',
@@ -108,25 +148,41 @@
     } catch (e) { /* ignore */ }
   }
 
+  let sent = 0;
+  const sentErrors = new WeakSet();
+  let forwardInvoke = null;
+  // caught(err): an error the app caught and only logged (a toolbar command, a menu command, an editor exception):
+  // reported like an uncaught one, source 'caught'. Needs forwardErrors() first; once per error object.
+  function caught(err) {
+    const e = err && typeof err === 'object' && err.error && typeof err.error === 'object' ? err.error : err;
+    if (!forwardInvoke || !e || typeof e !== 'object' || sentErrors.has(e)) return;
+    sentErrors.add(e);
+    sendError(forwardInvoke, e.name || 'Error', e.message, e.stack, 'caught');
+  }
+  function sendError(invoke, name, message, stack, source) {
+    if (sent >= 20) return;
+    sent++;
+    let context;
+    try { context = snapshot(); } catch (e) { context = undefined; }
+    try { Promise.resolve(invoke('support:error', { name: String(name || 'Error'), message: String(message || ''), stack: stack ? String(stack) : undefined, source, context })).catch(() => {}); } catch (e) { /* ignore */ }
+  }
+
   function forwardErrors(invoke) {
-    let n = 0;
     startCrumbs(invoke);
-    const send = (name, message, stack, source) => {
-      if (n >= 20) return;
-      n++;
-      let context;
-      try { context = snapshot(); } catch (e) { context = undefined; }
-      try { Promise.resolve(invoke('support:error', { name: String(name || 'Error'), message: String(message || ''), stack: stack ? String(stack) : undefined, source, context })).catch(() => {}); } catch (e) { /* ignore */ }
+    forwardInvoke = invoke;
+    const send = (name, message, stack, source, err) => {
+      if (err && typeof err === 'object') { if (sentErrors.has(err)) return; sentErrors.add(err); }
+      return sendError(invoke, name, message, stack, source);
     };
     window.addEventListener('error', e => {
       const err = e.error;
       const test = err && /^Dokumenti diagnostics test/.test(String(err.message || ''));
-      if (err && typeof err === 'object') send(err.name, err.message, err.stack, test ? 'test' : 'uncaught');
+      if (err && typeof err === 'object') send(err.name, err.message, err.stack, test ? 'test' : 'uncaught', err);
       else if (e.message) send('Error', e.message, '', 'uncaught');
     });
     window.addEventListener('unhandledrejection', e => {
       const r = e.reason;
-      if (r && typeof r === 'object') send(r.name || 'UnhandledRejection', r.message, r.stack, 'rejection');
+      if (r && typeof r === 'object') send(r.name || 'UnhandledRejection', r.message, r.stack, 'rejection', r);
       else send('UnhandledRejection', String(r), '', 'rejection');
     });
   }
@@ -188,5 +244,5 @@
     return { refresh, element: el, state: () => d };
   }
 
-  window.DokumentiSupport = { forwardErrors, track, mountDiagnostics, setContext, snapshot, crumb, keyName };
+  window.DokumentiSupport = { forwardErrors, caught, track, mountDiagnostics, setContext, snapshot, crumb, keyName, pmShape };
 })();

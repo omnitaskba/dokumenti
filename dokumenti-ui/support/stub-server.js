@@ -85,7 +85,7 @@ function shapeProblem(v, depth, where) {
   return null;
 }
 function errorExtrasProblem(e) {
-  if (e.source !== undefined && !['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'test'].includes(e.source)) return 'source';
+  if (e.source !== undefined && !['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'caught', 'test'].includes(e.source)) return 'source';
   if (e.crumbs !== undefined) {
     if (!Array.isArray(e.crumbs) || e.crumbs.length > 30) return 'crumbs';
     for (const c of e.crumbs) {

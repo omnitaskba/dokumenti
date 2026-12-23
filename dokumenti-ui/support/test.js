@@ -461,6 +461,9 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
       ['phone 0038761123456 total 12345', 'phone <n> total 12345'],
       ['mail jane.doe@example.com', 'mail <email>'],
       [`reading 'Plate'`, `reading 'Plate'`],
+      ['The file ends before <Imenik> (opened on line 3) is closed', 'The file ends before <tag> (opened on line 3) is closed'],
+      ['Mismatched </Ivan_Horvat> after <osoba id="7" ime="Ana">', 'Mismatched <tag> after <tag>'],
+      ['keep <path> and <anonymous>', 'keep <path> and <anonymous>'],
     ];
     for (const [input, want] of cases) assert.strictEqual(m(input), want, input);
     // the stack header is a message; frames are code (positions such as :107:25145 and big minified columns stay)
