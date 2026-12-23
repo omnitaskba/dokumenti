@@ -164,7 +164,7 @@ function privacyBody(lang, days) {
 <p class="muted">Posljednja izmjena: 23. 12. 2026.</p>
 
 <h2>Dijagnostika je isključena dok ne kažete „da“</h2>
-<p>Aplikacija vas pita želite li slati anonimnu dijagnostiku. Dok ne pristanete, ne šalje se ništa. Ako pristanete, aplikacija povremeno šalje sljedeće:</p>
+<p>Aplikacija vas pita želite li slati anonimnu dijagnostiku. Dok ne pristanete, ne šalje se ništa (osim izvještaja o grešci koji sami odlučite poslati, vidi „Kada nešto pođe po zlu“). Ako pristanete, aplikacija povremeno šalje sljedeće:</p>
 <ul>
   <li><strong>Nasumični ID instalacije</strong> koji aplikacija sama napravi. Nije povezan s vama, s vašim računarom ni s nalogom, i možete ga ponovo postaviti.</li>
   <li><strong>Podatke o aplikaciji i sistemu:</strong> naziv aplikacije, verziju i build, operativni sistem i njegovu verziju (npr. „macOS 15.1“), vrstu procesora (arm64 ili x64) i jezik aplikacije.</li>
@@ -182,9 +182,14 @@ function privacyBody(lang, days) {
 <h2>Kako isključiti i obrisati podatke</h2>
 <p>Dijagnostiku možete isključiti u postavkama aplikacije, kad god želite. Tamo je i dugme za brisanje vaših dijagnostičkih podataka: ono briše sve što je na serveru spremljeno uz vaš ID instalacije. Ostaju samo zbirne brojke koje ne sadrže nijedan ID.</p>
 
+<h2>Kada nešto pođe po zlu</h2>
+<p>Ako aplikacija naiđe na grešku (na primjer, prestane raditi ili se datoteka ne može otvoriti, sačuvati, izvesti ili odštampati), može vas pitati želite li poslati izvještaj. Ništa se ne šalje dok ne pritisnete „Pošalji izvještaj“, bez obzira na to da li je dijagnostika uključena ili isključena, a prije toga možete otvoriti „Pogledaj šta se šalje“ i pročitati tačan izvještaj.</p>
+<p>Izvještaj sadrži ono što sadrži i dijagnostički izvještaj o grešci (poruku greške i stek bez putanja, imena i e-mail adresa, aplikaciju, sistem i verziju, posljednje radnje prije greške kao nazive, npr. key.enter ili file.save) i dodatne tehničke detalje o grešci: strukturu oko mjesta greške kao nazive elemenata i tipova, uz samo vrstu i dužinu svake vrijednosti, za datoteku koja se nije mogla otvoriti spisak njenih unutrašnjih dijelova s veličinama i nazive njenih XML elemenata, posljednje redove grešaka i upozorenja iz dnevnika aplikacije, podatke o grafici i ekranima te neke postavke kao uključeno/isključeno. Nikada ne sadrži sadržaj dokumenata, vrijednosti ili tekst ćelija, nazive listova, datoteka ili foldera, putanje, spisak nedavnih datoteka niti samu datoteku: nijedna datoteka se nikada ne šalje.</p>
+<p>Ako upišete napomenu u „Šta ste radili?“, šalje se onako kako ste je napisali, bez putanja do datoteka i e-mail adresa, zato ne upisujte ništa lično. Kada je dijagnostika uključena, izvještaj nosi vaš anonimni dijagnostički ID, pa ga „Obriši moje dijagnostičke podatke“ također briše; kada je isključena, ne nosi nikakav identifikator. Izvještaji se čuvaju kao i uzorci grešaka (${days} dana), najviše posljednjih 10 po grešci.</p>
+
 <h2>Provjera novih verzija</h2>
 <p>Aplikacije preuzete s ove stranice ili s GitHuba provjeravaju ima li nova verzija tako što ovaj server pitaju za broj najnovije verzije. Pri tome šalju samo naziv aplikacije, njenu verziju i vrstu sistema (macOS ili Windows, arm64 ili x64), jezik aplikacije (da bi opis novosti stigao na tom jeziku), te da li je to prva provjera te aplikacije uopšte i njena prva provjera tog dana. Provjeru možete isključiti u postavkama aplikacije. Server čuva samo dnevne zbirne brojke: koliko je aplikacija provjeravalo, po aplikaciji, verziji i vrsti sistema, i koliko ih je provjeravalo prvi put. Uz te brojke se ne čuva nijedan identifikator, IP adresa ni vrijeme, samo datum. Nove verzije se preuzimaju s GitHuba.</p>
-<p>Primjerci instalirani iz Mac App Storea ili Microsoft Storea ne provjeravaju nove verzije na ovom serveru: njih ažurira sama prodavnica. Dijagnostika uz pristanak, „Prijavi problem“ i, u Skripti, AI prijedlozi rade isto u svakom primjerku.</p>
+<p>Primjerci instalirani iz Mac App Storea ili Microsoft Storea ne provjeravaju nove verzije na ovom serveru: njih ažurira sama prodavnica. Dijagnostika uz pristanak, izvještaji o greškama, „Prijavi problem“ i, u Skripti, AI prijedlozi rade isto u svakom primjerku.</p>
 
 <h2>AI prijedlozi u Skripti su isključeni dok ih ne uključite</h2>
 <p>Skripta može predložiti Treatment scene: kratak opis onoga što se u sceni dešava. Druge aplikacije Dokumenti to nemaju. AI prijedlozi su isključeni dok ih ne uključite: Skripta vas pita kad prvi put zatražite prijedlog, a možete ih uključiti i u Postavkama ▸ AI prijedlozi. Tamo ih možete isključiti kad god želite. Dok su isključeni, Skripta za njih ne šalje ništa.</p>
@@ -217,7 +222,7 @@ function privacyBody(lang, days) {
 <p class="muted">Last updated: 23 December 2026.</p>
 
 <h2>Diagnostics are off unless you say yes</h2>
-<p>The app asks whether you want to send anonymous diagnostics. Until you agree, nothing is sent. If you agree, the app sends the following from time to time:</p>
+<p>The app asks whether you want to send anonymous diagnostics. Until you agree, nothing is sent (except an error report you choose to send, see “When something goes wrong”). If you agree, the app sends the following from time to time:</p>
 <ul>
   <li><strong>A random install ID</strong> that the app makes up itself. It is not linked to you, your computer or any account, and you can reset it.</li>
   <li><strong>App and system details:</strong> app name, version and build, operating system and its version (for example “macOS 15.1”), processor type (arm64 or x64) and the app’s language.</li>
@@ -235,9 +240,14 @@ function privacyBody(lang, days) {
 <h2>How to turn it off and delete your data</h2>
 <p>You can turn diagnostics off in the app’s settings at any time. The same place has a button to delete your diagnostics data: it deletes everything the server stored with your install ID. Only the totals that contain no ID remain.</p>
 
+<h2>When something goes wrong</h2>
+<p>If an app runs into an error (for example it crashes, or a file could not be opened, saved, exported or printed), it may ask whether you want to send a report. Nothing is sent unless you press Send report, whether diagnostics are on or off, and you can first open “See what is sent” to read the exact report.</p>
+<p>The report contains what a diagnostics error report contains (the error message and stack with paths, names and e-mail addresses removed, the app, system and version, the last actions before the error as names such as key.enter or file.save) plus more technical detail about the failure: the structure around it as element and type names with only the kind and length of each value, for a file that failed to open the list of its internal parts with their sizes and their XML element names, recent error and warning lines from the app’s log, graphics and display facts, and some settings as on/off values. It never contains document contents, cell values or text, sheet, file or folder names, paths, the list of recent files, or the file itself: no file is ever uploaded.</p>
+<p>If you write a note in “What were you doing?”, it is sent as you wrote it, with file paths and e-mail addresses removed, so please leave out anything personal. With diagnostics on, the report carries your anonymous diagnostics ID, so “Delete my diagnostics data” also removes it; with diagnostics off it carries no identifier. Reports are kept like error samples (${days} days), at most the latest 10 per error.</p>
+
 <h2>Checking for new versions</h2>
 <p>The apps downloaded from this website or from GitHub check for updates by asking this server for the latest version number. They send only the app name, its version and the system type (macOS or Windows, arm64 or x64), the app’s language (so that the list of changes comes in that language), and whether this is the app’s first check ever and its first check of the day. You can turn this off in the app’s settings. The server keeps only daily totals: how many apps checked, by app, version and system type, and how many of them were checking for the first time. No identifier, IP address or time is stored with them, only the date. New versions are downloaded from GitHub.</p>
-<p>Copies installed from the Mac App Store or the Microsoft Store do not check this server for updates: the store updates them. Opt-in diagnostics, “Report a problem” and, in Skripta, AI suggestions work the same in every copy.</p>
+<p>Copies installed from the Mac App Store or the Microsoft Store do not check this server for updates: the store updates them. Opt-in diagnostics, error reports, “Report a problem” and, in Skripta, AI suggestions work the same in every copy.</p>
 
 <h2>AI suggestions in Skripta are off unless you turn them on</h2>
 <p>Skripta can suggest a summary of a scene for the treatment: a few sentences about what happens in it. No other Dokumenti app has this. AI suggestions are off until you turn them on: Skripta asks the first time you ask for a suggestion, and you can also turn them on in Settings ▸ AI suggestions. You can turn them off there at any time. While they are off, Skripta sends nothing for them.</p>
@@ -282,7 +292,7 @@ function termsBody(lang) {
 <article class="card prose">
 <h1>Uslovi korištenja</h1>
 <p class="lead">Aplikacije Dokumenti su besplatne i slobodan softver. Ovi uslovi objašnjavaju nekoliko pravila za njihovo korištenje i za online servise koji idu uz njih.</p>
-<p class="muted">Posljednja izmjena: 21. 12. 2026.</p>
+<p class="muted">Posljednja izmjena: 23. 12. 2026.</p>
 
 <h2>Ko smo mi</h2>
 <p>Ove uslove daje OMNITASK d.o.o. Sarajevo, Bosna i Hercegovina („mi“), koji objavljuje aplikacije Dokumenti (Tabele, Slova, Skripta i XML Prikaz) i vodi ovu web stranicu.</p>
@@ -299,7 +309,7 @@ function termsBody(lang) {
 <p>Ništa u ovim uslovima ne ograničava prava koja kao potrošač imate po obaveznim propisima svoje zemlje.</p>
 
 <h2>Online servisi</h2>
-<p>Aplikacije rade bez interneta. Neke funkcije koriste naše servere: provjera novih verzija (samo u primjercima preuzetim s ove stranice ili s GitHuba), dijagnostika ako na nju pristanete, „Prijavi problem“ i, u Skripti, AI prijedlozi. Svi su neobavezni i besplatni. Možemo ih kad god promijeniti, ograničiti ili ugasiti i ne garantujemo da će biti dostupni.</p>
+<p>Aplikacije rade bez interneta. Neke funkcije koriste naše servere: provjera novih verzija (samo u primjercima preuzetim s ove stranice ili s GitHuba), dijagnostika ako na nju pristanete, izvještaj o grešci koji odlučite poslati, „Prijavi problem“ i, u Skripti, AI prijedlozi. Svi su neobavezni i besplatni. Možemo ih kad god promijeniti, ograničiti ili ugasiti i ne garantujemo da će biti dostupni.</p>
 <p>Koristite ih pošteno: ne koristite ih automatizovano, ne šaljite im više nego što traži uobičajeno korištenje, ne zaobilazite njihova ograničenja i ne koristite ih da naštetite drugima ili servisu. Ono što pošaljete kroz „Prijavi problem“ postaje javni issue na GitHubu, pa šaljite samo ono što smijete objaviti.</p>
 <p>Kako ovi servisi postupaju s podacima opisano je na stranici <a href="/privacy?lang=bs">Privatnost</a>.</p>
 
@@ -327,7 +337,7 @@ function termsBody(lang) {
 <article class="card prose">
 <h1>Terms of use</h1>
 <p class="lead">The Dokumenti apps are free of charge and free software. These terms explain the few rules for using them and the online services that come with them.</p>
-<p class="muted">Last updated: 21 December 2026.</p>
+<p class="muted">Last updated: 23 December 2026.</p>
 
 <h2>Who we are</h2>
 <p>These terms are from OMNITASK d.o.o. Sarajevo, Bosnia and Herzegovina (“we”), which publishes the Dokumenti apps (Tabele, Slova, Skripta and XML Prikaz) and runs this website.</p>
@@ -344,7 +354,7 @@ function termsBody(lang) {
 <p>Nothing in these terms limits the rights you have as a consumer under the mandatory law of your country.</p>
 
 <h2>Online services</h2>
-<p>The apps work without an internet connection. Some features use our servers: the update check (only in copies downloaded from this website or from GitHub), diagnostics if you agree to them, “Report a problem” and, in Skripta, AI suggestions. All of them are optional and free. We may change, limit or stop them at any time, and we do not guarantee that they are available.</p>
+<p>The apps work without an internet connection. Some features use our servers: the update check (only in copies downloaded from this website or from GitHub), diagnostics if you agree to them, an error report you choose to send, “Report a problem” and, in Skripta, AI suggestions. All of them are optional and free. We may change, limit or stop them at any time, and we do not guarantee that they are available.</p>
 <p>Use them fairly: do not use them in an automated way, do not send them more than normal use needs, do not get around their limits, and do not use them to harm others or the service. What you send through “Report a problem” becomes a public GitHub issue, so send only what you may publish.</p>
 <p>How these services handle data is described on the <a href="/privacy">Privacy</a> page.</p>
 

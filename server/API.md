@@ -255,8 +255,8 @@ DELETE /api/diagnostics/3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b
 - Same `200` whether or not anything was stored. `400 {"ok":false,"error":"invalid","field":"installId"}`
   if it is not a UUID v4. Rate-limited together with `POST /api/diagnostics`.
 - Removes: daily-active rows, usage counters, file outcomes, the error-install links, the stored error
-  samples (up to 5 per group, with breadcrumbs and context) from this install, and the group's own sample
-  (message + stack) if it came from this install.
+  samples (up to 5 per group, with breadcrumbs and context) from this install, the detailed reports it sent
+  with this install id (§6), and the group's own sample (message + stack) if it came from this install.
 - Keeps: anonymous totals that contain no install id (per-day error counts, per-version error counts,
   and daily aggregates made by the retention job).
 - After deleting, the app should generate a new `installId` if diagnostics stay on.
@@ -266,7 +266,7 @@ DELETE /api/diagnostics/3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b
 A job runs at start-up and every 24 hours. Rows tied to an install id older than `RETENTION_DAYS`
 (default 90) are rolled up into daily aggregates without any install id and deleted; error samples older
 than that are cleared on the group row (the next occurrence becomes the new sample) and deleted from the
-samples table. The anonymous update-check totals
+samples table; detailed reports (§6) older than that are deleted. The anonymous update-check totals
 (`install_counts`, §4) hold no install id and are kept.
 
 ---
@@ -463,6 +463,57 @@ as above; `400` with `field` on invalid input).
 - Stored: only the anonymous daily totals of the `first` / `daily` flags (see "Anonymous counting" above), per UTC
   day, app, version, platform and arch. No install id, IP address, User-Agent or time of day; requests without a flag
   store nothing. The request log has method, path (`/api/updates/tabele`) and status only, no query string.
+
+## 6. `POST /api/report`: a detailed error report the user chose to send
+
+When an app hits a real failure it may offer "Send a report?" (see `dokumenti-ui/support`). Only when the user
+presses **Send report** does it post one richer report here, whether background diagnostics are on or off. It is
+not a GitHub issue (unlike §1) and is never published. Old clients never call it and are unaffected.
+
+```
+POST /api/report
+Content-Type: application/json
+→ 200 {"ok":true}
+```
+
+```json
+{
+  "schema": 1,
+  "app": "tabele", "appVersion": "1.1.0", "build": "20261130.1", "os": "macOS 15.1", "arch": "arm64", "locale": "bs",
+  "installId": "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+  "error": {
+    "t": "2026-12-23T10:00:00.000Z", "process": "main", "name": "TypeError", "message": "…", "stack": "…",
+    "source": "file", "crumbs": [{ "a": "file.open", "ms": 1200 }], "context": { … }, "file": { … }
+  },
+  "note": "What the user wrote in “What were you doing?” (optional)",
+  "extra": { "skeleton": { … }, "console": [ … ], "gpu": { … }, "displays": { … }, "settings": { … } }
+}
+```
+
+| Field | Rule |
+| --- | --- |
+| `schema`, `app`, `appVersion`, `build`, `os`, `arch`, `locale` | As the diagnostics envelope (§2). |
+| `installId` | Optional UUID v4. Sent only while the user's background diagnostics are on; absent otherwise (then the report carries no identifier at all). Present but invalid → `400` `installId`. |
+| `error` | Required object. `process` (`main` / `renderer`), `name`, `message` (strings), `stack` (optional string): cleaned, scrubbed and cut like an `error` event (§2: 100 / 500 / 4000 code points); otherwise → `400` `error`. `t`: ISO time, implausible → now. Optional `source`, `context` (8 KB) and `file` follow the `error` event rules of §2; `crumbs` the same item rules but **up to 150** items (more → crumbs dropped). A bad optional part is dropped, the report is still stored. |
+| `note` | Optional string, the user's own words: control characters removed, e-mail addresses and home-directory user names scrubbed, cut to 1000 code points; empty → none. Not a string → `400` `note`. |
+| `extra` | Optional object, generic deep rule: depth ≤ 10, ≤ 200 keys per object, arrays ≤ 300 items (objects and arrays allowed inside), keys `^[A-Za-z][A-Za-z0-9_]{0,31}$`, values `null` / boolean / finite number / string (cleaned, scrubbed, cut to 300 code points); anything else dropped. Over 112 KB after this → `extra` dropped, report still stored. Not an object → ignored. |
+
+Unknown top-level keys are ignored. Body limit 128 KiB (131072 bytes) → `413`. Rate limit: 10 reports per hour
+per client (`REPORTS_PER_IP`) → `429`.
+
+**Linking.** The server computes the error's fingerprint itself, exactly as for an `error` event (app, name, top
+frames, message shape), so a report lands next to the error group a matching slim diagnostics error created. The
+client sends no identifier for this. A report never creates or changes an error group or any counter (the slim
+diagnostics error, when diagnostics are on, counts the occurrence); the admin error page shows a report-only
+fingerprint too.
+
+**Storage.** Table `error_reports` (receive time, day, optional install id, envelope fields, the cleaned error
+fields, crumbs / context / file / extra as JSON, note). At most the latest 10 per fingerprint. Deleted by the
+retention job like error samples (older than `RETENTION_DAYS`) and, when it carries one, by
+`DELETE /api/diagnostics/<installId>` (§3). Reports without an install id cannot be addressed by a delete request;
+they go with retention.
+
+---
 
 ## Other endpoints
 

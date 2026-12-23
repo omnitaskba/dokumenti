@@ -7,6 +7,7 @@ import { SECURITY_HEADERS, sendJson, sendHtml, redirect } from './http.js';
 import { RateLimiter, hashIp, clientIp } from './ratelimit.js';
 import { handleFeedback } from './feedback.js';
 import { handleDiagnostics, handleDeleteInstall } from './diagnostics.js';
+import { handleReport } from './report.js';
 import { servePage } from './pages.js';
 import { UpdateFeed, handleUpdateCheck, handleSquirrel } from './updates.js';
 import { Sessions } from './auth.js';
@@ -32,6 +33,7 @@ export function createApp({ db, config, fetch = globalThis.fetch, now = () => ne
     limits: {
       feedback: new RateLimiter(config.feedbackPerIp, 10 * 60_000, clock),
       diagnostics: new RateLimiter(config.diagnosticsPerIp, 60 * 60_000, clock),
+      reports: new RateLimiter(config.reportsPerIp, 60 * 60_000, clock),
       login: new RateLimiter(10, 15 * 60_000, clock),
       loginGlobal: new RateLimiter(100, 15 * 60_000, clock),
       updates: new RateLimiter(config.updatesPerIp, 60 * 60_000, clock),
@@ -56,6 +58,10 @@ export function createApp({ db, config, fetch = globalThis.fetch, now = () => ne
       if (path === '/api/diagnostics') {
         if (m !== 'POST') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' }, { allow: 'POST' });
         return handleDiagnostics(ctx, req, res, ipKey());
+      }
+      if (path === '/api/report') {
+        if (m !== 'POST') return sendJson(res, 405, { ok: false, error: 'method_not_allowed' }, { allow: 'POST' });
+        return handleReport(ctx, req, res, ipKey());
       }
       const upd = path.match(/^\/api\/updates\/([^/]+)(\/squirrel)?$/);
       if (upd) {

@@ -5,6 +5,9 @@
 // DELETE /api/diagnostics/<installId>. Error groups and their per-day and
 // per-version counters are anonymous aggregates; the one sample message/stack
 // per group remembers which install it came from so it can be deleted too.
+// error_reports holds the detailed reports users chose to send from the app's "Send a report?" offer (POST
+// /api/report): latest 10 per fingerprint, deleted by retention (day) and, when they carry one, by their install id
+// (install_id is NULL for a report sent with diagnostics off). They never change the error groups or counters.
 // No table has a column for an IP address or a User-Agent.
 // install_counts is filled by the update check (GET /api/updates/<app>?…&first=1&daily=1): anonymous daily
 // totals only, keyed by the server's UTC day, app, version, platform and arch; no install id, no time of day.
@@ -64,6 +67,20 @@ CREATE TABLE IF NOT EXISTS error_samples (
 );
 CREATE INDEX IF NOT EXISTS error_samples_fp ON error_samples (fingerprint, at);
 CREATE INDEX IF NOT EXISTS error_samples_install ON error_samples (install_id);
+
+-- Detailed reports the user chose to send (POST /api/report), at most 10 per fingerprint (trimmed on insert).
+-- install_id: NULL unless diagnostics were on. Deleted by retention (day) and by DELETE /api/diagnostics/<installId>.
+-- crumbs/context/file/extra: JSON text or NULL; note: the user's own words (scrubbed) or NULL.
+CREATE TABLE IF NOT EXISTS error_reports (
+  id INTEGER PRIMARY KEY,
+  fingerprint TEXT NOT NULL, at TEXT NOT NULL, day TEXT NOT NULL, install_id TEXT,
+  app TEXT NOT NULL, app_version TEXT NOT NULL, build TEXT NOT NULL DEFAULT '', os TEXT NOT NULL, arch TEXT NOT NULL,
+  locale TEXT NOT NULL, process TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL, message TEXT NOT NULL, stack TEXT NOT NULL,
+  crumbs TEXT, context TEXT, file TEXT, extra TEXT, note TEXT
+);
+CREATE INDEX IF NOT EXISTS error_reports_fp ON error_reports (fingerprint, at);
+CREATE INDEX IF NOT EXISTS error_reports_install ON error_reports (install_id);
 
 CREATE TABLE IF NOT EXISTS usage (
   day TEXT NOT NULL, install_id TEXT NOT NULL, app TEXT NOT NULL,

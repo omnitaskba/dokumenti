@@ -12,14 +12,14 @@ export const MAX_USAGE_KEYS = 200;
 export const MAX_ERROR_GROUPS = 20_000;
 export const SIZE_BUCKETS = ['<1MB', '1-10MB', '>10MB'];
 
-const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const VERSION = /^[0-9A-Za-z.+_-]{1,40}$/;
-const LOCALE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+export const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const VERSION = /^[0-9A-Za-z.+_-]{1,40}$/;
+export const LOCALE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
 const COMMAND = /^[a-z0-9._-]{1,60}$/;
 const FORMAT = /^[a-z0-9]{1,10}$/;
 const ERROR_CLASS = /^[A-Za-z0-9_.-]{1,40}$/;
-const ARCHES = ['arm64', 'x64'];
-const PROCESSES = ['main', 'renderer'];
+export const ARCHES = ['arm64', 'x64'];
+export const PROCESSES = ['main', 'renderer'];
 const DAY_MS = 86_400_000;
 
 export const MAX_ERROR_EVENT_BYTES = 32_768;
@@ -44,7 +44,7 @@ export function scrub(s) {
   return s.replace(EMAIL, '<email>').replace(UNIX_HOME, '$1<user>').replace(WIN_HOME, '$1<user>');
 }
 
-const cut = (s, n) => {
+export const cut = (s, n) => {
   const cps = [...s];
   return cps.length > n ? cps.slice(0, n).join('') : s;
 };
@@ -103,8 +103,8 @@ export function sanitiseStructure(v, maxBytes) {
   return Buffer.byteLength(JSON.stringify(out)) > maxBytes ? null : out;
 }
 
-function validCrumbs(c) {
-  if (!Array.isArray(c) || c.length > MAX_CRUMBS) return null;
+export function validCrumbs(c, max = MAX_CRUMBS) {
+  if (!Array.isArray(c) || c.length > max) return null;
   const out = [];
   for (const x of c) {
     if (!isPlainObject(x) || typeof x.a !== 'string' || !CRUMB_ACTION.test(x.a)) continue;
@@ -115,7 +115,7 @@ function validCrumbs(c) {
   return out.length ? out : null;
 }
 
-function validFile(f) {
+export function validFile(f) {
   if (!isPlainObject(f) || !FILE_ACTIONS.includes(f.action)) return null;
   if (typeof f.format !== 'string' || !FORMAT.test(f.format)) return null;
   const out = { action: f.action, format: f.format };
@@ -191,7 +191,7 @@ export function validateBatch(data, now) {
 }
 
 /** Event time: the client's `t`, unless it is implausible (then: now). */
-function eventTime(t, now) {
+export function eventTime(t, now) {
   if (typeof t !== 'string' || t.length > 40) return null;
   const ms = Date.parse(t);
   if (!Number.isFinite(ms)) return null;
@@ -333,7 +333,7 @@ function statements(db) {
 export function deleteInstall(db, installId) {
   return tx(db, () => {
     let n = 0;
-    for (const t of ['active', 'usage', 'file_ops', 'error_installs', 'error_samples']) {
+    for (const t of ['active', 'usage', 'file_ops', 'error_installs', 'error_samples', 'error_reports']) {
       n += Number(db.prepare(`DELETE FROM ${t} WHERE install_id = ?`).run(installId).changes);
     }
     n += Number(
@@ -365,7 +365,7 @@ export function runRetention(db, now, days) {
       GROUP BY day, app, action, format, ok, error_class, size_bucket
       ON CONFLICT (day, app, action, format, ok, error_class, size_bucket) DO UPDATE SET count = count + excluded.count`).run(cutoff);
     const deleted = {};
-    for (const t of ['active', 'usage', 'file_ops', 'error_installs', 'error_samples']) {
+    for (const t of ['active', 'usage', 'file_ops', 'error_installs', 'error_samples', 'error_reports']) {
       deleted[t] = Number(db.prepare(`DELETE FROM ${t} WHERE day < ?`).run(cutoff).changes);
     }
     deleted.samples = Number(

@@ -100,7 +100,7 @@ test('terms render in both languages with licence, warranty, services, law and c
     const en = await enRes.text();
     assert.match(en, /<html lang="en">/);
     assert.match(en, /<h1>Terms of use<\/h1>/);
-    assert.match(en, /Last updated: 21 December 2026/);
+    assert.match(en, /Last updated: 23 December 2026/);
     assert.match(en, /GPL-3\.0-only/);
     assert.match(en, /AGPL-3\.0-only/);
     assert.match(en, /Nothing in these terms restricts any right the licence gives you\. Where these terms and the licence differ about the software, the licence prevails\./);
@@ -118,7 +118,7 @@ test('terms render in both languages with licence, warranty, services, law and c
     const bs = await bsRes.text();
     assert.match(bs, /<html lang="bs">/);
     assert.match(bs, /<h1>Uslovi korištenja<\/h1>/);
-    assert.match(bs, /Posljednja izmjena: 21\. 12\. 2026\./);
+    assert.match(bs, /Posljednja izmjena: 23\. 12\. 2026\./);
     assert.match(bs, /Gdje se ovi uslovi i licenca razlikuju u pogledu softvera, vrijedi licenca\./);
     assert.match(bs, /„takvi kakvi jesu“, bez ikakve garancije/);
     assert.match(bs, /obaveznim propisima svoje zemlje/);

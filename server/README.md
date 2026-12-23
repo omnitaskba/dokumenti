@@ -5,6 +5,7 @@ Companion web service for the Dokumenti apps (Tabele, Slova (formerly Tekst), Sk
 
 - `POST /api/feedback` — problem reports and requests from the apps become GitHub issues.
 - `POST /api/diagnostics`, `DELETE /api/diagnostics/<installId>` — opt-in anonymous diagnostics.
+- `POST /api/report` — a detailed error report the user chose to send from the app's "Send a report?" offer.
 - `GET /api/updates/<app>`, `GET /api/updates/<app>/squirrel` — update feed from the GitHub releases
   (stores only anonymous daily totals of new and active installs, from the checks' `first=1` / `daily=1` flags;
   no identifier).
@@ -30,6 +31,7 @@ All configuration and secrets come from environment variables; see [.env.example
 | `FEEDBACK_DAILY_CAP` | `100` | Issues created per UTC day, all clients together. |
 | `FEEDBACK_PER_IP` | `5` | Feedback requests per client per 10 minutes. |
 | `DIAGNOSTICS_PER_IP` | `30` | Diagnostics requests per client per hour. |
+| `REPORTS_PER_IP` | `10` | Detailed error reports (`POST /api/report`) per client per hour. |
 | `UPDATES_CACHE_SECONDS` | `600` | How long the GitHub releases list is cached in memory. |
 | `UPDATES_PER_IP` | `120` | Update-check requests per client per hour. |
 | `PUBLIC_URL` | `https://dokumenti.omnitask.ba` | Base of the Squirrel feed URLs handed to the apps. |
@@ -171,6 +173,7 @@ src/main.js         entry point, retention timer
 src/app.js          routing
 src/feedback.js     /api/feedback (validation/sanitising ported from ../relay)
 src/diagnostics.js  /api/diagnostics: validation, scrubbing, grouping, storage, delete, retention
+src/report.js       /api/report: the user-sent detailed error report (validation, deep sanitiser, storage)
 src/updates.js      /api/updates: GitHub releases cache, version/asset selection, Squirrel feed, install counting
 src/admin.js        login/logout, dashboard, error detail
 src/auth.js         scrypt hashes, sessions, CSRF

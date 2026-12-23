@@ -20,6 +20,7 @@ export function loadConfig(env = process.env) {
     feedbackDailyCap: int(env.FEEDBACK_DAILY_CAP, 100),
     feedbackPerIp: int(env.FEEDBACK_PER_IP, 5, 1), // per 10 minutes
     diagnosticsPerIp: int(env.DIAGNOSTICS_PER_IP, 30, 1), // per hour
+    reportsPerIp: int(env.REPORTS_PER_IP, 10, 1), // detailed error reports (POST /api/report) per hour
 
     retentionDays: int(env.RETENTION_DAYS, 90, 1),
 

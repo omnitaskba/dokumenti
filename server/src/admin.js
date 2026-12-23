@@ -137,7 +137,8 @@ export function dashboardData(db, now, range) {
     `SELECT g.fingerprint, g.app, g.process, g.name, g.sample_message, g.first_seen, g.last_seen, g.count,
        (SELECT coalesce(sum(count), 0) FROM error_daily d WHERE d.fingerprint = g.fingerprint AND d.day >= ?1) AS recent,
        (SELECT count(DISTINCT install_id) FROM error_installs i WHERE i.fingerprint = g.fingerprint AND i.day >= ?1) AS installs,
-       (SELECT group_concat(app_version, ', ') FROM (SELECT app_version FROM error_versions v WHERE v.fingerprint = g.fingerprint ORDER BY last_seen DESC LIMIT 6)) AS versions
+       (SELECT group_concat(app_version, ', ') FROM (SELECT app_version FROM error_versions v WHERE v.fingerprint = g.fingerprint ORDER BY last_seen DESC LIMIT 6)) AS versions,
+       (SELECT count(*) FROM error_reports r WHERE r.fingerprint = g.fingerprint) AS reports
      FROM error_groups g WHERE g.last_seen >= ?1 ORDER BY recent DESC, g.last_seen DESC LIMIT 50`,
     from,
   );
@@ -166,6 +167,8 @@ export function dashboardData(db, now, range) {
   );
 
   const feedback = q(`SELECT created_at, app, type, number, url FROM feedback_log ORDER BY id DESC LIMIT 25`);
+  // detailed reports users chose to send (POST /api/report), newest first
+  const reports = q(`SELECT fingerprint, at, app, name, message, note IS NOT NULL AS has_note FROM error_reports ORDER BY at DESC, id DESC LIMIT 20`);
 
   // anonymous update-check counts (install_counts): new installs (first=1) and active installs (daily=1)
   const installs = {
@@ -182,7 +185,7 @@ export function dashboardData(db, now, range) {
       from,
     ),
   };
-  return { days, activeDaily, byVersion, byOs, byArch, totalInstalls, errors, usage, files, fileErrors, feedback, installs };
+  return { days, activeDaily, byVersion, byOs, byArch, totalInstalls, errors, reports, usage, files, fileErrors, feedback, installs };
 }
 
 function splitTable(title, rows, withApp = false) {
@@ -334,10 +337,21 @@ ${installsSection(d, range, feed)}
   <tbody>
   ${d.errors.length ? d.errors.map((e) => html`<tr>
     <td><span class="tag tag-${e.app}">${appName(e.app)}</span></td>
-    <td class="err"><a href="/admin/errors/${e.fingerprint}"><strong>${e.name}</strong></a> <span class="muted">${e.process}</span><br><span class="msg">${e.sample_message ?? '(sample deleted)'}</span></td>
+    <td class="err"><a href="/admin/errors/${e.fingerprint}"><strong>${e.name}</strong></a> <span class="muted">${e.process}${e.reports ? html` · ${e.reports} ${e.reports === 1 ? 'report' : 'reports'}` : ''}</span><br><span class="msg">${e.sample_message ?? '(sample deleted)'}</span></td>
     <td class="num">${fmtNum(e.recent)}</td><td class="num">${fmtNum(e.count)}</td><td class="num">${fmtNum(e.installs)}</td>
     <td>${e.versions}</td><td>${e.first_seen.slice(0, 10)}</td><td>${e.last_seen.slice(0, 16).replace('T', ' ')}</td>
   </tr>`) : html`<tr><td colspan="8" class="muted">No errors in this range</td></tr>`}
+  </tbody></table></div>
+</section>
+
+<section class="card">
+  <h2>Sent reports</h2>
+  <p class="muted">Detailed reports users chose to send when something went wrong (latest 20; with diagnostics on or off).</p>
+  <div class="scroll"><table><thead><tr><th>Received</th><th>App</th><th>Error</th></tr></thead><tbody>
+  ${d.reports.length ? d.reports.map((r) => html`<tr>
+    <td>${r.at.slice(0, 16).replace('T', ' ')}</td><td><span class="tag tag-${r.app}">${appName(r.app)}</span></td>
+    <td class="err"><a href="/admin/errors/${r.fingerprint}"><strong>${r.name}</strong></a>${r.has_note ? html` <span class="muted">· note</span>` : ''}<br><span class="msg">${r.message.slice(0, 160)}</span></td>
+  </tr>`) : html`<tr><td colspan="3" class="muted">None yet</td></tr>`}
   </tbody></table></div>
 </section>
 
@@ -379,24 +393,45 @@ export async function serveDashboard(ctx, req, res, url, session) {
 }
 
 export function serveErrorDetail(ctx, req, res, fp, session) {
-  if (!/^[0-9a-f]{32}$/.test(fp)) return sendHtml(res, 404, adminPage('Not found', html`<section class="card"><p>Not found.</p></section>`, session));
+  const notFound = () => sendHtml(res, 404, adminPage('Not found', html`<section class="card"><p>Not found.</p></section>`, session));
+  if (!/^[0-9a-f]{32}$/.test(fp)) return notFound();
   const g = ctx.db.prepare('SELECT * FROM error_groups WHERE fingerprint = ?').get(fp);
-  if (!g) return sendHtml(res, 404, adminPage('Not found', html`<section class="card"><p>Not found.</p></section>`, session));
-  const versions = ctx.db.prepare('SELECT app_version, count, last_seen FROM error_versions WHERE fingerprint = ? ORDER BY last_seen DESC').all(fp);
-  const days = lastDays(ctx.now(), 90);
-  const daily = new Map(ctx.db.prepare('SELECT day, count FROM error_daily WHERE fingerprint = ? AND day >= ?').all(fp, days[0]).map((r) => [r.day, r.count]));
-  const samples = ctx.db.prepare('SELECT * FROM error_samples WHERE fingerprint = ? ORDER BY at DESC, id DESC').all(fp);
+  const reports = ctx.db.prepare('SELECT * FROM error_reports WHERE fingerprint = ? ORDER BY at DESC, id DESC').all(fp);
+  if (!g && !reports.length) return notFound();
   const pretty = (label, json) => {
     if (json === null) return '';
     let text = json;
     try { text = JSON.stringify(JSON.parse(json), null, 2); } catch { /* show as stored */ }
     return html`<h3>${label}</h3><pre class="stack">${text}</pre>`;
   };
+  const reportsSection = html`
+  <h2 id="reports">Sent reports</h2>
+  ${reports.length ? reports.map((x) => html`<div class="sample">
+    <p class="muted">${x.at.slice(0, 19).replace('T', ' ')} · ${x.app_version}${x.build ? html` (${x.build})` : ''} · ${x.os} ${x.arch} · ${x.locale} · ${x.process}${x.source ? html` · source <code>${x.source}</code>` : ''} · ${x.install_id ? 'with diagnostics ID' : 'no ID'}</p>
+    ${x.note !== null ? html`<h3>User's note (their own words)</h3><pre class="stack">${x.note}</pre>` : ''}
+    <p class="msg">${x.message}</p><pre class="stack">${x.stack || '(no stack)'}</pre>
+    ${pretty('Breadcrumbs', x.crumbs)}${pretty('Context', x.context)}${pretty('File', x.file)}${pretty('Extra', x.extra)}
+  </div>`) : html`<p class="muted">No sent reports for this error.</p>`}`;
+  if (!g) {
+    const r = reports[0];
+    const body = html`
+<p><a href="/admin">← Dashboard</a></p>
+<section class="card">
+  <h1><span class="tag tag-${r.app}">${appName(r.app)}</span> ${r.name}</h1>
+  <p class="muted">No diagnostics group (sent with diagnostics off) · fingerprint <code>${fp}</code></p>
+  ${reportsSection}
+</section>`;
+    return sendHtml(res, 200, adminPage(r.name, body, session));
+  }
+  const versions = ctx.db.prepare('SELECT app_version, count, last_seen FROM error_versions WHERE fingerprint = ? ORDER BY last_seen DESC').all(fp);
+  const days = lastDays(ctx.now(), 90);
+  const daily = new Map(ctx.db.prepare('SELECT day, count FROM error_daily WHERE fingerprint = ? AND day >= ?').all(fp, days[0]).map((r) => [r.day, r.count]));
+  const samples = ctx.db.prepare('SELECT * FROM error_samples WHERE fingerprint = ? ORDER BY at DESC, id DESC').all(fp);
   const body = html`
 <p><a href="/admin">← Dashboard</a></p>
 <section class="card">
   <h1><span class="tag tag-${g.app}">${appName(g.app)}</span> ${g.name}</h1>
-  <p class="muted">Process ${g.process} · ${fmtNum(g.count)} occurrences · first seen ${g.first_seen.slice(0, 16).replace('T', ' ')} · last seen ${g.last_seen.slice(0, 16).replace('T', ' ')} · fingerprint <code>${g.fingerprint}</code></p>
+  <p class="muted">Process ${g.process} · ${fmtNum(g.count)} occurrences · first seen ${g.first_seen.slice(0, 16).replace('T', ' ')} · last seen ${g.last_seen.slice(0, 16).replace('T', ' ')} · fingerprint <code>${g.fingerprint}</code>${reports.length ? html` · <a href="#reports">${reports.length} sent ${reports.length === 1 ? 'report' : 'reports'}</a>` : ''}</p>
   <h2>Occurrences per day (90 days)</h2>
   ${lineChart(days, [{ name: g.name, color: ACCENTS[g.app] || '#4a566b', values: daily }], { label: 'Occurrences per day', height: 160 })}
   <h2>Sample</h2>
@@ -407,6 +442,7 @@ export function serveErrorDetail(ctx, req, res, fp, session) {
     <p class="msg">${x.message}</p><pre class="stack">${x.stack || '(no stack)'}</pre>
     ${pretty('Breadcrumbs', x.crumbs)}${pretty('Context', x.context)}${pretty('File', x.file)}
   </div>`) : html`<p class="muted">No stored samples (retention or delete requests remove them).</p>`}
+  ${reportsSection}
   <h2>Grouped by</h2>
   <pre class="stack">${g.frames || '(no frames: grouped by message shape)'}</pre>
   <h2>Versions</h2>

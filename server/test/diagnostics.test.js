@@ -241,7 +241,7 @@ test('retention rolls old raw rows into anonymous aggregates and deletes them', 
 
     const r = runRetention(s.db, new Date(s.clock.t), 90);
     assert.equal(r.cutoff, '2026-09-02');
-    assert.deepEqual(r.deleted, { active: 2, usage: 2, file_ops: 2, error_installs: 2, error_samples: 2, samples: 1 });
+    assert.deepEqual(r.deleted, { active: 2, usage: 2, file_ops: 2, error_installs: 2, error_samples: 2, error_reports: 0, samples: 1 });
     assert.equal(count(s.db, 'error_samples'), 1); // only December's sample is left
     assert.equal(count(s.db, 'active'), 1);
     assert.equal(count(s.db, 'usage'), 1);
