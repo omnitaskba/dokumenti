@@ -72,6 +72,10 @@ const zipName = (appName, version, arch = 'arm64') => `${appName}-${version}-${a
 // ditto keeps symlinks (Frameworks/*/Versions/Current), modes and extended attributes, so the signature still verifies
 // after unpacking; --sequesterRsrc puts resource forks/xattrs in __MACOSX like the Finder; --keepParent stores App.app/.
 const updateZipArgs = (app, zip) => ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip];
+// The renderer's source maps (scripts/bundle.js leaves them in dist/sourcemaps/<version>/, never in the app) as a release
+// asset for symbolicate.js. A .tar.gz, never a .zip: the update server (server/src/updates.js classifyAsset) takes any
+// non-Windows .zip asset for a macOS update ZIP.
+const sourcemapsName = (appName, version) => `${appName}-${version}-sourcemaps.tar.gz`;
 
 // Mach-O header: { filetype } for thin or fat (first slice) binaries, else null.
 const MH_EXECUTE = 2;
@@ -412,16 +416,26 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
       sh('spctl', ['-a', '-t', 'open', '--context', 'context:primary-signature', '-vv', dmg], 'Gatekeeper assessment of the DMG');
     }
 
-    // 8. result
-    if (dryRun) console.log(`[dry-run] would print ${dmg} and ${updZip}, their sizes and sha256`);
+    // 8. the renderer's source maps -> <fileBase>-<version>-sourcemaps.tar.gz (none for an unbundled renderer: Tabele)
+    const mapsDir = path.join(dist, 'sourcemaps', version);
+    const mapsTgz = path.join(dist, sourcemapsName(fileBase, version));
+    const haveMaps = fs.existsSync(mapsDir) && fs.readdirSync(mapsDir).some(f => f.endsWith('.map'));
+    if (haveMaps) {
+      sh('rm', ['-f', mapsTgz], 'removing an old source maps archive');
+      sh('tar', ['-czf', mapsTgz, '-C', mapsDir, '.'], 'packing the source maps');
+    } else console.log(`release: no source maps in ${path.relative(root, mapsDir)} (renderer not bundled): no ${path.basename(mapsTgz)}`);
+
+    // 9. result
+    if (dryRun) console.log(`[dry-run] would print ${dmg} and ${updZip}${haveMaps ? ` and ${mapsTgz}` : ''}, their sizes and sha256`);
     else {
       const describe = f => {
         const bytes = fs.readFileSync(f);
         return `  ${f}\n    ${(bytes.length / 1048576).toFixed(1)} MB (${bytes.length} bytes)\n    sha256 ${crypto.createHash('sha256').update(bytes).digest('hex')}`;
       };
       console.log(`\nrelease: ${skipNotarize ? 'signed (NOT notarised)' : 'signed + notarised + stapled (app and DMG)'}\n${describe(dmg)}\n${describe(updZip)}  (update ZIP for the in-app updater)` +
+        (haveMaps ? `\n${describe(mapsTgz)}  (renderer source maps for symbolicate.js; not in the app)` : '') +
         notarisations.map(n => `\n  notarisation ${n.what}: ${n.id} ${n.status}`).join(''));
-      console.log(`  publish: tag ${tag}-v${version}, upload both files (docs/RELEASING.md "Publishing")`);
+      console.log(`  publish: tag ${tag}-v${version}, upload ${haveMaps ? `all three files (.dmg, .zip, ${path.basename(mapsTgz)})` : 'both files'} (docs/RELEASING.md "Publishing")`);
     }
     return 0;
   } catch (e) {
@@ -431,7 +445,7 @@ async function run({ appName, version, root, entitlements, packageApp, argv = pr
 }
 
 module.exports = {
-  run, preflight, notaryAuth, profileFix, parseIdentities, pickIdentity, signTargets, codesignArgs, dmgName, zipName, updateZipArgs, machO, archTargets,
+  run, preflight, notaryAuth, profileFix, parseIdentities, pickIdentity, signTargets, codesignArgs, dmgName, zipName, sourcemapsName, updateZipArgs, machO, archTargets,
   bundleMetadata, buildNumber, electronMinimumSystemVersion, DEFAULT_TEAM_ID, DEFAULT_PROFILE,
 };
 
@@ -454,9 +468,13 @@ async function selfTestFlow(assert) {
     ]) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); }
     return app;
   };
-  const scenario = async ({ argv, archs = 'arm64', notary = 'Accepted', historyStatus = 0, env = {}, names = {} }) => {
+  const scenario = async ({ argv, archs = 'arm64', notary = 'Accepted', historyStatus = 0, env = {}, names = {}, maps = false }) => {
     const appName = names.appName || 'Fake';
     const root = fs.mkdtempSync(path.join(tmp, 'app-'));
+    if (maps) { // what scripts/bundle.js leaves behind for a bundled renderer
+      fs.mkdirSync(path.join(root, 'dist', 'sourcemaps', '9.9.9'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'dist', 'sourcemaps', '9.9.9', 'app.js.map'), '{"version":3}');
+    }
     const calls = [];
     let packaged = null;
     const exec = (cmd, args) => {
@@ -466,6 +484,7 @@ async function selfTestFlow(assert) {
       if (cmd === 'xcrun' && args[1] === 'submit') return { status: 0, stdout: JSON.stringify({ id: `id-${path.extname(args[2])}`, status: notary }), stderr: '' };
       if (cmd === 'hdiutil') fs.writeFileSync(args[args.length - 1], 'dmg');
       if (cmd === 'ditto' && args.includes('--sequesterRsrc')) fs.writeFileSync(args[args.length - 1], 'zip');
+      if (cmd === 'tar') fs.writeFileSync(args[1], 'tgz');
       return { status: 0, stdout: '', stderr: '' };
     };
     const spawn = (cmd, args) => {
@@ -487,7 +506,7 @@ async function selfTestFlow(assert) {
   const at = (calls, re, from = 0) => { const i = calls.findIndex((c, k) => k >= from && re.test(c)); assert.ok(i >= 0, `missing step ${re}\n${calls.join('\n')}`); return i; };
 
   // full release: app notarised + stapled BEFORE the DMG is built; DMG built from the stapled app, then signed, notarised, stapled
-  let r = await scenario({ argv: [] });
+  let r = await scenario({ argv: [], maps: true });
   assert.equal(r.code, 0, r.out);
   const c = r.calls;
   const signApp = c.findIndex(x => /^codesign --force .*--entitlements .* \S*\/Fake\.app$/.test(x));
@@ -509,6 +528,7 @@ async function selfTestFlow(assert) {
     at(c, /^xcrun stapler validate \S*\.dmg$/),
     at(c, /^spctl -a -t exec/),
     at(c, /^spctl -a -t open --context context:primary-signature/),
+    at(c, /^tar -czf \S*\/dist\/Fake-9\.9\.9-sourcemaps\.tar\.gz -C \S*\/dist\/sourcemaps\/9\.9\.9 \.$/),
   ];
   steps.forEach((s, i) => i && assert.ok(steps[i - 1] < s, `step ${i} out of order:\n${c.join('\n')}`));
   // nothing is signed after the app was zipped for notarisation (the ticket must match the final signature)
@@ -518,9 +538,12 @@ async function selfTestFlow(assert) {
   assert.match(r.out, /sha256 [0-9a-f]{64}/);
   assert.match(r.out, /Fake-9\.9\.9-arm64\.dmg\n.*\n    sha256 [0-9a-f]{64}\n.*Fake-9\.9\.9-arm64\.zip\n.*\n    sha256 [0-9a-f]{64}/);
   assert.equal(c.filter(x => /--sequesterRsrc/.test(x)).length, 1);
+  assert.match(r.out, /Fake-9\.9\.9-sourcemaps\.tar\.gz\n.*\n    sha256 [0-9a-f]{64}  \(renderer source maps/);
+  assert.match(r.out, /publish: tag fake-v9\.9\.9, upload all three files \(\.dmg, \.zip, Fake-9\.9\.9-sourcemaps\.tar\.gz\)/);
+  assert.ok(!c.some(x => /sourcemaps\.zip/.test(x)), 'source maps never as a .zip (the update server would offer it to Macs)');
   assert.ok(!c.some(x => /notarytool submit \S*Fake-9\.9\.9-arm64\.zip/.test(x)), 'the update ZIP holds the stapled app; it is not submitted itself');
   assert.equal(r.packaged, 'arm64');
-  console.log('ok   release order: sign app → zip → notarise app → staple app → DMG → sign DMG → notarise DMG → staple DMG → spctl; update ZIP (ditto --sequesterRsrc --keepParent) of the stapled app before the DMG');
+  console.log('ok   release order: sign app → zip → notarise app → staple app → DMG → sign DMG → notarise DMG → staple DMG → spctl → source maps .tar.gz; update ZIP (ditto --sequesterRsrc --keepParent) of the stapled app before the DMG');
 
   // --skip-notarize: no notarytool / stapler at all, DMG still signed
   r = await scenario({ argv: ['--skip-notarize'] });
@@ -528,7 +551,10 @@ async function selfTestFlow(assert) {
   assert.ok(!r.calls.some(x => /notarytool|stapler|-notarize\.zip/.test(x)), r.calls.join('\n'));
   at(r.calls, /^codesign --force --sign B{40} --timestamp \S*\.dmg$/);
   at(r.calls, /^ditto -c -k --sequesterRsrc --keepParent \S*Fake\.app \S*Fake-9\.9\.9-arm64\.zip$/);
-  console.log('ok   --skip-notarize signs app + DMG without notarytool/stapler (update ZIP still made)');
+  assert.ok(!r.calls.some(x => /^tar /.test(x)), 'no source maps (unbundled renderer): no archive');
+  assert.match(r.out, /no source maps in dist\/sourcemaps\/9\.9\.9 .*no Fake-9\.9\.9-sourcemaps\.tar\.gz/);
+  assert.match(r.out, /upload both files/);
+  console.log('ok   --skip-notarize signs app + DMG without notarytool/stapler (update ZIP still made); no maps: no archive, two files');
 
   // a rejected app notarisation stops before any DMG is made, and fetches the log
   r = await scenario({ argv: [], notary: 'Invalid' });
@@ -549,13 +575,14 @@ async function selfTestFlow(assert) {
   console.log('ok   --universal: packaged universal, DMG name, lipo check rejects a thin binary');
 
   // a product name with a space: the app keeps it, the download files use fileBase, the tag uses tag
-  r = await scenario({ argv: ['--universal'], archs: 'x86_64 arm64', names: { appName: 'Fake App', fileBase: 'FakeApp', tag: 'fakeapp' } });
+  r = await scenario({ argv: ['--universal'], archs: 'x86_64 arm64', names: { appName: 'Fake App', fileBase: 'FakeApp', tag: 'fakeapp' }, maps: true });
   assert.equal(r.code, 0, r.out);
   assert.ok(r.calls.some(x => /^ditto -c -k --sequesterRsrc --keepParent .*\/Fake App\.app \S*\/dist\/FakeApp-9\.9\.9-universal\.zip$/.test(x)), r.calls.join('\n'));
   assert.ok(r.calls.some(x => /^ditto .*\/Fake App\.app \S*\/\.dmg-FakeApp\/Fake App\.app$/.test(x)), r.calls.join('\n'));
   assert.ok(r.calls.some(x => /^xcrun notarytool submit \S*\/FakeApp-9\.9\.9-universal\.dmg /.test(x)), r.calls.join('\n'));
   assert.ok(!r.calls.some(x => /Fake App-9\.9\.9/.test(x)), 'no file named after the product name with its space');
   assert.match(r.out, /publish: tag fakeapp-v9\.9\.9,/);
+  assert.ok(r.calls.some(x => /^tar -czf \S*\/dist\/FakeApp-9\.9\.9-sourcemaps\.tar\.gz /.test(x)), r.calls.join('\n'));
   console.log('ok   fileBase / tag: "Fake App.app" is released as FakeApp-<version>-universal.dmg/.zip, tag fakeapp-v<version>');
 
   // missing keychain profile: stops in preflight, nothing packaged, both ways to create it explained, no secrets asked

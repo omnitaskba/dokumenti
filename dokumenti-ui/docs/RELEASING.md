@@ -103,7 +103,9 @@ Microsoft Store (all three apps, on Windows): `npm run store:win` builds `dist/<
 8. **Notarise the DMG** → staple + validate it.
 9. **Gatekeeper**: `spctl -a -t exec -vv` on the app (expect `source=Notarized Developer ID`) and
    `spctl -a -t open --context context:primary-signature -vv` on the DMG.
-10. Prints the DMG's and the ZIP's path, size and sha256, and the notarisation submission IDs.
+10. **Source maps** (Slova, Skripta, XML Prikaz): `tar -czf dist/<App>-<version>-sourcemaps.tar.gz` of
+    `dist/sourcemaps/<version>/` (see "Source maps and symbolicating error reports"). Tabele has none.
+11. Prints the DMG's, the ZIP's and the source maps archive's path, size and sha256, and the notarisation submission IDs.
 
 ## Publishing (GitHub release, read by the update server)
 
@@ -116,6 +118,11 @@ decide the names:
       `Tabele-1.0.2-universal.zip`; the `-universal` / `-arm64` token decides which Macs get it). Without the `.zip`
       the app only offers "Download…" (no "Install and Restart"); without the `.dmg` macOS clients are not offered
       the release at all.
+- [ ] **Source maps** (Slova, Skripta, XML Prikaz): upload `dist/<App>-<version>-sourcemaps.tar.gz` too (the
+      `publish:` line names it as the third file). It is how error reports of this version get symbolicated; the
+      update server ignores `.tar.gz` assets. Never upload maps as a `.zip`: the server's `classifyAsset`
+      (`server/src/updates.js`) takes every non-Windows `.zip` asset for a macOS update ZIP and would offer it to
+      Macs. Tabele has no maps (its renderer is not bundled).
 - [ ] **Windows**: upload `Tabele-<version>-win-x64-setup.exe` (`npm run installer:win`) and put this
       line in the release notes, exactly once for that file (what `openssl dgst -sha256 <file>` prints):
 
@@ -132,6 +139,71 @@ decide the names:
       (`UPDATES_CACHE_SECONDS`, default 600), and its answers may be cached for another 5 minutes
       (`Cache-Control: public, max-age=300`, e.g. by Cloudflare). So within about 10 minutes, at most 15, an older
       version shows the new one under Check for Updates… (macOS app menu, Windows Help menu / Help tab).
+
+## Source maps and symbolicating error reports
+
+Slova, Skripta and XML Prikaz bundle their renderer with esbuild, minified (`scripts/bundle.js`), so a renderer stack
+in an error report reads `at hr (src/renderer/build/app.js:7:10986)`. Tabele's renderer is not bundled: its stacks
+already name the source files, and it has no maps.
+
+- **Where the maps go.** Every `scripts/bundle.js` run (`npm run build`, `npm run release`, the Windows and Store
+  builds alike) emits external maps (`sourcemap: 'external'`, `sourcesContent: false`: no `sourceMappingURL`
+  comment, no copy of the source; the source is in the public repo at the tag) and moves them right away from
+  `src/renderer/build/` to `<app>/dist/sourcemaps/<version>/` (`app.js.map`, Slova's `chunk-XXXX.js.map`, …).
+  They are never inside the packaged app (`dist/` is excluded from packaging and from git).
+- **The shipped JS is the same with or without maps** for Skripta and XML Prikaz (checked: byte-identical
+  `build/*.js`). Slova's chunk file names contain an 8-character hash that esbuild computes with the map, so they differ
+  between a build with and one without maps; the contents are otherwise identical, and since the names keep their
+  length every line and column stays the same.
+- **Released with the version**: `release.js` packs them into `dist/<App>-<version>-sourcemaps.tar.gz`; upload it
+  with the release ("Publishing"). A `.tar.gz`, never a `.zip` (the update server would offer a `.zip` to Macs).
+
+**Symbolicating a report.** Copy the stack from the error's detail page in the server admin
+(`/admin/errors/<fingerprint>`, the sample's stack) into a file, then:
+
+```sh
+node dokumenti-ui/scripts/symbolicate.js slova 1.1.1 stack.txt      # app: tabele | tekst | slova | skripta | xmlviewer
+pbpaste | node dokumenti-ui/scripts/symbolicate.js skripta 1.1.4 -  # or from stdin
+```
+
+It looks for the maps in `--maps <dir>`, then `<app>/dist/sourcemaps/<version>/`, then downloads
+`*-sourcemaps.tar.gz` from the GitHub release `<tag>-v<version>` (`gh release download`; Slova tries `slova-v…` then
+`tekst-v…`) into `$TMPDIR/dokumenti-sourcemaps/<tag>/`. Each frame it can map gets a line below it:
+
+```
+    at Ss (src/renderer/build/app.js:110:2161)
+      -> src/renderer/src/app.js:331:86
+    at src/renderer/build/app.js:110:2092
+      -> src/renderer/src/app.js:329:15 (caretIndex)
+```
+
+Frames in bundled packages map to `node_modules/<package>/…` of the tag's `package-lock.json`. Frames it cannot map
+are left as they are. For Tabele it prints the stack unchanged.
+
+**Versions released before maps existed** (no `-sourcemaps.tar.gz` on the release): rebuild the maps from the tag. This
+works because `npm ci` installs exactly the tag's `package-lock.json` (same esbuild, same dependencies), and
+`prepare-maps` proves it by comparing with the released files:
+
+```sh
+REPO=$(git rev-parse --show-toplevel)  # run from the dokumenti checkout
+APP=skripta TAG=skripta-v1.1.3        # tekst + slova-v… / tekst-v… for Slova, xmlviewer + xmlviewer-v… for XML Prikaz
+git worktree add /tmp/maps-$TAG $TAG
+cd /tmp/maps-$TAG/$APP && npm ci
+node -e "require('./scripts/sync-ui').sync(); require('esbuild').build(require('./scripts/bundle').options({ sourcemap: 'external', sourcesContent: false }))"
+# the released app: the DMG (or .zip) of that GitHub release; mount it / unzip it, then
+npx @electron/asar extract "/Volumes/Skripta/Skripta.app/Contents/Resources/app.asar" /tmp/released-$TAG
+shasum -a 256 src/renderer/build/app.js /tmp/released-$TAG/src/renderer/build/app.js   # must be equal (not for Slova, see below)
+node $REPO/dokumenti-ui/scripts/symbolicate.js prepare-maps src/renderer/build /tmp/released-$TAG/src/renderer/build /tmp/maps-$TAG-out
+node $REPO/dokumenti-ui/scripts/symbolicate.js $APP <version> stack.txt --maps /tmp/maps-$TAG-out
+cd $REPO && git worktree remove --force /tmp/maps-$TAG
+```
+
+(`npx @electron/asar extract-file <app.asar> src/renderer/build/app.js` extracts just `app.js` into the current folder,
+if only that one is needed.) `prepare-maps` pairs every released `.js` with the byte-identical rebuilt one and copies
+its map under the released name; it exits 1 and names the file if any differs (then the maps would lie: do not use
+them). For Slova it pairs the chunks with their 8-character hashes ignored (built without maps, the released names
+differ; see above), so the `shasum` line does not hold there, only `prepare-maps`'s check does. A tag whose
+`scripts/bundle.js` has no `options()` cannot be rebuilt this way.
 
 ## XML Prikaz
 

@@ -694,6 +694,53 @@ const throwsXml = (src, reason, line, column) => {
     assert.ok(inputs.every(f => !f.includes('node_modules')), 'no package in the renderer bundle: ' + inputs.filter(f => f.includes('node_modules')).join(', '));
   });
 
+  const symbolicate = require(path.join(UI, 'scripts', 'symbolicate.js'));
+
+  await test('symbolicate: base64 VLQ decoder and lookup on a hand-made source map (names, two sources, negative deltas)', () => {
+    assert.deepStrictEqual(symbolicate.decodeVlq('AAgBC'), [0, 0, 16, 1]);
+    assert.deepStrictEqual(symbolicate.decodeVlq('D'), [-1]);
+    assert.deepStrictEqual(symbolicate.decodeVlq('2HwB'), [123, 24]);
+    assert.throws(() => symbolicate.decodeVlq('g'), /truncated/);
+    // line 1: col 0 -> a.js 1:1, col 5 -> a.js 1:6 "foo"; line 2: col 0 -> b.js 2:6, col 3 -> b.js 2:5; line 3: nothing
+    const map = symbolicate.parseMap({ version: 3, sources: ['../src/a.js', '../../shared/b.js'], names: ['foo'], mappings: 'AAAA,KAAKA;ACCA,GAAD;' });
+    assert.deepStrictEqual(symbolicate.originalPosition(map, 1, 1), { source: '../src/a.js', line: 1, column: 1, name: null });
+    assert.deepStrictEqual(symbolicate.originalPosition(map, 1, 8), { source: '../src/a.js', line: 1, column: 6, name: 'foo' });
+    assert.deepStrictEqual(symbolicate.originalPosition(map, 2, 1), { source: '../../shared/b.js', line: 2, column: 6, name: null });
+    assert.deepStrictEqual(symbolicate.originalPosition(map, 2, 4), { source: '../../shared/b.js', line: 2, column: 5, name: null });
+    assert.strictEqual(symbolicate.originalPosition(map, 3, 1), null);
+    assert.strictEqual(symbolicate.appRelative('../../shared/b.js'), 'src/shared/b.js');
+    const r = symbolicate.symbolicateStack('TypeError: x\n    at f (src/renderer/build/app.js:1:8)\n    at other.js:1:1\n    at node:internal/x:1:1',
+      rel => (rel === 'app.js.map' ? map : null));
+    assert.strictEqual(r.mapped, 1);
+    assert.match(r.text, /at f \(src\/renderer\/build\/app\.js:1:8\)\n {6}-> src\/renderer\/src\/a\.js:1:6 \(foo\)\n {4}at other\.js:1:1\n/);
+  });
+
+  await test('symbolicate: a position in the minified bundle (app esbuild options + maps) maps back to its source line', async () => {
+    const b = require('../scripts/bundle');
+    const outdir = path.join(tmp, 'maps-build');
+    await require('esbuild').build(b.options({ ...b.MAPS, outdir, logLevel: 'error' }));
+    const js = fs.readFileSync(path.join(outdir, 'app.js'), 'utf8');
+    assert.ok(!js.includes('sourceMappingURL'), 'external maps: no sourceMappingURL comment in the shipped JS');
+    const raw = JSON.parse(fs.readFileSync(path.join(outdir, 'app.js.map'), 'utf8'));
+    assert.ok(!raw.sourcesContent, 'no sourcesContent');
+    // the one 'file:open-recent' literal, inside fileCommand()
+    const srcLines = read('src/renderer/src/app.js').split('\n');
+    const at = srcLines.map((l, i) => (l.includes("'file:open-recent'") ? i + 1 : 0)).filter(Boolean);
+    assert.strictEqual(at.length, 1, 'one file:open-recent in app.js');
+    assert.match(srcLines.slice(0, at[0]).reverse().find(l => /^function /.test(l)), /^function fileCommand\(/);
+    const outLines = js.split('\n');
+    const hits = outLines.flatMap((l, i) => [...l.matchAll(/"file:open-recent"/g)].map(m => ({ line: i + 1, column: m.index + 1 })));
+    assert.strictEqual(hits.length, 1, 'one file:open-recent in the bundle');
+    const map = symbolicate.parseMap(raw);
+    const pos = symbolicate.originalPosition(map, hits[0].line, hits[0].column);
+    assert.ok(pos, 'mapped');
+    assert.strictEqual(path.resolve(outdir, pos.source), path.join(root, 'src', 'renderer', 'src', 'app.js'));
+    assert.strictEqual(pos.line, at[0]);
+    const r = symbolicate.symbolicateStack(`Error: x\n    at fileCommand (src/renderer/build/app.js:${hits[0].line}:${hits[0].column})`, symbolicate.dirLoader(outdir));
+    assert.strictEqual(r.mapped, 1, r.text);
+    assert.match(r.text, new RegExp(`-> \\S*src/renderer/src/app\\.js:${at[0]}:\\d+`));
+  });
+
   await test('built macOS app (when present): Info.plist bundle id, version, .xml as Viewer / Alternate (never the owner), legal files', () => {
     const appDir = path.join(root, 'dist', 'XML Prikaz-darwin-arm64', 'XML Prikaz.app');
     if (!fs.existsSync(appDir)) { console.log('     (no build yet)'); return; }
@@ -707,6 +754,7 @@ const throwsXml = (src, reason, line, column) => {
     const listing = require('@electron/asar').listPackage(path.join(appDir, 'Contents', 'Resources', 'app.asar')).map(f => f.replace(/\\/g, '/'));
     assert.ok(listing.includes('/src/renderer/build/parse-worker.js') && listing.includes('/src/renderer/build/app.js'));
     assert.ok(!listing.some(f => f.startsWith('/mac-native') || f.startsWith('/samples') || f.startsWith('/test')), 'no sources, samples or tests');
+    assert.ok(!listing.some(f => f.endsWith('.map')), 'no source maps in the app (they stay in dist/sourcemaps/)');
   });
 
   await test('built Windows app (when present): exe, resources, legal files, zip and installer', () => {
