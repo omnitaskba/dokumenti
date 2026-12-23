@@ -501,7 +501,7 @@ const throwsXml = (src, reason, line, column) => {
       { exe: 'XML Prikaz.exe', prog: 'XMLPrikaz', reg: 'XMLPrikaz', types: [{ ext: 'xml', name: 'XML Document' }], dataDir: 'XML Prikaz' });
     const cfg = require('../scripts/installer-win').config({ root, pkg: require('../package.json'), outDir: tmp });
     assert.strictEqual(cfg.nsis.perMachine, false);
-    assert.strictEqual(cfg.nsis.artifactName, 'XMLPrikaz-1.0.1-win-x64-setup.${ext}', 'download names without a space');
+    assert.strictEqual(cfg.nsis.artifactName, 'XMLPrikaz-1.0.2-win-x64-setup.${ext}', 'download names without a space');
     assert.ok(!cfg.fileAssociations);
   });
 
@@ -532,7 +532,7 @@ const throwsXml = (src, reason, line, column) => {
     assert.deepStrictEqual(sw.fileTypesFromNsh(path.join(root, 'scripts', 'installer-win.nsh'), 'XML Prikaz'), [{ ext: 'xml', name: 'XML Document' }]);
     const pre = sw.preflight({ root, pkg: require('../package.json'), env: { DOKUMENTI_STORE_IDENTITY_FILE: path.join(tmp, 'none.json'), DOKUMENTI_STORE_IDENTITY_NAME: 'Test.XMLPrikaz', DOKUMENTI_STORE_PUBLISHER: 'CN=TEST', DOKUMENTI_STORE_PUBLISHER_DISPLAY_NAME: 'Test', DOKUMENTI_STORE_DISPLAY_NAME: 'XML Prikaz – Reserved' } });
     const c = sw.config({ root, pkg: require('../package.json'), outDir: '/o', buildResources: '/b', id: pre.id, fileTypes: pre.fileTypes });
-    assert.deepStrictEqual([pre.version, c.appx.applicationId, c.appx.displayName, c.appx.artifactName], ['1.0.1.0', 'XMLPrikaz', 'XML Prikaz – Reserved', 'XMLPrikaz-1.0.1-win-x64-store.${ext}']);
+    assert.deepStrictEqual([pre.version, c.appx.applicationId, c.appx.displayName, c.appx.artifactName], ['1.0.2.0', 'XMLPrikaz', 'XML Prikaz – Reserved', 'XMLPrikaz-1.0.2-win-x64-store.${ext}']);
   });
 
   await test('Mac App Store copy (process.mas): the shared updater is off, About names the Mac App Store, no single-instance lock; store:mac wired', () => {

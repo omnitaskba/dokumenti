@@ -23,7 +23,7 @@ Requirements: a Mac (Apple Silicon or Intel) with macOS 13 or later.
    - [Tabele 1.0.8](https://github.com/omnitaskba/dokumenti/releases/download/tabele-v1.0.8/Tabele-1.0.8-universal.dmg)
    - [Slova 1.1.2](https://github.com/omnitaskba/dokumenti/releases/download/slova-v1.1.2/Slova-1.1.2-universal.dmg)
    - [Skripta 1.1.5](https://github.com/omnitaskba/dokumenti/releases/download/skripta-v1.1.5/Skripta-1.1.5-universal.dmg)
-   - [XML Prikaz 1.0.1](https://github.com/omnitaskba/dokumenti/releases/download/xmlviewer-v1.0.1/XMLPrikaz-1.0.1-universal.dmg)
+   - [XML Prikaz 1.0.2](https://github.com/omnitaskba/dokumenti/releases/download/xmlviewer-v1.0.2/XMLPrikaz-1.0.2-universal.dmg)
 
    All versions are on the [releases page](https://github.com/omnitaskba/dokumenti/releases).
 2. Open the downloaded file and drag the app onto the **Applications** folder.
