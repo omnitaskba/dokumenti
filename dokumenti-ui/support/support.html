@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- Dokumenti support windows: the report form (?view=feedback) and the one-time diagnostics prompt (?view=consent).
+<!-- Dokumenti support windows: the report form (?view=feedback), the one-time diagnostics prompt (?view=consent) and the
+     offer to send a report when something went wrong (?view=offer).
      Shared; copied into each app's src/renderer/generated/ by its scripts/sync-ui.js, do not edit the copies.
      ?app=<data-app accent>. Everything shown comes from support-main.js through window.dokumentiSupport. -->
 <html lang="en" class="dk-root">
@@ -41,6 +42,16 @@
     .sp .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
     .sp .done { text-align: center; padding: var(--space-4) 0 0; }
     .sp .done h1 { font-size: 18px; }
+    .sp.offer { padding: var(--space-4) var(--space-5) var(--space-4); }
+    .sp.offer h1 { font-size: 14px; line-height: 20px; margin-bottom: var(--space-2); }
+    .sp.offer textarea.dk-input { min-height: 0; height: 52px; resize: none; }
+    .sp .hint { font-size: 11px; line-height: 15px; color: var(--ink-muted); margin: var(--space-1) 0 0; }
+    .sp details { margin: var(--space-3) 0 0; font-size: 12px; }
+    .sp summary { cursor: pointer; color: var(--accent); }
+    .sp pre { margin: var(--space-2) 0 0; max-height: 220px; overflow: auto; padding: var(--space-3); border-radius: var(--radius-md);
+      background: var(--surface-content); border: 1px solid var(--line-control); font: 11px/15px var(--font-mono); white-space: pre; user-select: text; -webkit-user-select: text; }
+    .sp .check { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); font-size: 12px; cursor: pointer; }
+    .sp.offer .buttons { margin-top: var(--space-3); }
   </style>
 </head>
 <body>

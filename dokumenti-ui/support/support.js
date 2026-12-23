@@ -1,10 +1,11 @@
 'use strict';
-/* Dokumenti support windows (shared, see support.html): the report form and the one-time diagnostics prompt.
+/* Dokumenti support windows (shared, see support.html): the report form, the one-time diagnostics prompt and the offer
+   to send a report when something went wrong (nothing in it takes the focus: the window is shown inactive).
    Strings, limits and the attached details come from support-main.js; sending happens there too. */
 (() => {
   const api = window.dokumentiSupport;
   const params = new URLSearchParams(location.search);
-  const view = params.get('view') === 'consent' ? 'consent' : 'feedback';
+  const view = ['consent', 'offer'].includes(params.get('view')) ? params.get('view') : 'feedback';
   if (params.get('app')) document.documentElement.dataset.app = params.get('app');
   const root = document.getElementById('root');
   const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -175,17 +176,84 @@
     fit();
   }
 
+  // ------------------------------------------------------------------ the offer
+  const offerForm = { note: '', dontAsk: false, open: false, state: 'ask', status: '' }; // state: ask | sending | done
+  let previewTimer = null;
+  async function refreshPreview() {
+    const pre = root.querySelector('#offer-payload');
+    if (!pre || !offerForm.open) return;
+    pre.textContent = await api.offerPreview(offerForm.note);
+    fit();
+  }
+  function renderOffer() {
+    const s = info.s;
+    document.title = s['offer.windowTitle'];
+    root.className = 'sp offer';
+    if (offerForm.state === 'done') {
+      root.innerHTML = `<h1 id="offer-title">${esc(s['offer.sent.title'])}</h1>
+        <p id="offer-done">${esc(s['offer.sent.text'])}</p>
+        <div class="buttons"><button type="button" class="dk-btn dk-btn--primary" id="offer-close">${esc(s['offer.close'])}</button></div>`;
+      root.querySelector('#offer-close').addEventListener('click', () => api.close());
+      fit();
+      setTimeout(() => { if (!document.hasFocus()) api.close(); }, 5000);
+      return;
+    }
+    const busy = offerForm.state === 'sending';
+    root.innerHTML = `<h1 id="offer-title">${esc(fill(s['offer.title'], { app: info.name }))}</h1>
+      <p id="offer-text">${esc(s['offer.text'])}</p>
+      <div class="dk-field">
+        <label for="offer-note">${esc(s['offer.note'])}</label>
+        <textarea id="offer-note" class="dk-input" rows="2" maxlength="${info.noteMax}"${busy ? ' disabled' : ''}></textarea>
+        <p class="hint" id="offer-note-hint">${esc(s['offer.noteHint'])}</p>
+      </div>
+      <details id="offer-details"${offerForm.open ? ' open' : ''}><summary>${esc(s['offer.view'])}</summary>
+        <p class="hint" id="offer-what">${esc(s['offer.what'])} <a href="#" id="offer-privacy">${esc(s['diag.privacy'])}</a></p>
+        <pre id="offer-payload" tabindex="0"></pre></details>
+      <label class="check"><input type="checkbox" id="offer-dontask"${offerForm.dontAsk ? ' checked' : ''}${busy ? ' disabled' : ''}> <span>${esc(s['offer.dontAsk'])}</span></label>
+      <p class="status${offerForm.status ? ' error' : ''}" id="offer-status" role="status" aria-live="polite">${esc(offerForm.status)}</p>
+      <div class="buttons">
+        <button type="button" class="dk-btn" id="offer-notnow"${busy ? ' disabled' : ''}>${esc(s['offer.notNow'])}</button>
+        <button type="button" class="dk-btn dk-btn--primary" id="offer-send"${busy ? ' disabled' : ''}>${esc(busy ? s['offer.sending'] : s['offer.send'])}</button>
+      </div>`;
+    const note = root.querySelector('#offer-note');
+    note.value = offerForm.note;
+    note.addEventListener('input', () => { offerForm.note = note.value; clearTimeout(previewTimer); previewTimer = setTimeout(refreshPreview, 200); });
+    root.querySelector('#offer-dontask').addEventListener('change', e => { offerForm.dontAsk = e.target.checked; });
+    root.querySelector('#offer-details').addEventListener('toggle', e => { offerForm.open = e.target.open; if (offerForm.open) refreshPreview(); else fit(); });
+    root.querySelector('#offer-privacy').addEventListener('click', async e => { e.preventDefault(); api.openExternal(info.privacyUrl); });
+    root.querySelector('#offer-notnow').addEventListener('click', () => api.offerDismiss({ dontAsk: offerForm.dontAsk }));
+    root.querySelector('#offer-send').addEventListener('click', sendOffer);
+    refreshPreview();
+    fit();
+  }
+  async function sendOffer() {
+    offerForm.state = 'sending';
+    offerForm.status = '';
+    renderOffer();
+    let r;
+    try { r = await api.offerSend({ note: offerForm.note, dontAsk: offerForm.dontAsk }); } catch (e) { r = { kind: 'unavailable' }; }
+    if (r.kind === 'ok') { offerForm.state = 'done'; renderOffer(); return; }
+    if (r.kind === 'gone' || r.kind === 'invalid' || r.kind === 'too_large') { api.close(); return; }
+    offerForm.state = 'ask';
+    offerForm.status = r.kind === 'rate_limited' ? info.s['offer.error.rateLimited'] : info.s['offer.error.unavailable'];
+    renderOffer();
+  }
+
   async function render() {
     info = await api.info();
     document.documentElement.lang = info.lang;
-    if (view === 'feedback') {
+    if (view === 'offer') renderOffer();
+    else if (view === 'feedback') {
       if (info.draft && !form.title && !form.description) Object.assign(form, info.draft);
       if (info.type) { form.type = info.type; api.draft({ ...form }); } // asked for by openFeedback(…, { type })
       renderFeedback();
     } else renderConsent();
     document.body.dataset.ready = '1';
   }
-  window.addEventListener('keydown', e => { if (e.key === 'Escape' && state !== 'sending') api.close(); });
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || state === 'sending' || offerForm.state === 'sending') return;
+    if (view === 'offer' && offerForm.state === 'ask') api.offerDismiss({ dontAsk: offerForm.dontAsk }); else api.close();
+  });
   api.onChanged(() => { render(); }); // language switched in Settings
   render();
 })();

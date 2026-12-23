@@ -4,7 +4,7 @@
 // app's src/main/generated/ (the smoke run starts it inside the app and points DOKUMENTI_SERVER at it).
 //
 //   const stub = await require('./stub-server').start();   // stub.base = 'http://127.0.0.1:<port>'
-//   stub.next.feedback = 503;  stub.next.diagnostics = 429;  // one-shot answers (else 200)
+//   stub.next.feedback = 503;  stub.next.diagnostics = 429;  stub.next.report = 503;  // one-shot answers (else 200)
 //   stub.requests -> [{ method, path, body }]               await stub.close()
 const http = require('http');
 
@@ -84,6 +84,28 @@ function shapeProblem(v, depth, where) {
   }
   return null;
 }
+// POST /api/report (API.md §6) -> null when it follows the server's rules, else what is wrong. Stricter than the
+// server in one way: the error part must pass the error-event rules except the 30-breadcrumb cap (here 150).
+function checkReport(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return 'body';
+  if (b.schema !== 1) return 'schema';
+  if (!APPS.includes(b.app)) return 'app';
+  if (typeof b.appVersion !== 'string' || !VERSION_RE.test(b.appVersion)) return 'appVersion';
+  if (b.build !== undefined && b.build !== '' && !(typeof b.build === 'string' && VERSION_RE.test(b.build))) return 'build';
+  if (typeof b.os !== 'string' || cpLen(b.os) < 1 || cpLen(b.os) > 80) return 'os';
+  if (!['arm64', 'x64'].includes(b.arch)) return 'arch';
+  if (typeof b.locale !== 'string' || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(b.locale)) return 'locale';
+  if (b.installId !== undefined && !(typeof b.installId === 'string' && UUID_RE.test(b.installId))) return 'installId';
+  if (b.note !== undefined && (typeof b.note !== 'string' || cpLen(b.note) > 1000)) return 'note';
+  const e = b.error;
+  if (!e || typeof e !== 'object' || !['main', 'renderer'].includes(e.process) || typeof e.name !== 'string' || typeof e.message !== 'string') return 'error';
+  if (e.crumbs !== undefined && (!Array.isArray(e.crumbs) || e.crumbs.length > 150)) return 'error.crumbs';
+  const p = errorExtrasProblem({ ...e, crumbs: e.crumbs ? e.crumbs.slice(0, 30) : undefined });
+  if (p) return 'error.' + p;
+  if (b.extra !== undefined && (!b.extra || typeof b.extra !== 'object' || Array.isArray(b.extra))) return 'extra';
+  return null;
+}
+
 function errorExtrasProblem(e) {
   if (e.source !== undefined && !['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'caught', 'test'].includes(e.source)) return 'source';
   if (e.crumbs !== undefined) {
@@ -147,6 +169,16 @@ function start({ port = 0 } = {}) {
         if (r.field) return send(400, { ok: false, error: 'invalid', field: r.field });
         return send(200, { ok: true, accepted: r.accepted, dropped: r.dropped });
       }
+      if (url.pathname === '/api/report' && req.method === 'POST') {
+        const f = forced('report');
+        if (f === 429) return send(429, { ok: false, error: 'rate_limited' });
+        if (f >= 500) return send(f, { ok: false, error: 'internal' });
+        if (raw.length > 128 * 1024) return send(413, { ok: false, error: 'too_large' });
+        if (body === undefined || !/^application\/json/.test(req.headers['content-type'] || '')) return send(400, { ok: false, error: 'invalid', field: 'body' });
+        const field = checkReport(body);
+        if (field) return send(400, { ok: false, error: 'invalid', field });
+        return send(200, { ok: true });
+      }
       const del = /^\/api\/diagnostics\/([^/]+)$/.exec(url.pathname);
       if (del && req.method === 'DELETE') {
         const f = forced('delete');
@@ -168,4 +200,4 @@ function start({ port = 0 } = {}) {
   });
 }
 
-module.exports = { start, checkFeedback, checkDiagnostics, eventOk, errorExtrasProblem };
+module.exports = { start, checkFeedback, checkDiagnostics, checkReport, eventOk, errorExtrasProblem };

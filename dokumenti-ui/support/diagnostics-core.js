@@ -20,7 +20,7 @@ const QUEUE_FILE = 'diagnostics-queue.json';
 const LIMITS = {
   queueEvents: 200, queueBytes: 256 * 1024, batchEvents: 50, batchBytes: 60 * 1024, usageKeys: 200, usageMax: 1000000,
   errorsPerSession: 20, name: 100, message: 500, stack: 4000, maxAgeMs: 30 * 24 * 3600 * 1000,
-  crumbs: 30, context: 8192, fp: 4096, errorEvent: 32 * 1024,
+  crumbs: 30, crumbRing: 150, context: 8192, fp: 4096, errorEvent: 32 * 1024,
   backoffBaseMs: 10 * 60 * 1000, backoffMaxMs: 6 * 3600 * 1000,
 };
 
@@ -33,6 +33,9 @@ const DOC_EXT = '(?:docx?|dotx?|docm|rtf|odt|ott|xlsx?|xlsm|xltx|csv|tsv|ods|ppt
 const DOC_FILE_RE = new RegExp(`[^\\s'"\`\\\\/()<>:]+\\.${DOC_EXT}\\b`, 'gi');
 const CODE_RE = /\.(?:js|mjs|cjs|ts|node|wasm|html|asar)(?::\d+){0,2}\)?$/i;
 const isCode = p => CODE_RE.test(p);
+// a path that may have spaces in its folder and file names: separators, then a last part that is a document file name
+// (spaces allowed, up to its extension) or one word
+const SPACED_PATH_RE = new RegExp(`(^|[\\s(=,[])((?:~|[A-Za-z]:)?[\\\\/](?:[^\\\\/\\n'"\`<>()]*?[\\\\/])+(?:[^\\\\/\\n'"\`<>()]{0,120}?\\.${DOC_EXT}\\b|[^\\s'"\`<>()\\\\/,;]*))`, 'g');
 const looksLikePath = s => /(^|[\s])(~|[A-Za-z]:)?[\\/]/.test(s) || /[\\/][^\\/]+[\\/]/.test(s) || new RegExp(`\\.${DOC_EXT}$`, 'i').test(s.trim());
 
 // Removes or replaces every personal part of an error message or stack:
@@ -58,6 +61,9 @@ function scrub(input, ctx = {}) {
   s = s.replace(/\/(?:Users|home)\/[^/\\\s'"`)]+/g, '~');
   s = s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>');
   s = s.replace(/(['"`])([^'"`\n]{1,400})\1/g, (m, q, inner) => (looksLikePath(inner) && !isCode(inner.trim()) ? `${q}<path>${q}` : m));
+  // an unquoted path whose folder names have spaces ("~/Documents/Ivan Horvat/Plan.xlsx"): from its first separator
+  // through the last one, then its last part
+  s = s.replace(SPACED_PATH_RE, (m, pre, p) => (isCode(p) || /^<\w+>$/.test(p) ? m : pre + '<path>'));
   s = s.replace(/(^|[\s(=,[])((?:~|[A-Za-z]:)?[\\/][^\s'"`()<>,;[\]]+|~(?=[\s)]|$))/g, (m, pre, p) => (isCode(p) || p === '~' ? m : pre + '<path>'));
   s = s.replace(DOC_FILE_RE, '<file>');
   for (const name of [ctx.fullName, ctx.user].filter(n => n && String(n).trim().length >= 3).sort((a, b) => String(b).length - String(a).length)) {
@@ -216,12 +222,16 @@ function formatOf(fileOrExt) {
   return FORMAT_RE.test(ext) ? ext : 'none';
 }
 
-// The `diagnostics` entry of an app's settings.json: { asked, enabled, installId }.
+// The `diagnostics` entry of an app's settings.json: { asked, enabled, installId, noOffer? }. noOffer (present only when
+// true): the user chose "Don't ask again" for the offer to send a report when something goes wrong (support-main.js).
 function sanitizeState(v) {
   const o = v && typeof v === 'object' ? v : {};
   const enabled = o.enabled === true;
-  return { asked: o.asked === true, enabled, installId: enabled && typeof o.installId === 'string' && UUID_RE.test(o.installId) ? o.installId : null };
+  const out = { asked: o.asked === true, enabled, installId: enabled && typeof o.installId === 'string' && UUID_RE.test(o.installId) ? o.installId : null };
+  if (o.noOffer === true) out.noOffer = true;
+  return out;
 }
+const keepOffer = (s, next) => (s && s.noOffer ? { ...next, noOffer: true } : next);
 
 const newInstallId = () => crypto.randomUUID().toLowerCase();
 
@@ -229,7 +239,8 @@ const newInstallId = () => crypto.randomUUID().toLowerCase();
 
 // opts: app ('tekst'), dir (userData), getState() / setState(state) (the settings.json `diagnostics` entry),
 // info() -> { appVersion, build, os, arch, locale }, allowNetwork (boolean or function), env, fetchImpl, now(), scrub context
-// { home, user, fullName, appPaths }, log(msg).
+// { home, user, fullName, appPaths }, log(msg), collect() -> true while breadcrumbs are kept in memory although
+// diagnostics are off (the offer to send a report needs them; nothing is written or sent on their account).
 function createClient(opts) {
   const { app, dir, getState, setState, info, env = process.env, fetchImpl, log = () => {} } = opts;
   const now = opts.now || (() => Date.now());
@@ -247,6 +258,7 @@ function createClient(opts) {
 
   const state = () => sanitizeState(getState());
   const enabled = () => { const s = state(); return s.enabled && !!s.installId; };
+  const collect = () => { try { return !!(opts.collect && opts.collect()); } catch (e) { return false; } };
   const iso = ms => new Date(ms).toISOString();
 
   function load() {
@@ -305,33 +317,29 @@ function createClient(opts) {
     push({ kind: 'start', t: iso(now()) });
   }
 
-  // ---- breadcrumbs: the last LIMITS.crumbs actions, in memory only (never written to disk on their own, never
-  // kept while diagnostics are off); a repeat of the same action raises its count instead of adding an entry
+  // ---- breadcrumbs: the last LIMITS.crumbRing actions, in memory only (never written to disk on their own, never
+  // kept while diagnostics are off unless opts.collect() says the offer to send a report is on); a repeat of the same
+  // action raises its count instead of adding an entry. An error event carries the last LIMITS.crumbs, the offered
+  // report up to LIMITS.crumbRing.
   const ring = [];
   function crumb(name) {
-    if (!enabled() || typeof name !== 'string' || !CRUMB_RE.test(name)) return;
+    if (typeof name !== 'string' || !CRUMB_RE.test(name) || !(enabled() || collect())) return;
     const at = now();
     const last = ring[ring.length - 1];
     if (last && last.a === name) { last.n++; last.t = at; return; }
     ring.push({ a: name, t: at, n: 1 });
-    if (ring.length > LIMITS.crumbs) ring.shift();
+    if (ring.length > LIMITS.crumbRing) ring.shift();
   }
-  const crumbsAt = at => ring.map(c => (c.n > 1 ? { a: c.a, ms: Math.max(0, at - c.t), n: Math.min(c.n, 100000) } : { a: c.a, ms: Math.max(0, at - c.t) }));
+  const crumbsAt = (at, limit = LIMITS.crumbs) => ring.slice(-limit).map(c => (c.n > 1 ? { a: c.a, ms: Math.max(0, at - c.t), n: Math.min(c.n, 100000) } : { a: c.a, ms: Math.max(0, at - c.t) }));
 
-  const reported = new WeakSet(); // one report per error object (an IPC handler's error may also reach a file report)
-  // error(proc, err, { source, context, file: { action, format, stage, size, fp } }) -> true when queued
-  function error(proc, err, extra = {}) {
-    if (!enabled() || sessionErrors >= LIMITS.errorsPerSession) return false;
-    if (err && typeof err === 'object') { if (reported.has(err)) return false; reported.add(err); }
+  // eventFor(proc, err, { source, context, file }, { crumbs }) -> an error event (scrubbed message and stack, source,
+  // the last `crumbs` breadcrumbs, context and file under the shape rule) without queueing it: error() below and the
+  // offered report (support-main.js) build theirs with it, so the two say the same about one error.
+  function eventFor(proc, err, extra = {}, { crumbs = LIMITS.crumbs, maxBytes = LIMITS.errorEvent } = {}) {
     const at = now();
     const ev = errorEvent(proc, err, ctx, iso(at));
-    const frame = (ev.stack || '').split('\n').find(l => /^\s+at /.test(l)) || '';
-    const key = [ev.process, ev.name, ev.message, frame.trim()].join('|');
-    if (seenErrors.has(key)) return false;
-    seenErrors.add(key);
-    sessionErrors++;
     if (SOURCES.includes(extra.source)) ev.source = extra.source;
-    if (ring.length) ev.crumbs = crumbsAt(at);
+    if (ring.length && crumbs > 0) ev.crumbs = crumbsAt(at, crumbs);
     let base = {};
     try { base = (opts.context && opts.context()) || {}; } catch (e) { /* none */ }
     const c = sanitizeShape({ ...base, ...(isPlain(extra.context) ? extra.context : {}) }, LIMITS.context, ctx);
@@ -346,12 +354,26 @@ function createClient(opts) {
       if (fp) file.fp = fp;
       ev.file = file;
     }
-    // the whole event stays under LIMITS.errorEvent: drop the biggest optional parts first
+    // the whole event stays under maxBytes: drop the biggest optional parts first
     for (const drop of ['context', 'crumbs', 'file']) {
-      if (Buffer.byteLength(JSON.stringify(ev)) <= LIMITS.errorEvent) break;
+      if (Buffer.byteLength(JSON.stringify(ev)) <= maxBytes) break;
       delete ev[drop];
     }
-    push(ev);
+    return ev;
+  }
+
+  const reported = new WeakSet(); // one report per error object (an IPC handler's error may also reach a file report)
+  // error(proc, err, { source, context, file: { action, format, stage, size, fp } }) -> true when queued
+  function error(proc, err, extra = {}) {
+    if (!enabled() || sessionErrors >= LIMITS.errorsPerSession) return false;
+    if (err && typeof err === 'object') { if (reported.has(err)) return false; reported.add(err); }
+    const head = errorEvent(proc, err, ctx, iso(now()));
+    const frame = (head.stack || '').split('\n').find(l => /^\s+at /.test(l)) || '';
+    const key = [head.process, head.name, head.message, frame.trim()].join('|');
+    if (seenErrors.has(key)) return false;
+    seenErrors.add(key);
+    sessionErrors++;
+    push(eventFor(proc, err, extra));
     return true;
   }
 
@@ -367,8 +389,9 @@ function createClient(opts) {
 
   // file({ action: 'open'|'save', format: 'docx' or a file name, ok, error?, errorClass?, size? })
   function fileEvent({ action, format, ok, error: err, errorClass, size } = {}) {
-    if (!enabled() || (action !== 'open' && action !== 'save')) return;
+    if (action !== 'open' && action !== 'save') return;
     crumb(`file.${action}.${ok ? 'ok' : 'fail'}`);
+    if (!enabled()) return;
     const ev = { kind: 'file', t: iso(now()), action, format: formatOf(format), ok: !!ok };
     if (!ok) ev.errorClass = errorClass && ERROR_CLASS_RE.test(errorClass) ? errorClass : errorClassOf(err);
     const b = sizeBucket(size);
@@ -479,12 +502,12 @@ function createClient(opts) {
   function optIn() {
     const s = state();
     if (s.enabled && s.installId) { setState({ ...s, asked: true }); return; }
-    setState({ asked: true, enabled: true, installId: newInstallId() });
+    setState(keepOffer(s, { asked: true, enabled: true, installId: newInstallId() }));
     q = null;
     start();
   }
   function optOut() {
-    setState({ asked: true, enabled: false, installId: null });
+    setState(keepOffer(state(), { asked: true, enabled: false, installId: null }));
     clearQueue();
   }
   function markAsked() { setState({ ...state(), asked: true }); }
@@ -492,7 +515,7 @@ function createClient(opts) {
   function clearQueue() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     q = null;
-    ring.length = 0;
+    if (!collect()) ring.length = 0;
     seenErrors.clear();
     sessionErrors = 0;
     try { fs.rmSync(file, { force: true }); } catch (e) { /* ignore */ }
@@ -507,7 +530,7 @@ function createClient(opts) {
     if (r.status === 200 || r.status === 400) { // 400: the id was not a valid UUID, so nothing can be stored under it
       clearQueue();
       const after = state();
-      setState({ asked: true, enabled: after.enabled, installId: after.enabled ? newInstallId() : null });
+      setState(keepOffer(after, { asked: true, enabled: after.enabled, installId: after.enabled ? newInstallId() : null }));
       return { ok: true };
     }
     return { ok: false, reason: r.status === 429 ? 'rate_limited' : 'unavailable', status: r.status || r.networkError };
@@ -522,9 +545,10 @@ function createClient(opts) {
   }
 
   return {
-    init, enabled, state, start, error, crumb, track, file: fileEvent, batches, pending, flush, persistNow, optIn, optOut, markAsked, deleteData,
+    init, enabled, state, start, error, eventFor, crumb, crumbsNow: (limit = LIMITS.crumbRing) => crumbsAt(now(), limit), clearCrumbs: () => { ring.length = 0; },
+    track, file: fileEvent, batches, pending, flush, persistNow, optIn, optOut, markAsked, deleteData,
     queueFile: file, _queue: () => q, _backoff: () => ({ failures, backoffUntil }),
   };
 }
 
-module.exports = { UUID_RE, COMMAND_RE, CRUMB_RE, SOURCES, LIMITS, QUEUE_FILE, scrub, scrubMessage, scrubStack, errorEvent, sanitizeShape, fineSizeBucket, countBucket, sizeBucket, errorClassOf, formatOf, sanitizeState, newInstallId, createClient };
+module.exports = { UUID_RE, COMMAND_RE, CRUMB_RE, SOURCES, FILE_ACTIONS, LIMITS, QUEUE_FILE, scrub, scrubMessage, scrubStack, errorEvent, sanitizeShape, fineSizeBucket, countBucket, sizeBucket, errorClassOf, formatOf, sanitizeState, newInstallId, createClient };

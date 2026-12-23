@@ -410,5 +410,6 @@ Longer background, for reference only:
 > "Open with", wherever they are stored, and prints through the Windows print dialog. The capability is not used for
 > anything beyond that: the app installs no drivers or services, does not start with Windows, does not ask for
 > administrator rights and does not change file type defaults. It needs no network connection to work; it sends data
-> to https://dokumenti.omnitask.ba only when the user sends a problem report or has agreed to send anonymous
-> diagnostics. Updates are delivered by the Microsoft Store.
+> to https://dokumenti.omnitask.ba only when the user sends a problem report, has agreed to send anonymous
+> diagnostics, or presses Send report on the error report the app offers after something went wrong (it shows exactly
+> what is sent first; never document content). Updates are delivered by the Microsoft Store.

@@ -193,6 +193,74 @@ module.exports = async function supportSmoke(support, { viaMenu, setLanguage, sh
       await support.client.flush({ timeoutMs: 3000 });
       if (stub.requests.slice(before4).some(r => r.path === '/api/diagnostics')) fails.push('sent while diagnostics are off');
       else notes.push('diagnostics off: test errors sent nothing');
+      if (support.windows.offer || stub.requests.some(r => r.path === '/api/report')) fails.push('an offer appeared in a smoke run without the smoke flag');
+      // ---------------------------------------------------------------- the offer (diagnostics still off), with the
+      // smoke flag: a test error is offered once, in a window that does not take the focus; "See what is sent" is
+      // exactly what reaches the stub; Not now sends nothing; the same errors do not bring it back
+      if (support.allowOffersInTest) {
+        support.allowOffersInTest(true);
+        await sleep(200);
+        const before5 = stub.requests.length;
+        await support.testErrors(parent);
+        const ow = await until(() => support.windows.offer, 15000);
+        if (!ow || !(await loaded(ow))) fails.push('no offer for a test error');
+        else {
+          await sleep(300);
+          const od = await js(ow, `(() => ({ title: document.getElementById('offer-title').textContent, lang: document.documentElement.lang,
+            buttons: [...document.querySelectorAll('.buttons .dk-btn')].map(b => b.textContent), note: document.querySelector('label[for=offer-note]').textContent,
+            active: document.activeElement ? document.activeElement.tagName + '#' + document.activeElement.id : '', hasFocus: document.hasFocus(),
+            height: document.documentElement.scrollHeight, inner: innerHeight }))()`);
+          if (ow.isFocused() || od.hasFocus) fails.push('the offer took the focus');
+          if (od.active !== 'BODY#') fails.push('focus inside the offer: ' + od.active);
+          if (od.title !== support.t('offer.title') || od.buttons.join('|') !== [support.t('offer.notNow'), support.t('offer.send')].join('|')) fails.push('offer texts ' + JSON.stringify(od));
+          if (od.height > od.inner + 2) fails.push(`offer window cut off (${od.height} > ${od.inner})`);
+          await shot(ow.webContents, 'offer-' + od.lang);
+          await click(ow, '#offer-details summary');
+          const note = 'Smoke: I pressed Bold. Folder /Users/ivan/Documents/Ivan Horvat/Plan.docx, mail ivan@example.com';
+          await type(ow, '#offer-note', note);
+          const shown = await until(async () => { const t = await text(ow, '#offer-payload'); return /"note": "Smoke: I pressed Bold/.test(t) && t; }, 5000);
+          await shot(ow.webContents, 'offer-details-' + od.lang);
+          if (!shown) fails.push('"See what is sent" did not show the note');
+          await click(ow, '#offer-send');
+          const posted = await until(() => stub.requests.slice(before5).find(r => r.path === '/api/report'), 15000);
+          if (!posted) fails.push('Send posted nothing');
+          else {
+            const body = posted.body;
+            if (JSON.stringify(body, null, 2) !== shown) fails.push('"See what is sent" differs from what was posted');
+            const p = stubServer.checkReport(body);
+            if (p) fails.push('report refused by the stub: ' + p);
+            if (body.installId !== undefined) fails.push('install id sent while diagnostics are off');
+            if (/Ivan Horvat|\/Users\/ivan|ivan@example|Budget\.xlsx|Plan 2026/i.test(JSON.stringify(body))) fails.push('report not scrubbed');
+            if (posted.bytes > 128 * 1024) fails.push('report over 128 KB: ' + posted.bytes);
+            if (stub.requests.slice(before5).some(r => r.path === '/api/diagnostics')) fails.push('diagnostics sent while off');
+            if (process.env.DOKUMENTI_OFFER_DUMP) { try { require('fs').writeFileSync(process.env.DOKUMENTI_OFFER_DUMP, JSON.stringify(body, null, 2)); } catch (e) { /* ignore */ } }
+            const done = await until(() => js(ow, 'document.getElementById("offer-done") && document.getElementById("offer-done").textContent'), 5000);
+            if (done !== support.t('offer.sent.text')) fails.push('no thank-you text: ' + done);
+            notes.push(`offer: "${od.title}" [${od.buttons.join(' | ')}], not focused; sent ${posted.bytes} bytes (${Object.keys(body.extra || {}).join('+')}), equal to "See what is sent", no install id`);
+          }
+          if (!ow.isDestroyed()) ow.close();
+          await until(() => !support.windows.offer);
+        }
+        // the other test error (main or page) is the session's second offer: Not now sends nothing
+        const ow2 = await until(() => support.windows.offer, 15000);
+        if (!ow2 || !(await loaded(ow2))) fails.push('no second offer');
+        else {
+          const n0 = stub.requests.length;
+          await click(ow2, '#offer-notnow');
+          await until(() => !support.windows.offer);
+          await sleep(500);
+          if (stub.requests.slice(n0).some(r => r.path === '/api/report')) fails.push('Not now sent a report');
+          else notes.push('offer 2: Not now sent nothing');
+        }
+        // the same errors again: no further offer
+        const n1 = stub.requests.length;
+        await support.testErrors(parent);
+        await sleep(4500);
+        if (support.windows.offer) fails.push('the offer appeared twice for the same error');
+        else notes.push('same errors again: no offer');
+        if (stub.requests.slice(n1).some(r => r.path === '/api/report')) fails.push('a report was sent without Send');
+        support.allowOffersInTest(false);
+      }
       support.client.optIn();
       support.tellPages();
     }

@@ -150,7 +150,8 @@ diagnostics (default off; a one-time prompt a few seconds after launch, never in
 (a local stub in tests; test runs never touch the network without it).
 
 - Main process (→ `src/main/generated/`): `support-main.js` (entry point; usage at its top), `support-preload.js`,
-  `support-server.js`, `feedback-core.js`, `diagnostics-core.js`, `support-strings.json` (en + bs, shared),
+  `support-server.js`, `feedback-core.js`, `diagnostics-core.js`, `report-core.js`, `file-fingerprint.js`,
+  `support-strings.json` (en + bs, shared),
   `stub-server.js` and `support-smoke.js` (used by the apps' smoke runs).
 - Renderer (→ `src/renderer/generated/`): `support.html` + `support.js` (the two windows), `support-settings.js`
   (global `DokumentiSupport`: the Settings "Diagnostics" section, renderer error forwarding, usage counters).
@@ -159,6 +160,19 @@ diagnostics (default off; a one-time prompt a few seconds after launch, never in
   extension is kept (`formatOf`), anything else becomes `'none'`.
 - Settings: the app keeps `diagnostics: { asked, enabled, installId }` in its settings.json (sanitise it with
   `diagnostics-core.js` `sanitizeState`).
+- Offer to send a report (`report-core.js`, the "offer" block in `support-main.js`, the `offer` view): after a real
+  failure (uncaught error or rejection, a crashed page or helper process, a failed open/save/print/export that is not
+  a file-system error, an error caught while a document loads) a small window at the window's bottom-right corner
+  (shown without taking the focus) asks "Send a report to help fix it?". Diagnostics on or off; at most one offer per
+  kind of error and two per session; never in test runs (smoke: `allowOffersInTest`); never over another dialog or
+  while typing. A crash is kept in `<userData>/report-offer.json` for the next launch (7 days). An app's own message
+  box carries it as a "Send a report…" button instead: `await support.failureBox(win, options)` in place of
+  `dialog.showMessageBox(win, options)`, and `box: true` on the failure's `fileEvent`/`fileFailure`. Only on Send:
+  `POST /api/report` (≤ 128 KB): the error with ~150 breadcrumbs, recent console errors, `opts.reportContext(wc, page)`
+  and the page's `DokumentiSupport.setReportContext(fn)` (`pmTree`, `pmSequence`), a failed file's skeleton
+  (`fileSkeleton`: part list, rels, element-name trees from the published vocabularies only), GPU/display facts,
+  `opts.reportSettings()`; no install ID while diagnostics are off. "Don't ask again" is `diagnostics.noOffer` (also a
+  switch in Settings). Leak fixtures for tests: `support/report-fixtures.js` (not synced).
 - Self-test (plain Node, includes a run against the local stub): `node support/test.js`.
 
 ## In-app updater (`update/`)

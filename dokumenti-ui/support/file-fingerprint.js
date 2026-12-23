@@ -267,4 +267,4 @@ function fingerprint(input, { format = '', ms = LIMITS.ms } = {}) {
   return out;
 }
 
-module.exports = { fingerprint, sizeBucket, LIMITS, PARTS };
+module.exports = { fingerprint, sizeBucket, reader, LIMITS, PARTS };

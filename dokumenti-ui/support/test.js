@@ -17,6 +17,7 @@ const STRINGS = require('./support-strings.json');
 let passed = 0, failed = 0;
 const results = [];
 async function test(name, fn) {
+  if (process.env.DK_TEST_VERBOSE) console.log("... " + name);
   try { await fn(); passed++; results.push('ok   ' + name); } catch (e) { failed++; results.push('FAIL ' + name + '\n     ' + (e && e.stack || e)); }
 }
 
@@ -715,27 +716,35 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
   // Loaded the way the apps load it (generated/: next to the updater's update-core.js, which holds placeWindow).
   function loadSupportMain({ withPlacement = true, extraOpts = {} } = {}) {
     const dir = fs.mkdtempSync(path.join(tmpRoot, 'gen-'));
-    for (const f of ['support-main.js', 'support-server.js', 'feedback-core.js', 'diagnostics-core.js', 'file-fingerprint.js', 'support-strings.json']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
+    for (const f of ['support-main.js', 'support-server.js', 'feedback-core.js', 'diagnostics-core.js', 'file-fingerprint.js', 'report-core.js', 'support-strings.json']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
     if (withPlacement) fs.copyFileSync(path.join(__dirname, '..', 'update', 'update-core.js'), path.join(dir, 'update-core.js'));
     const all = [];
     const handlers = {};
     const appEvents = {};
-    let diagState = { asked: true, enabled: false, installId: null };
+    let diagState = extraOpts.diagState || { asked: true, enabled: false, installId: null };
+    const boxes = [];
+    let boxAnswer = 0;
     let focused = null;
     const rect = b => ({ ...b });
     class FakeBrowserWindow {
       constructor(o) {
         this.o = o; this.destroyed = false; this.moves = []; this.ev = {};
         this.b = { x: 700, y: 300, width: o.width, height: o.height + 28 };
-        this.webContents = { send() {} };
+        this.shown = null;
+        this.webContents = { send() {}, isCrashed: () => false, isLoading: () => false, executeJavaScript: async code => (this.page ? this.page(code) : null) };
         all.push(this);
       }
+      isVisible() { return true; }
+      getParentWindow() { return this.o.parent || null; }
+      setContentSize() {}
+      static getAllWindows() { return all.filter(w => !w.destroyed); }
       getBounds() { return rect(this.b); }
       setPosition(x, y) { this.moves.push([x, y]); this.b.x = x; this.b.y = y; }
       isDestroyed() { return this.destroyed; }
       isMinimized() { return false; }
-      removeMenu() {} loadFile() {} show() {} showInactive() {} focus() {} setTitle() {}
-      once(ev, fn) { this.ev[ev] = fn; }
+      removeMenu() {} loadFile() {} setTitle() {}
+      show() { this.shown = 'show'; } showInactive() { this.shown = 'inactive'; } focus() { this.focused = true; }
+      once(ev, fn) { this.ev[ev] = fn; if (ev === 'ready-to-show') setImmediate(fn); }
       on(ev, fn) { this.ev[ev] = fn; }
       close() { this.destroyed = true; if (this.ev.closed) this.ev.closed(); }
       static getFocusedWindow() { return focused; }
@@ -752,6 +761,7 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     const electron = {
       app: { getName: () => 'Tekst', getVersion: () => '1.0.1', isPackaged: false, getPath: () => path.join(dir, 'userData'), getAppPath: () => dir, getLocale: () => 'bs-BA', on: (ev, fn) => { appEvents[ev] = fn; }, quit() {} },
       BrowserWindow: FakeBrowserWindow, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } }, shell: { openExternal() {} }, screen,
+      dialog: { showMessageBox: async (...args) => { boxes.push(args); return { response: boxAnswer }; } },
     };
     const Module = require('module');
     const origLoad = Module._load;
@@ -759,8 +769,9 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     const listeners = ['uncaughtExceptionMonitor', 'unhandledRejection'].map(e => process.listeners(e).slice());
     let support;
     try {
+      const { diagState: _d, ...rest } = extraOpts;
       support = require(path.join(dir, 'support-main.js'))({ app: 'tekst', pkg: { productName: 'Tekst' }, testMode: true, env: { DOKUMENTI_SERVER: '' },
-        settings: { get: () => diagState, set: v => { diagState = v; } }, ...extraOpts });
+        settings: { get: () => diagState, set: v => { diagState = v; } }, ...rest });
     } finally {
       Module._load = origLoad;
       // the module hooks process errors for diagnostics; not in this test process
@@ -768,7 +779,9 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     }
     const docWin = new FakeBrowserWindow({ width: 1200, height: 772 });
     docWin.b = { x: -2000, y: 100, width: 1200, height: 800 };
-    return { support, handlers, appEvents, ipcHandle: (ch, fn) => electron.ipcMain.handle(ch, fn), docWin, all, setFocused: w => { focused = w; } };
+    screen.getAllDisplays = () => [PRIMARY, LEFT].map(d => ({ ...d, scaleFactor: d.id === 1 ? 2 : 1 }));
+    return { support, handlers, appEvents, ipcHandle: (ch, fn) => electron.ipcMain.handle(ch, fn), docWin, all, setFocused: w => { focused = w; },
+      boxes, answerBox: n => { boxAnswer = n; }, state: () => diagState, dir };
   }
 
   await test('windows: report window and first-run prompt open over the app window on its display, not on the primary', () => {
@@ -830,6 +843,267 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     w.close();
     h.support.openFeedback(h.docWin, { type: 'request' });
     assert.strictEqual(infoOf(h.support.windows.feedback).type, 'request', 'a new window gets it too');
+  });
+
+  // ------------------------------------------------------------------ the offered report (report-core.js, support-main.js)
+  const rc = require('./report-core');
+  const fx = require('./report-fixtures');
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (fn, ms = 4000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await wait(25); } return null; };
+
+  await test('report-core: values become kinds, part names and rels keep only published vocabulary', () => {
+    assert.deepStrictEqual(['', '1', 'true', '42', '3.5', 'B7', '$A$1:$C$9', 'A:A', 'rId12', 'Ivan Horvat'].map(v => rc.valueKind(v)),
+      [['empty', 0], ['bool', 0], ['bool', 0], ['int', 2], ['num', 0], ['ref', 0], ['range', 0], ['range', 0], ['rid', 0], ['str', 11]]);
+    assert.strictEqual(rc.partPath('xl/worksheets/sheet12.xml'), 'xl/worksheets/sheet12.xml');
+    assert.strictEqual(rc.partPath('xl/worksheets/_rels/sheet1.xml.rels'), 'xl/worksheets/_rels/sheet1.xml.rels');
+    assert.strictEqual(rc.partPath('xl/media/Ivan_Horvat.png'), 'xl/media/<name>.png');
+    assert.strictEqual(rc.partPath('Ivan Horvat/Plata.xml'), '<dir>/<name>.xml');
+    assert.strictEqual(rc.partPath('word/media/image3.jpeg'), 'word/media/image3.jpeg');
+    const rels = rc.relsOf('xl/_rels/workbook.xml.rels', `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+      <Relationship Id="Horvat" Type="urn:x" Target="mailto:ivan@example.com" TargetMode="External"/><Relationship Id="rId3" Type="urn:x" Target="file:///Users/ivan/a.xlsx" TargetMode="External"/>
+      <Relationship Id="rId4" Type="urn:x" Target="../../../etc/x.xml"/></Relationships>`, n => n === 'xl/worksheets/sheet1.xml');
+    assert.deepStrictEqual(rels.rels, [{ id: 'rId', type: 'worksheet', target: 'xl/worksheets/sheet1.xml', exists: true },
+      { id: '<id>', type: '<type>', mode: 'External', target: '<url>' }, { id: 'rId', type: '<type>', mode: 'External', target: '<path>' }, { id: 'rId', type: '<type>', target: '<outside>' }]);
+  });
+
+  await test('report-core: XML name trees keep Office names, never text, values or names from other namespaces', () => {
+    const t = rc.xmlTree(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:h="urn:horvat"><sheetData>
+      <row r="1"><c r="A1" t="s" h:x="Ivan"><v>7</v></c><c r="B1" t="n"><v>31415.9265</v></c></row><row r="2"><c r="A2" t="str"><f>"Ivan"&amp;A1</f></c></row></sheetData>
+      <h:Horvat a="b"><h:Plata/><inner>Ivan</inner></h:Horvat></worksheet>`);
+    const byName = n => t.nodes.filter(x => x.n === n);
+    assert.deepStrictEqual(byName('row')[0], { d: 3, n: 'row', c: 2, a: ['r bool|int:1'] });
+    assert.deepStrictEqual(byName('c')[0], { d: 4, n: 'c', c: 3, a: ['r ref', 't =n,s,str', '<attr> str:4'] });
+    assert.deepStrictEqual(byName('v')[0].t, 'int:1|num');
+    assert.deepStrictEqual(byName('f')[0].t, 'str:9');
+    assert.deepStrictEqual(byName('<el>').map(x => x.c), [1, 2], 'the unknown element and everything inside it is unnamed');
+    assert.deepStrictEqual(fx.leaks(t), []);
+    const deep = rc.xmlTree('<a xmlns="http://schemas.openxmlformats.org/x"><b><c><d><e/></d></c></b></a>', { depth: 2 });
+    assert.deepStrictEqual([deep.nodes.length, deep.deeper, deep.maxDepth], [2, 3, 5]);
+  });
+
+  await test('report-core: leak test, xlsx / docx / xml full of markers -> skeletons without any of them', () => {
+    const x = rc.fileSkeleton(fx.markerXlsx(), { format: 'xlsx', part: 'xl/worksheets/sheet1.xml' });
+    assert.deepStrictEqual(fx.leaks(x), []);
+    assert.ok(x.parts.some(p => p.p === 'xl/media/<name>.png') && x.parts.some(p => p.p === '<dir>/<name>.xml'));
+    assert.ok(x.trees.find(tr => tr.part === 'xl/worksheets/sheet1.xml').failing);
+    assert.ok(x.trees.some(tr => tr.part === 'xl/workbook.xml' && tr.nodes.some(n => n.n === 'sheet' && n.a.includes('state =veryHidden'))));
+    assert.ok(x.rels.flatMap(r => r.rels).some(r => r.target === '<path>') && x.rels.flatMap(r => r.rels).some(r => r.target === '<url>'));
+    const d = rc.fileSkeleton(fx.markerDocx(), { format: 'docx' });
+    assert.deepStrictEqual(fx.leaks(d), []);
+    assert.ok(d.trees[0].part === 'word/document.xml' && d.trees[0].nodes.some(n => n.n === 'w:tbl'));
+    const xml = rc.fileSkeleton(Buffer.from(fx.markerXml()), { format: 'xml' });
+    assert.deepStrictEqual(fx.leaks(xml), []);
+    assert.ok(!/IvanHorvat|Imenik|Adresa|email|plata/i.test(JSON.stringify(xml)), 'no element or attribute names at all for XML');
+    assert.strictEqual(xml.shape.maxDepth, 3);
+    for (const sk of [x, d, xml]) assert.deepStrictEqual(rc.deepClean(sk), sk, 'every key and value survives the sanitiser unchanged');
+    // a broken file: no throw, a reason
+    assert.deepStrictEqual(rc.fileSkeleton(Buffer.from('not a zip'), { format: 'xlsx' }), { kind: 'xlsx', zip: 'no-end-record' });
+  });
+
+  await test('report-core: safe() never throws and is time-capped; the body fits 128 KB; the note keeps words, not paths or e-mail', async () => {
+    assert.deepStrictEqual(await rc.safe(() => { throw new RangeError('x'); }), { error: 'RangeError' });
+    assert.deepStrictEqual(await rc.safe(() => new Promise(() => {}), 30), { timeout: true });
+    assert.strictEqual(await rc.safe(() => 5), 5);
+    const huge = { console: Array.from({ length: 50 }, () => ({ text: 'x'.repeat(290) })), file: { trees: Array.from({ length: 20 }, () => ({ nodes: Array.from({ length: 300 }, (_, i) => ({ d: 1, n: 'w:p' + i, a: ['w:val str:5'] })) })), parts: Array.from({ length: 400 }, () => ({ p: 'xl/worksheets/sheet1.xml', size: 1 })) } };
+    const body = rc.buildReport({ envelope: { app: 'tekst' }, error: { process: 'main', name: 'E', message: 'm', crumbs: Array.from({ length: 200 }, (_, i) => ({ a: 'key.type', ms: i })) }, extra: huge });
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= rc.LIMITS.reportBytes - rc.LIMITS.noteReserve);
+    assert.ok(body.error.crumbs.length <= 150 && body.extra.file.treesCut);
+    const n = rc.cleanNote('I pasted a column from /Users/ivanhorvat/Documents/Ivan Horvat/Plata.xlsx, then mailed ivan.horvat@example.com\u0007 and pressed Undo', { home: '/Users/ivanhorvat', user: 'ivanhorvat' });
+    assert.strictEqual(n, 'I pasted a column from <path>, then mailed <email> and pressed Undo');
+    assert.strictEqual(rc.cleanNote('   '), '');
+    assert.strictEqual([...rc.cleanNote('a'.repeat(5000))].length, 1000);
+    assert.deepStrictEqual(rc.deepClean({ ok: 'w:p', 'bad key': 1, deep: { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: 1 } } } } } } } } } }, fn: () => 1, n: NaN }), { ok: 'w:p', deep: { a: { b: { c: { d: { e: { f: { g: { h: {} } } } } } } } } }, 'ten levels, as on the server');
+  });
+
+  await test('renderer: pmTree / pmSequence give node types and lengths, never text or attribute values (leak test)', () => {
+    let pm;
+    try { pm = { model: require(require.resolve('prosemirror-model', { paths: [path.join(__dirname, '..', '..', 'skripta')] })), state: require(require.resolve('prosemirror-state', { paths: [path.join(__dirname, '..', '..', 'skripta')] })) }; } catch (e) { console.log('     skipped: prosemirror not installed in ../skripta'); return; }
+    const sandbox = { document: { visibilityState: 'visible', hasFocus: () => true }, devicePixelRatio: 2, innerWidth: 1200, innerHeight: 800 };
+    sandbox.window = sandbox;
+    require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, 'support-settings.js'), 'utf8'), sandbox);
+    const S = sandbox.DokumentiSupport;
+    const schema = new pm.model.Schema({
+      nodes: { doc: { content: 'block+' }, text: { group: 'inline' },
+        paragraph: { group: 'block', content: 'inline*', attrs: { styleId: { default: null }, textAlign: { default: 'left' }, keepNext: { default: false }, author: { default: null } } },
+        table: { group: 'block', content: 'row+' }, row: { content: 'cell+' }, cell: { content: 'paragraph+', attrs: { colspan: { default: 1 } } } },
+      marks: { bold: {}, link: { attrs: { href: {} } } },
+    });
+    const p = (text, attrs) => schema.node('paragraph', attrs, text ? [schema.text(text, [schema.marks.link.create({ href: 'mailto:ivan.horvat@example.com' })])] : []);
+    const doc = schema.node('doc', null, [p('Ugovor Ivan Horvat'), schema.node('table', null, [schema.node('row', null, [schema.node('cell', null, [p('58302917', { styleId: 'IvanHorvatStil', textAlign: 'center', keepNext: true, author: 'Ivan Horvat' })]), schema.node('cell', null, [p('Sarajevo')])])]),
+      ...Array.from({ length: 30 }, (_, i) => p('Plata Ivan ' + i))]);
+    let pos = 0;
+    doc.descendants((n, at) => { if (!pos && n.isText && n.text === '58302917') pos = at + 2; });
+    const state = pm.state.EditorState.create({ doc, selection: pm.state.TextSelection.create(doc, pos) });
+    const tree = JSON.parse(JSON.stringify(S.pmTree(state, { attrs: { textAlign: ['left', 'center', 'right', 'justify'] } })));
+    assert.deepStrictEqual(fx.leaks(tree), []);
+    assert.strictEqual(tree.container, 'row', 'two levels up from the paragraph');
+    assert.deepStrictEqual(tree.path, ['doc', 'table', 'row']);
+    const para = tree.nodes.find(n => n.n === 'paragraph' && n.a && n.a.includes('styleId'));
+    assert.deepStrictEqual(para.a, ['styleId', 'textAlign=center', 'keepNext=true', 'author']);
+    assert.deepStrictEqual(tree.nodes.find(n => n.n === 'text'), { d: 3, n: 'text', x: 8, m: ['link'] });
+    assert.deepStrictEqual(require('./report-core').deepClean(tree), tree, 'the tree survives the sanitiser unchanged');
+    const seq = JSON.parse(JSON.stringify(S.pmSequence(state, { around: 20 })));
+    assert.deepStrictEqual(fx.leaks(seq), []);
+    assert.deepStrictEqual([seq.index, seq.count, seq.from, seq.items.length, seq.items[0]], [1, 32, 0, 22, { n: 'paragraph', x: 18 }]);
+    S.setReportContext(() => ({ editor: S.pmTree(state) }));
+    const snap = S.reportSnapshot();
+    assert.ok(snap.page && snap.report.editor.container === 'row');
+  });
+
+  await test('offer: a page error offers one report (shown inactive, no focus); what is shown is what is posted; no install id while off; leak test', async () => {
+    const stub = await stubServer.start();
+    try {
+      const h = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: stub.base }, reportSettings: () => ({ spelling: true, theme: 'light', recent: ['/Users/ivanhorvat/x.docx'] }) } });
+      const sup = h.support;
+      h.docWin.page = code => (/reportSnapshot/.test(code) ? { page: { visible: true }, editor: { pages: 3 }, report: { editor: { container: 'table', nodes: [{ d: 1, n: 'paragraph' }] } } } : /querySelectorAll/.test(code) ? false : null);
+      h.handlers['support:crumb']({}, 'format.bold');
+      // test mode: no offers unless the run allows them
+      await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f (app.js:1:2)', source: 'uncaught' });
+      await wait(600);
+      assert.strictEqual(sup.windows.offer, null, 'never in a test run by default');
+      sup.allowOffersInTest(true);
+      h.handlers['support:crumb']({}, 'format.bold');
+      sup.client.crumb('file.open.ok');
+      console.error("[app] could not apply 'Ivan Horvat' style from /Users/ivanhorvat/Documents/Ivan Horvat/Plata.docx");
+      const msg = `Cannot read properties of undefined (reading 'marks') near "Ivan Horvat" in ${fx.MARKER_PATH} for ivan.horvat@example.com`;
+      await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'TypeError', message: msg, stack: `TypeError: ${msg}\n    at applyStyle (src/renderer/app.js:10:2)`, source: 'uncaught', context: { editor: { pages: 3 } } });
+      const w = await until(() => sup.windows.offer);
+      assert.ok(w, 'the offer window opened');
+      await until(() => w.shown);
+      assert.strictEqual(w.shown, 'inactive');
+      assert.ok(!w.focused, 'never takes the focus');
+      assert.strictEqual(w.o.parent, h.docWin);
+      const info = h.handlers['support:info']({ sender: w.webContents });
+      assert.strictEqual(info.view, 'offer');
+      assert.strictEqual(info.s['offer.title'], 'Something went wrong in Tekst');
+      const shown = await h.handlers['support:offer:preview']({ sender: w.webContents }, 'I pressed Bold in a table. Path /Users/ivanhorvat/Documents/Ivan Horvat/x.docx, mail ivan.horvat@example.com');
+      const body = JSON.parse(shown);
+      assert.strictEqual(body.installId, undefined, 'diagnostics off: no identifier');
+      assert.strictEqual(body.note, 'I pressed Bold in a table. Path <path>, mail <email>');
+      assert.strictEqual(body.error.source, 'uncaught');
+      assert.ok(body.error.crumbs.some(c => c.a === 'format.bold') && body.error.crumbs.some(c => c.a === 'file.open.ok'), 'breadcrumbs are kept for the offer while diagnostics are off');
+      assert.strictEqual(body.error.crumbs.filter(c => c.a === 'format.bold').length, 1, 'but not before offers were on in this run');
+      assert.strictEqual(body.extra.page.editor.container, 'table');
+      assert.deepStrictEqual(body.extra.settings, { diagnostics: false, uiLang: 'en', spelling: true, theme: 'light' });
+      assert.ok(body.extra.console.some(c => c.process === 'main' && c.level === 'error'));
+      assert.deepStrictEqual(body.extra.displays.scales, [2, 1]);
+      assert.deepStrictEqual(fx.leaks({ ...body, note: undefined }), [], 'no marker anywhere but the user\'s note');
+      assert.ok(!/ivanhorvat|example\.com/.test(shown));
+      assert.strictEqual(stub.requests.length, 0, 'nothing sent before Send');
+      assert.strictEqual(stubServer.checkReport(body), null);
+      const r = await h.handlers['support:offer:send']({ sender: w.webContents }, { note: 'I pressed Bold in a table. Path /Users/ivanhorvat/Documents/Ivan Horvat/x.docx, mail ivan.horvat@example.com', dontAsk: false });
+      assert.deepStrictEqual(r, { kind: 'ok' });
+      const posted = stub.requests.filter(q => q.path === '/api/report');
+      assert.strictEqual(posted.length, 1);
+      assert.strictEqual(JSON.stringify(posted[0].body, null, 2), shown, '"See what is sent" is exactly what was posted');
+      assert.ok(!stub.requests.some(q => q.path === '/api/diagnostics'), 'diagnostics off: no background report');
+      w.close();
+      // the same error again: no second offer; a different one: a second; then the session's limit
+      await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'TypeError', message: msg, stack: `TypeError: ${msg}\n    at applyStyle (src/renderer/app.js:10:2)`, source: 'uncaught' });
+      await wait(700);
+      assert.strictEqual(sup.windows.offer, null, 'one offer per kind of error');
+      await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'RangeError', message: 'y', stack: 'RangeError: y\n    at other (src/renderer/app.js:99:1)', source: 'rejection' });
+      const w2 = await until(() => sup.windows.offer);
+      assert.ok(w2);
+      const before = stub.requests.length;
+      h.handlers['support:offer:dismiss']({ sender: w2.webContents }, { dontAsk: false });
+      await wait(100);
+      assert.strictEqual(stub.requests.length, before, 'Not now sends nothing');
+      await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'SyntaxError', message: 'z', stack: 'SyntaxError: z\n    at third (src/renderer/app.js:5:1)', source: 'uncaught' });
+      await wait(700);
+      assert.strictEqual(sup.windows.offer, null, 'at most two offers per session');
+      assert.strictEqual(sup.offers.shown, 2);
+    } finally { await stub.close(); }
+  });
+
+  await test('offer: with diagnostics on the slim event still goes and the report carries the install id; Don\'t ask again is stored and stops offers', async () => {
+    const stub = await stubServer.start();
+    try {
+      const h = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: stub.base } } });
+      const sup = h.support;
+      sup.client.optIn();
+      sup.allowOffersInTest(true);
+      h.docWin.page = code => (/querySelectorAll/.test(code) ? false : null);
+      await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f (app.js:1:2)', source: 'uncaught' });
+      const w = await until(() => sup.windows.offer);
+      const body = JSON.parse(await h.handlers['support:offer:preview']({ sender: w.webContents }, ''));
+      assert.strictEqual(body.installId, h.state().installId);
+      assert.strictEqual(body.note, undefined);
+      assert.ok(sup.client.batches()[0].body.events.some(e => e.kind === 'error' && e.message === 'x'), 'the slim event is queued as before');
+      await h.handlers['support:offer:dismiss']({ sender: w.webContents }, { dontAsk: true });
+      assert.strictEqual(h.state().noOffer, true);
+      assert.strictEqual(h.state().enabled, true, 'diagnostics stay as they were');
+      const st = h.handlers['support:diag:get']();
+      assert.strictEqual(st.offer, false);
+      await h.handlers['support:error']({ sender: h.docWin.webContents }, { name: 'RangeError', message: 'y', stack: 'RangeError: y\n    at g (app.js:2:2)', source: 'uncaught' });
+      await wait(700);
+      assert.strictEqual(sup.windows.offer, null, 'no offers after "Don\'t ask again"');
+      // the Settings switch turns them back on, and opting out of diagnostics keeps that choice
+      h.handlers['support:offer:set']({}, true);
+      assert.strictEqual(h.state().noOffer, undefined);
+      h.handlers['support:offer:set']({}, false);
+      sup.client.optOut();
+      assert.deepStrictEqual(h.state(), { asked: true, enabled: false, installId: null, noOffer: true });
+    } finally { await stub.close(); }
+  });
+
+  await test('offer: a failed open with its own message box gets a "Send a report…" button there, not a second window; file-system errors get none', async () => {
+    const h = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: '' } } });
+    const sup = h.support;
+    sup.allowOffersInTest(true);
+    h.docWin.page = code => (/querySelectorAll/.test(code) ? false : null);
+    const file = path.join(tmpRoot, 'Plata Ivan Horvat.xlsx');
+    fs.writeFileSync(file, fx.markerXlsx());
+    // no permission: the app's own message only
+    sup.fileEvent({ action: 'open', format: file, ok: false, error: Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }), path: file });
+    await sup.failureBox(null, { type: 'error', message: 'Could not open' });
+    assert.deepStrictEqual(h.boxes[0][0].buttons, undefined, 'plain box');
+    // a parser failure: the box gets the button
+    const err = new TypeError("Cannot read properties of undefined (reading 'sheets')");
+    err.diagStage = 'parse.xlsx';
+    sup.fileFailure({ action: 'open', format: 'xlsx', error: err, path: file, window: h.docWin });
+    h.answerBox(1);
+    const r = await sup.failureBox(h.docWin, { type: 'error', message: 'Could not open' });
+    const opts = h.boxes[1][1];
+    assert.deepStrictEqual(opts.buttons, ['OK', 'Send a report…']);
+    assert.strictEqual(r.response, 0, 'the app sees its OK');
+    const w = await until(() => sup.windows.offer);
+    assert.ok(w && w.shown !== 'inactive', 'asked for from the box: it may take the focus');
+    const body = JSON.parse(await h.handlers['support:offer:preview']({ sender: w.webContents }, ''));
+    assert.strictEqual(body.error.source, 'file');
+    assert.deepStrictEqual([body.error.file.action, body.error.file.stage], ['open', 'parse.xlsx']);
+    assert.ok(body.extra.file.trees.length && body.extra.file.rels.length);
+    assert.deepStrictEqual(fx.leaks(body), [], 'leak test: the failed file\'s markers are nowhere');
+    w.close();
+    await wait(2200);
+    assert.strictEqual(sup.windows.offer, null, 'no second window after the box');
+  });
+
+  await test('offer: a crashed page is offered after the window recovers, and kept for the next launch if not answered', async () => {
+    const h = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: '' } } });
+    const sup = h.support;
+    sup.allowOffersInTest(true);
+    let crashed = true;
+    h.docWin.webContents.isCrashed = () => crashed;
+    h.docWin.page = code => (/querySelectorAll/.test(code) ? false : null);
+    h.appEvents['render-process-gone']({}, h.docWin.webContents, { reason: 'crashed', exitCode: 5 });
+    await wait(900);
+    assert.strictEqual(sup.windows.offer, null, 'not while the page is gone');
+    const pending = path.join(h.dir, 'userData', 'report-offer.json');
+    assert.ok(fs.existsSync(pending), 'kept for the next launch');
+    assert.deepStrictEqual(fx.leaks(fs.readFileSync(pending, 'utf8')), []);
+    crashed = false;
+    const w = await until(() => sup.windows.offer, 4000);
+    assert.ok(w, 'offered once the window recovered');
+    h.handlers['support:offer:dismiss']({ sender: w.webContents }, {});
+    assert.ok(!fs.existsSync(pending), 'answered: forgotten');
+    // the next launch picks a pending one up
+    const h2 = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: '' } } });
+    fs.mkdirSync(path.join(h2.dir, 'userData'), { recursive: true });
+    fs.writeFileSync(path.join(h2.dir, 'userData', 'report-offer.json'), JSON.stringify({ v: 1, at: Date.now() - 1000, kind: 'k', source: 'render-gone', report: { schema: 1, app: 'tekst', appVersion: '1', build: '', os: 'x', arch: 'x64', locale: 'en', error: { process: 'main', name: 'RenderProcessGone', message: 'renderer crashed' } } }));
+    h2.support.allowOffersInTest(true);
+    h2.support.afterLaunch(() => h2.docWin);
+    assert.strictEqual(h2.support.offers.queue.length, 1);
   });
 
   fs.rmSync(tmpRoot, { recursive: true, force: true });

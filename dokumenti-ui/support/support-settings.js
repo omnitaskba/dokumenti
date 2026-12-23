@@ -11,6 +11,14 @@
      DokumentiSupport.caught(err)                      an error the app caught and only logged, reported too
      DokumentiSupport.crumb(invoke, 'dialog.find')     an extra breadcrumb (an id /^[a-z0-9._:+-]{1,60}$/)
      DokumentiSupport.snapshot()                       the context now (main asks for it after a failed file operation)
+     DokumentiSupport.setReportContext(() => ({ … }))  the richer structure for the OFFERED report (sent only when the
+                                                       user presses Send report): e.g. pmTree / pmSequence below. Names
+                                                       and kinds only, never text or values. Synchronous, bounded.
+     DokumentiSupport.reportSnapshot()                 snapshot() plus { report: <that> } (main asks when it offers)
+     DokumentiSupport.pmTree(editorState, { attrs })   the node-type tree around the selection (two levels up, siblings
+                                                       ±3): text as lengths, marks as names, attributes as names
+                                                       (values only for booleans and `attrs` = { name: [allowed values] })
+     DokumentiSupport.pmSequence(editorState, { around }) the top-level element types ±around the cursor with text lengths
      DokumentiSupport.pmShape(editorState)             a ProseMirror state's shape for setContext: selection kind, node
                                                        type names around it, node type counts
      DokumentiSupport.track(invoke, 'format.bold')     a usage counter (fire and forget)
@@ -62,6 +70,87 @@
     if (!provider) return out;
     try { const c = provider(); if (c && typeof c === 'object') Object.assign(out, c); } catch (e) { out.contextError = String(e && e.name || 'Error').slice(0, 40); }
     return out;
+  }
+
+  // ---- the offered report's richer structure (never sent unless the user presses Send report)
+  let reportProvider = null;
+  function setReportContext(fn) { reportProvider = typeof fn === 'function' ? fn : null; }
+  function reportSnapshot() {
+    const out = snapshot();
+    if (!reportProvider) return out;
+    try { const r = reportProvider(); if (r && typeof r === 'object') out.report = r; } catch (e) { out.report = { error: String(e && e.name || 'Error').slice(0, 40) }; }
+    return out;
+  }
+  const NAME_OK = /^[A-Za-z][A-Za-z0-9_]{0,40}$/;
+  const nameOf = n => (n && NAME_OK.test(n) ? n : '<type>');
+  // a node's attributes: names of those set (not null / '' / an empty object), 'name=true|false' for booleans, and
+  // 'name=value' only when the value is in allow[name]
+  function attrNames(node, allow) {
+    const out = [];
+    const a = node && node.attrs;
+    if (!a || typeof a !== 'object') return out;
+    for (const k of Object.keys(a)) {
+      if (out.length >= 30) break;
+      const v = a[k];
+      if (v === null || v === undefined || v === '' || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length)) continue;
+      const name = NAME_OK.test(k) ? k : '<attr>';
+      if (typeof v === 'boolean') out.push(`${name}=${v}`);
+      else if (allow && Array.isArray(allow[k]) && allow[k].includes(v) && /^[A-Za-z0-9_-]{1,20}$/.test(String(v))) out.push(`${name}=${v}`);
+      else out.push(name);
+    }
+    return out;
+  }
+  // pmTree(state, { up = 2, siblings = 3, depth = 8, nodes = 300, attrs }) -> { container, path, from, index, nodes }
+  // nodes: the container's children from-…, flat in document order: { d: depth (1 = a child of the container), n: type,
+  // a?: [attr names], deeper?: children not listed } or a text node { d, n: 'text', x: length, m?: [mark names] }
+  function pmTree(state, { up = 2, siblings = 3, depth = 8, nodes = 300, attrs = null } = {}) {
+    if (!state || !state.doc || !state.selection) return {};
+    const $from = state.selection.$from;
+    let d = $from.depth;
+    while (d > 0 && !$from.node(d).isTextblock) d--;
+    if (!$from.node(d).isTextblock) d = $from.depth;
+    const top = Math.max(0, d - up);
+    const container = $from.node(top);
+    const index = $from.index(top);
+    const toIndex = state.selection.$to && state.selection.$to.depth >= top ? Math.max(index, state.selection.$to.index(top)) : index;
+    const from = Math.max(0, index - siblings), to = Math.min(container.childCount - 1, toIndex + siblings);
+    let cut = false;
+    const flat = [];
+    const walk = (node, lvl) => {
+      if (flat.length >= nodes) { cut = true; return; }
+      if (node.isText) {
+        const o = { d: lvl, n: 'text', x: (node.text || '').length };
+        const m = (node.marks || []).map(mk => nameOf(mk.type && mk.type.name));
+        if (m.length) o.m = m;
+        flat.push(o);
+        return;
+      }
+      const o = { d: lvl, n: nameOf(node.type && node.type.name) };
+      const a = attrNames(node, attrs);
+      if (a.length) o.a = a;
+      flat.push(o);
+      if (node.childCount) {
+        if (lvl >= depth) o.deeper = node.childCount;
+        else node.forEach(ch => walk(ch, lvl + 1));
+      }
+    };
+    const out = { container: nameOf(container.type.name), up: d - top, path: [], from, index, nodes: flat };
+    for (let i = 0; i <= top && i < 12; i++) out.path.push(nameOf($from.node(i).type.name));
+    for (let i = from; i <= to; i++) walk(container.child(i), 1);
+    if (cut) out.truncated = true;
+    const j = state.selection.toJSON ? state.selection.toJSON() : {};
+    out.selection = { kind: typeof j.type === 'string' && NAME_OK.test(j.type) ? j.type : 'unknown', empty: !!state.selection.empty, depth: $from.depth };
+    return out;
+  }
+  // pmSequence(state, { around = 20 }) -> { index, count, from, items: [{ n: type, x: text length }] }
+  function pmSequence(state, { around = 20 } = {}) {
+    if (!state || !state.doc || !state.selection) return {};
+    const doc = state.doc;
+    const index = Math.min(state.selection.$from.index(0), Math.max(0, doc.childCount - 1));
+    const from = Math.max(0, index - around), to = Math.min(doc.childCount - 1, index + around);
+    const items = [];
+    for (let i = from; i <= to; i++) { const ch = doc.child(i); items.push({ n: nameOf(ch.type && ch.type.name), x: (ch.textContent || '').length }); }
+    return { index, count: doc.childCount, from, items };
   }
 
   // ---- ProseMirror shape (Slova, Skripta): node TYPE names and counts only, never text, marks' values or attrs.
@@ -205,6 +294,8 @@
         <h3 id="dk-diag-heading">${esc(s['diag.heading'])}</h3>
         <label class="dk-diag__switch"><input type="checkbox" role="switch" id="dk-diag-switch"${d.enabled ? ' checked' : ''}${busy ? ' disabled' : ''}><span>${esc(s['diag.switch'])}</span></label>
         <p class="dk-diag__hint" id="dk-diag-hint">${esc(s['diag.hint'])}${d.enabled ? ' ' + esc(s['diag.offNote']) : ''}</p>
+        <label class="dk-diag__switch"><input type="checkbox" role="switch" id="dk-diag-offer"${d.offer ? ' checked' : ''}${busy ? ' disabled' : ''}><span>${esc(s['diag.offer'])}</span></label>
+        <p class="dk-diag__hint" id="dk-diag-offer-hint">${esc(s['diag.offerHint'])}</p>
         <details id="dk-diag-details"${open ? ' open' : ''}><summary>${esc(s['diag.view'])}</summary>
           <pre id="dk-diag-pending" tabindex="0">${esc(d.enabled ? d.pending || '' : s['diag.viewOff'])}</pre></details>
         <div class="dk-diag__row">
@@ -216,7 +307,11 @@
       el.querySelector('#dk-diag-switch').addEventListener('change', async e => {
         status = { text: '', error: false };
         d = await invoke('support:diag:set', e.target.checked);
-        if (crumbsStarted) crumbsOn = !!d.enabled;
+        render();
+      });
+      el.querySelector('#dk-diag-offer').addEventListener('change', async e => {
+        status = { text: '', error: false };
+        d = await invoke('support:offer:set', e.target.checked);
         render();
       });
       el.querySelector('#dk-diag-details').addEventListener('toggle', async e => {
@@ -245,5 +340,6 @@
   }
 
   window.DokumentiSupport = { forwardErrors, caught, track, mountDiagnostics, setContext, snapshot, crumb, keyName, pmShape,
+    setReportContext, reportSnapshot, pmTree, pmSequence, attrNames,
     _diagOn: on => { if (crumbsStarted) crumbsOn = on === true; return crumbsOn; } }; // main tells every window on opt-in / opt-out
 })();
