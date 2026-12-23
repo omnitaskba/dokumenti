@@ -457,6 +457,11 @@ What that means for maintenance:
   applied, Google Docs' `<br>` empty paragraphs, Chrome's `Apple-interchange-newline`, images: `data:` images inserted
   with their size, others left out); and `ImageRegistration`'s `appendTransaction` is wrapped so that it skips undo/redo
   transactions, without which an inserted or pasted image could not be undone (or undo damaged the text).
+  Also there: ⌫ at the start / ⌦ at the end of a comment or reply input in the comments panel threw in 1.47.2's
+  `backspaceNextToRun` / `deleteNextToRun` (still so in 1.47.7): those editors have no `run` node. Both commands return
+  false in such a schema, through a wrapped `commands` getter on SuperDoc's internal `ExtensionService` prototype
+  (reached through a throwaway headless rich-text editor before the first SuperDoc is created;
+  `src/shared/run-commands.js`, unit-tested on the real editor, and the editing group's reply-input check).
 - **Other 1.x workarounds in Slova's code**: a package without `word/styles.xml` (what `textutil` writes for
   converted `.rtf`/`.doc`/`.odt`) gets a minimal styles part before loading, because 1.x's export throws
   without one (`ensureStylesPart` in `sd1.js`); an export that 1.x reports as failed through

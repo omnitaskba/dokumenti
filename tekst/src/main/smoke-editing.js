@@ -191,7 +191,39 @@ async function editingChecks({ wc, js, driver, doc = null, platform = process.pl
   if (process.env.TEKST_SMOKE_VERBOSE) console.log('CARETS-HF: ' + JSON.stringify(hf));
   check('never two carets with header/footer editors (page number inserted, footer edited, back in the body)', hf.applied && hf.n === 0 && hf.frames > 20, hf);
 
+  // 13. ⌫ and ⌦ in an empty reply input of the comments panel (a SuperDoc editor without `run` nodes): 1.47.2's
+  // backspaceNextToRun / deleteNextToRun threw "reading 'content'" there (Slova 1.1.1 report; guard in
+  // src/shared/run-commands.js)
+  const reply = await replyInputKeys(js, wc, driver);
+  check('⌫/⌦ in an empty comment reply input raise no error', reply.guarded && reply.noRun && reply.focused && reply.errors.length === 0, reply);
+
   return { ok: failures.length === 0, failures, notes };
+}
+
+async function replyInputKeys(js, wc, d) {
+  await js(`(() => { window.__keyErrors = []; if (!window.__keyErrorsHooked) { window.__keyErrorsHooked = true; window.addEventListener('error', e => window.__keyErrors.push(String(e.message))); } return true; })()`);
+  await d.clickSel('#tab-review');
+  await d.selectWord('Population');
+  await d.clickSel('#btn-comment');
+  const input = await d.until(() => js(`(() => { const e = document.querySelector('#popover #comment-text'); if (!e) return null; e.focus(); return document.activeElement === e; })()`), 3000);
+  if (input) wc.insertText('Reply probe');
+  await wait(300);
+  if (await d.visible('#popover #comment-submit')) await d.clickSel('#popover #comment-submit', { pause: 800 });
+  // the comment's card in the panel: a click makes it active, which shows its "Reply" pill
+  const card = await d.until(() => js(`(() => { const c = [...document.querySelectorAll('#editor .superdoc__right-sidebar .comment-entry, #editor .superdoc__right-sidebar [data-comment-thread-id]')].reverse().find(e => e.textContent.includes('Reply probe'));
+    if (!c) return null; c.scrollIntoView({ block: 'center' }); const b = c.getBoundingClientRect(); return { x: Math.round(b.left + 20), y: Math.round(b.top + 10) }; })()`), 3000);
+  if (card) await d.click(card.x, card.y, { pause: 500 });
+  const pill = await d.until(() => d.visible('#editor .superdoc__right-sidebar .reply-pill'), 2000);
+  if (pill) await d.clickSel('#editor .superdoc__right-sidebar .reply-pill', { pause: 500 });
+  const sel = '#editor .superdoc__right-sidebar .reply-input-wrapper [contenteditable="true"]';
+  if (await d.until(() => d.visible(sel), 2000)) await d.clickSel(sel, { pause: 400 });
+  const state = await js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); const desc = e && e.pmViewDesc;
+    return { focused: !!e && e.contains(document.activeElement), noRun: !!(desc && desc.node && !desc.node.type.schema.nodes.run), text: e ? e.textContent : null }; })()`);
+  for (const keyCode of ['Backspace', 'Delete', 'Backspace']) { wc.sendInputEvent({ type: 'keyDown', keyCode }); wc.sendInputEvent({ type: 'keyUp', keyCode }); await wait(300); }
+  const errors = await js('window.__keyErrors');
+  const guarded = await js('window.__tekst.runCommandsGuarded()');
+  if (await d.visible('#editor .superdoc__right-sidebar .reply-btn-cancel')) await d.clickSel('#editor .superdoc__right-sidebar .reply-btn-cancel', { pause: 300 });
+  return { input, card: !!card, pill, ...state, guarded, errors };
 }
 
 // painted text pieces of the first line holding needle that overlap horizontally (more than 1 px)

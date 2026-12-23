@@ -7,9 +7,29 @@
 // This is the one place in Slova that works with SuperDoc's ProseMirror view (editor.view, editor.state and the
 // legacy editor.registerPlugin): none of these defects can be fixed through the public
 // surfaces. Coupling listed in the README.
+import { Editor, getRichTextExtensions } from 'superdoc';
 import editingKeys from '../../shared/editing-keys.js';
+import runCommands from '../../shared/run-commands.js';
 
 const { keyAction, graphemeLength, dataImageSize, plainPasteText, stackLefts } = editingKeys;
+
+// Backspace at the start / Delete at the end of a comment or reply input in the comments sidebar threw in 1.47.2's
+// backspaceNextToRun / deleteNextToRun (those editors have no `run` node; ../../shared/run-commands.js). The guard is
+// installed through a throwaway headless editor of the same kind, before the first SuperDoc is created, so that
+// every comment input gets it. A failure here only leaves the 1.47.2 behaviour (an error, nothing deleted).
+export function guardRunCommands() {
+  try {
+    const probe = new Editor({ mode: 'text', isHeadless: true, loadFromSchema: true, extensions: getRichTextExtensions(),
+      content: { type: 'doc', content: [{ type: 'paragraph' }] } });
+    const ok = runCommands.guardRunCommands(probe);
+    probe.destroy();
+    if (!ok) console.warn('[tekst] Backspace/Delete guard for comment inputs not installed');
+    return ok;
+  } catch (e) {
+    console.warn('[tekst] Backspace/Delete guard for comment inputs failed: ' + (e && e.message || e));
+    return false;
+  }
+}
 
 // Depth of the paragraph (textblock) around a resolved position, or -1.
 function paraDepth($pos) {

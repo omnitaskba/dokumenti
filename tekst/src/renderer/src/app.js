@@ -12,7 +12,7 @@ import shortcuts from '../../shared/shortcuts.js';
 import sdLabels from '../../shared/sd-labels.js';
 import fonts from '../../shared/fonts.js';
 import { createSpellingProvider } from './spelling.js';
-import { installEditing, attachEditing, watchSelectionLayer, pastePlainText } from './editing.js';
+import { installEditing, attachEditing, watchSelectionLayer, pastePlainText, guardRunCommands } from './editing.js';
 import { attachPageNumbers, readPageNumbers, applyPageNumbers, pageNumberSectionsChanged } from './page-numbers.js';
 import { attachTextBoxes, insertTextBox, setTextBoxBorder, currentTextBox, textBoxHasBorder, installTextBoxClicks } from './textbox.js';
 
@@ -1722,6 +1722,7 @@ const shortcutFor = e => shortcuts.commandForKey(e, PLATFORM);
 // Caret and deletion keys SuperDoc 1.x gets wrong (./editing.js). Registered first: it also makes the editor read a
 // caret move the browser has just made before any other key handler (this one's shortcuts too) uses the selection.
 installEditing({ getEditor: () => superdoc && superdoc.activeEditor, platform: PLATFORM, isReady: () => ready });
+const runCommandsGuarded = guardRunCommands(); // Backspace/Delete in a comment input threw in 1.47.2 (./editing.js)
 installTextBoxClicks(() => (ready && superdoc ? superdoc.activeEditor : null)); // a click anywhere in a text box puts the caret in it (./textbox.js)
 
 window.addEventListener('keydown', (e) => {
@@ -1849,6 +1850,7 @@ window.__tekst = {
   contextInfo, replaceWordAt, setZoom, openWordCount, closeWordCount,
   isDirty: () => dirty,
   isReady: () => ready,
+  runCommandsGuarded: () => runCommandsGuarded, // the smoke test's editing group
   language: () => i18n.getLanguage(),
   view: () => ({ ...view }),
   counts: async () => ({ ...(await recount()) }),

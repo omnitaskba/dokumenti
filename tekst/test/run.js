@@ -1448,6 +1448,30 @@ async function test(name, fn) {
     assert.ok(saveErrorDetail(err('EROFS'), 'a.docx', i18n.t).includes('read-only'));
   });
 
+  // src/shared/run-commands.js on SuperDoc's real (headless) editor: a rich-text editor like the comments sidebar's
+  // inputs has no `run` node, where 1.47.2's backspaceNextToRun / deleteNextToRun threw (Slova 1.1.1 report)
+  await test('Backspace at the start / Delete at the end of a comment input (no run node) no longer throw', async () => {
+    const { Editor, getRichTextExtensions } = await import('superdoc');
+    const { guardRunCommands } = require('../src/shared/run-commands');
+    const make = paras => new Editor({ mode: 'text', isHeadless: true, loadFromSchema: true, extensions: getRichTextExtensions(),
+      content: { type: 'doc', content: paras.map(t => ({ type: 'paragraph', content: t ? [{ type: 'text', text: t }] : [] })) } });
+    const probe = make(['']);
+    assert.strictEqual(guardRunCommands(probe), true);
+    assert.strictEqual(guardRunCommands(probe), true, 'installing twice is harmless');
+    probe.destroy();
+    for (const paras of [['hello'], [''], ['first', 'second']]) {
+      const ed = make(paras);
+      assert.strictEqual(ed.schema.nodes.run, undefined);
+      const caret = pos => ed.dispatch(ed.state.tr.setSelection(ed.state.selection.constructor.create(ed.state.doc, pos)));
+      caret(1);
+      assert.strictEqual(ed.commands.backspaceNextToRun(), false, 'Backspace at the start of ' + JSON.stringify(paras));
+      caret(ed.state.doc.content.size - 1);
+      assert.strictEqual(ed.commands.deleteNextToRun(), false, 'Delete at the end of ' + JSON.stringify(paras));
+      assert.deepStrictEqual(ed.state.doc.content.content.map(p => p.textContent), paras, 'nothing deleted');
+      ed.destroy();
+    }
+  });
+
   // src/shared/editing-keys.js: the keys SuperDoc 1.47.2 gets wrong (the editor side is covered by the smoke test's
   // editing group, TEKST_SMOKE_ONLY=editing npm run smoke)
   const editingKeys = require('../src/shared/editing-keys');
