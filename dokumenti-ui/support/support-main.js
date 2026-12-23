@@ -464,7 +464,14 @@ module.exports = function createSupport(opts) {
     const w = win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows().find(x => !Object.values(windows).includes(x));
     if (w) {
       try {
-        await w.webContents.executeJavaScript(`setTimeout(() => { throw new TypeError("Dokumenti diagnostics test (renderer) for 'Ivan Horvat' at /Users/ivan/Documents/Plan 2026.docx"); }, 0); true`, false);
+        // the page's error listener (forwardErrors) still reports it; preventDefault only keeps the console free of an
+        // "Uncaught" line, which smoke runs count as a renderer error
+        await w.webContents.executeJavaScript(`(() => {
+          const quiet = e => { if (/^Dokumenti diagnostics test/.test(String(e.error && e.error.message))) { e.preventDefault(); removeEventListener('error', quiet); } };
+          addEventListener('error', quiet);
+          setTimeout(() => { throw new TypeError("Dokumenti diagnostics test (renderer) for 'Ivan Horvat' at /Users/ivan/Documents/Plan 2026.docx"); }, 0);
+          return true;
+        })()`, false);
       } catch (e) { /* the page may be gone */ }
     }
     const err = new Error("Dokumenti diagnostics test (main) for ivan@example.com in C:\\Users\\ivan\\Desktop\\Budget.xlsx");
@@ -522,7 +529,7 @@ module.exports = function createSupport(opts) {
     // also becomes a full error report (fileFailure) when diagnostics are on
     fileEvent: ev => {
       client.file(ev);
-      if (ev && !ev.ok && ev.error) fileFailure(ev);
+      if (ev && !ev.ok && ev.error && ev.report !== false) fileFailure(ev); // report: false when the app reports it itself
     },
     fileFailure,
     error: (proc, err, extra) => client.error(proc, err, extra),
