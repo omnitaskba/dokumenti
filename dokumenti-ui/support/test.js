@@ -1079,6 +1079,21 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     assert.strictEqual(sup.windows.offer, null, 'no second window after the box');
   });
 
+  await test('offer: an error marked diagExpected (XML Prikaz: a file that is not well-formed) is never offered, the slim event still goes', async () => {
+    const stub = await stubServer.start();
+    try {
+      const h = loadSupportMain({ extraOpts: { env: { DOKUMENTI_SERVER: stub.base } } });
+      h.support.client.optIn();
+      h.support.allowOffersInTest(true);
+      h.docWin.page = code => (/querySelectorAll/.test(code) ? false : null);
+      h.support.fileEvent({ action: 'open', format: 'xml', ok: false, stage: 'parse', size: 0, error: Object.assign(new Error('XML not well-formed: x'), { code: 'EXML', name: 'XmlError', diagExpected: true }) });
+      await wait(2300);
+      assert.strictEqual(h.support.windows.offer, null);
+      assert.strictEqual(h.support.offers.queue.length + h.support.offers.building.length, 0);
+      assert.ok(h.support.client.batches()[0].body.events.some(e => e.kind === 'error' && e.name === 'XmlError'), 'the slim event is queued');
+    } finally { await stub.close(); }
+  });
+
   await test('offer: a page dialog or menu holds the offer back, a non-modal [role=dialog] (comment threads) does not', async () => {
     const src = fs.readFileSync(path.join(__dirname, 'support-main.js'), 'utf8');
     const sel = /querySelectorAll\('([^']+)'\)\]\.some\(vis\)/.exec(src)[1].split(', ');

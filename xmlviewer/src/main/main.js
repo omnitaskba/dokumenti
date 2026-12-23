@@ -384,9 +384,11 @@ function registerIpc() {
   handle('doc:failed', (doc, why) => {
     doc.failed = true;
     // the parser's reason (its template; element names are replaced by the diagnostics scrubber) and a line bucket
+    // (diagExpected: the user's file, not a failure of the app: the slim diagnostics event only, never the offer to send
+    // a report)
     const reason = why && typeof why.reason === 'string' ? why.reason.slice(0, 200) : 'malformed';
     const line = why && Number.isFinite(why.line) ? why.line : null;
-    support.fileEvent({ action: 'open', format: doc.filePath || 'none', ok: false, error: Object.assign(new Error('XML not well-formed: ' + reason), { code: 'EXML', name: 'XmlError' }),
+    support.fileEvent({ action: 'open', format: doc.filePath || 'none', ok: false, error: Object.assign(new Error('XML not well-formed: ' + reason), { code: 'EXML', name: 'XmlError', diagExpected: true }),
       size: 0, path: doc.filePath || undefined, stage: 'parse', window: null,
       context: { xml: { failLine: line === null ? null : line <= 1 ? '1' : line <= 10 ? '2-10' : line <= 1000 ? '11-1000' : '1000+' } } });
     if (doc.filePath) forgetRecent(doc.filePath);

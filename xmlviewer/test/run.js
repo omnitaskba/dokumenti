@@ -487,8 +487,9 @@ const throwsXml = (src, reason, line, column) => {
     assert.ok(require('../src/main/generated/feedback-core').APPS.includes('xmlviewer') && require('../src/main/generated/update-core').APPS.includes('xmlviewer'));
   });
 
-  await test('offered report: a failed read carries the offer in its box; a not-well-formed file is described without one name; leak test', () => {
+  await test('offered report: a failed read carries the offer in its box; a not-well-formed file is never offered (the user\'s file); file shapes without one name; leak test', () => {
     const main = read('src/main/main.js');
+    assert.match(main, /code: 'EXML', name: 'XmlError', diagExpected: true \}/);
     assert.match(main, /if \(smokeDialog\) smokeDialog\(box\); else if \(!TEST_MODE\) await support\.failureBox\(null, box\);/);
     const app = read('src/renderer/src/app.js');
     assert.match(app, /support\.setReportContext\(\(\) => \{/);

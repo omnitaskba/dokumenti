@@ -535,6 +535,8 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
     });
 
     await step('malformed and missing files', async () => {
+      // the user's file, not our failure: never an offer to send a report, even when offers may appear in this run
+      if (support.allowOffersInTest) support.allowOffersInTest(true);
       const bdoc = await openPath(badFile);
       const br = await Promise.race([bdoc.ready, wait(10000).then(() => null)]);
       check('malformed XML: the window shows the reason with its line, no crash', br && br.error && br.error.line === 4 && /does not match/.test(br.error.reason), br);
@@ -542,6 +544,10 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       check('malformed XML: title and "Line 4, column …: …" shown', txt[2] && /bad\.xml/.test(txt[0]) && /^Line 4, column \d+: Closing tag/.test(txt[1]), txt);
       notes.error = await shot(bdoc.win.webContents, 'xmlviewer-malformed');
       check('malformed XML: the window is marked for replacement', bdoc.failed === true);
+      await wait(2500);
+      check('malformed XML: no offer to send a report', !support.windows.offer && !support.offers.queue.length && !support.offers.building.length,
+        { queue: support.offers.queue.length, building: support.offers.building.length });
+      if (support.allowOffersInTest) support.allowOffersInTest(false);
       bdoc.win.close();
       const boxes = [];
       const missing = await openPath(path.join(path.dirname(badFile), 'does-not-exist.xml'), { smokeDialog: b => boxes.push(b) });
@@ -573,6 +579,12 @@ async function runSmoke({ files, openPath, docs, applySettings, about, support, 
       try { if (support.client && support.client.optOut) await support.client.optOut(); } catch (e) { /* ignore */ }
       if (sup.restore) await sup.restore();
       check('report form + diagnostics (shared, local stub): ' + String(sup.report || '').slice(0, 160), sup.ok, sup.report);
+      // the sent report's tree shape: histograms as 'bucket:count' lists that reach the server whole
+      const sent = sup.stub && sup.stub.requests.find(r => r.path === '/api/report');
+      const shape = sent && sent.body.extra && sent.body.extra.page && sent.body.extra.page.xml;
+      const isList = v => Array.isArray(v) && v.length > 0 && v.every(x => /^[0-9+-]+:\d+$/.test(x));
+      check('offered report: the tree shape as histograms ' + JSON.stringify(shape && { perDepth: shape.perDepth, children: shape.children, attributes: shape.attributes }).slice(0, 300),
+        !!shape && isList(shape.perDepth) && isList(shape.children) && Array.isArray(shape.attributes), shape);
       const upd = await require('./generated/update-smoke')(updater, { setLanguage: switchTo, shot: supShot });
       if (upd.restore) await upd.restore();
       check('updater (shared, local stub): ' + String(upd.report || '').slice(0, 160), upd.ok, upd.report);

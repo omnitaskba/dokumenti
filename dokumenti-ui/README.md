@@ -162,7 +162,9 @@ diagnostics (default off; a one-time prompt a few seconds after launch, never in
   `diagnostics-core.js` `sanitizeState`).
 - Offer to send a report (`report-core.js`, the "offer" block in `support-main.js`, the `offer` view): after a real
   failure (uncaught error or rejection, a crashed page or helper process, a failed open/save/print/export that is not
-  a file-system error, an error caught while a document loads) a small window at the window's bottom-right corner
+  a file-system error, an error caught while a document loads; never for an answer the app gives on purpose or a
+  fault in the user's file: errors marked `unsupported`, `docxOnly`, `expected` or `diagExpected`, such as XML Prikaz's
+  file that is not well-formed, which still gets the slim diagnostics event) a small window at the window's bottom-right corner
   (shown without taking the focus) asks "Send a report to help fix it?". Diagnostics on or off; at most one offer per
   kind of error and two per session; never in test runs (smoke: `allowOffersInTest`); never over another dialog or
   while typing. A crash is kept in `<userData>/report-offer.json` for the next launch (7 days). An app's own message
