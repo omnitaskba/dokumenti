@@ -423,12 +423,12 @@ async function test(name, fn) {
 
   // ---------------------------------------------------------------- the rename Tekst -> Slova (src/main/legacy.js)
   const readSrc = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8');
-  await test('rename: user-visible name Slova, machine identifiers kept (bundle id, package name, update key), version 1.1.1', () => {
+  await test('rename: user-visible name Slova, machine identifiers kept (bundle id, package name, update key), version 1.1.2', () => {
     const pkg = require('../package.json');
     assert.strictEqual(pkg.productName, 'Slova');
     assert.strictEqual(pkg.name, 'tekst', 'Store identity key, electron-builder APP_FILENAME');
     assert.strictEqual(pkg.bundleId, 'app.omnitask.Tekst', 'Squirrel.Mac designated requirement, Windows uninstall GUID');
-    assert.strictEqual(pkg.version, '1.1.1');
+    assert.strictEqual(pkg.version, '1.1.2');
     const main = readSrc('src', 'main', 'main.js');
     assert.ok(!/setName\('Tekst'\)|title: 'Tekst'|appName: 'Tekst'|'Tekst';/.test(main), 'no hard-coded app name in main.js');
     assert.match(main, /const APP_NAME = require\('\.\.\/\.\.\/package\.json'\)\.productName;/);
