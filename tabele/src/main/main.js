@@ -9,6 +9,7 @@ const settings = require('./settings');
 const { saveAllTarget } = require('../core/savetarget');
 const { saveErrorDetail } = require('../core/saveerror');
 const { reportableError, isFileSystemError } = require('../core/openreport');
+const { bookShape } = require('../core/diagshape');
 const numfmt = require('../core/numfmt');
 const recent = require('../core/recent');
 const printer = require('../core/print');
@@ -64,6 +65,10 @@ let settingsWin = null;
 const support = require('./generated/support-main')({
   app: 'tabele', pkg: require('../../package.json'), testMode: SMOKE, lang: () => i18n.language(),
   settings: { get: () => settings.get('diagnostics'), set: d => settings.set('diagnostics', d) },
+  // with an error report (opt-in): the workbook's shape (src/core/diagshape.js: counts and buckets, the active cell's
+  // kind, function names; never values, sheet names or text), and the window's file for its structural fingerprint
+  docContext: (wc, page) => { const d = docs.get(wc.id); return d ? bookShape(d.book, page && page.cellRef) : null; },
+  docFile: wc => { const d = docs.get(wc.id); return (d && d.book && d.book.filePath) || null; },
 });
 // In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
 // Settings "Updates" block; installs by saving every document like --save-all-and-quit, then restarting.
@@ -308,11 +313,11 @@ async function openPath(file, { bookmark = null } = {}) {
     support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: true, size: fileSize(file) });
     // opened, but only by leaving features out: what made the full read fail goes to the error report
     const fmt = formatOf(file);
-    if (book.loadCause) reportFileError(book.loadCause, `open ${fmt}, recovered without ${book.loadWarnings.filter(k => k !== 'formulas').join('+')}`);
-    if (book.hfError) reportFileError(book.hfError, `open ${fmt}, formulas as saved results`);
+    if (book.loadCause) reportFileError(book.loadCause, `open ${fmt}, recovered without ${book.loadWarnings.filter(k => k !== 'formulas').join('+')}`, { action: 'open', format: fmt, path: file, stage: 'parse.xlsx.recovered' });
+    if (book.hfError) reportFileError(book.hfError, `open ${fmt}, formulas as saved results`, { action: 'open', format: fmt, path: file, stage: 'formulas' });
   } catch (e) {
-    support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: false, error: e, size: fileSize(file) });
-    reportFileError(e, `open ${formatOf(file)}`);
+    support.fileEvent({ action: 'open', format: path.extname(file).slice(1), ok: false, error: e, size: fileSize(file), report: false });
+    reportFileError(e, `open ${formatOf(file)}`, { action: 'open', format: formatOf(file), path: file, size: fileSize(file) });
     if (stop) stop();
     await dialog.showMessageBox({ type: 'error', message: t('dialog.openError.message', { name: path.basename(file) }), detail: e.message });
     return null;
@@ -340,9 +345,13 @@ const formatOf = file => (path.extname(file).slice(1).toLowerCase() || 'none').r
 
 /** A failed open/save that is not the file system's doing (no permission, missing, busy, full): its message and
  *  stack go to the opt-in error report (workbook content removed by reportableError, paths by the shared scrubber). */
-function reportFileError(e, context) {
+// file: { action, format, path?, size?, stage?, window? } -> support.fileFailure adds the stage (else Book.open's
+// diagStage), a size bucket and, from the path, the file's structural fingerprint (the path itself is never sent).
+function reportFileError(e, context, file = {}) {
   if (isFileSystemError(e)) return;
-  try { support.error('main', reportableError(e, context)); } catch (err) { /* never fail the open/save over this */ }
+  try {
+    support.fileFailure({ ...file, error: reportableError(e, context), stage: file.stage || (e && e.diagStage) || undefined });
+  } catch (err) { /* never fail the open/save over this */ }
 }
 
 /** Features the reader left out to open the file (Book.loadWarnings): said once, when the window is ready. */
@@ -465,8 +474,8 @@ async function saveDoc(doc, saveAs, si = 0) {
     else await book.save(target, { inPlace: MAS });
     support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: true, size: fileSize(target) });
   } catch (e) {
-    support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: false, error: e });
-    reportFileError(e, `save ${asCsv ? 'csv' : 'xlsx'}`);
+    support.fileEvent({ action: 'save', format: asCsv ? 'csv' : 'xlsx', ok: false, error: e, report: false });
+    reportFileError(e, `save ${asCsv ? 'csv' : 'xlsx'}`, { action: 'save', format: asCsv ? 'csv' : 'xlsx', stage: 'write', window: doc.win });
     console.error('[tabele] save failed:', target, e && e.code, e && e.message);
     await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveError.message'), detail: saveErrorDetail(e, path.basename(target), t) });
     return false;

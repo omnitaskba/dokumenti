@@ -3373,10 +3373,28 @@
     }
   });
 
+  // with an opt-in error report: where the user was, as shapes only (no values, text or sheet names). cellRef goes to
+  // main, which turns it into the active cell's kind and function names (src/core/diagshape.js) and drops it.
+  let initDone = false;
+  if (support && support.setContext) support.setContext(() => {
+    const bk = n => n <= 1 ? String(n) : n <= 10 ? '2-10' : n <= 100 ? '11-100' : n <= 1000 ? '101-1000' : n <= 10000 ? '1001-10000' : '10000+';
+    const rows = Math.abs(focus.r - anchor.r) + 1, cols = Math.abs(focus.c - anchor.c) + 1;
+    return {
+      loading: !initDone,
+      cellRef: { sheet: si, row: act.r, col: act.c },
+      grid: {
+        sheets: sheets.length, activeSheet: si, selMode, selection: rows * cols === 1 ? 'cell' : 'range',
+        selRows: bk(rows), selCols: bk(cols), editing: !!editing, frozenRows: bk(fr), frozenCols: bk(fc),
+        zoom: Math.round(Z * 100), copyPending: !!copyRange, merges: bk(merges.length),
+      },
+    };
+  });
+
   init().then(async () => {
+    initDone = true;
     // merged cells (the sample's A1:D1 title) are drawn before any block data has arrived; count once the first
     // block replies are in and painted, or the number depends on IPC timing (1 vs 22)
     await waitFor(() => cellsEl.children.length > 0 && pending.size === 0 && !renderQueued, 2000);
     api.invoke('renderer:ready', { cells: cellsEl.children.length });
-  }).catch(err => console.error('init failed', err));
+  }).catch(err => { if (support && support.caught) support.caught(err); console.error('init failed', err); });
 })();

@@ -2646,15 +2646,51 @@ const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != $
     assert.equal(isFileSystemError(Object.assign(new Error('denied'), { code: 'EACCES' })), true);
   });
 
+  await test('diagnostics: the workbook shape carries counts, kinds and known function names, never content', async () => {
+    const { bookShape, functionNames } = require('../src/core/diagshape');
+    const { sanitizeShape } = require('../src/main/generated/diagnostics-core');
+    assert.deepEqual(functionNames('=SUM(A1:A3)+IF(B1>0,VLOOKUP(C1,\'Plate Ivan\'!A:B,2,0),"Ivan Horvat")+MYSECRETUDF(1)'), ['IF', 'SUM', 'VLOOKUP', 'other']);
+    const b = Book.create();
+    b.renameSheet(0, 'Plate Ivan');
+    b.setCellInput(0, 0, 0, 'Ivan Horvat');
+    b.setCellInput(0, 1, 0, '1234567');
+    b.setCellInput(0, 2, 0, '=SUM(A2:A2)*2');
+    const out = bookShape(b, { sheet: 0, row: 2, col: 0 });
+    assert.equal(out.book.sheets, 1);
+    assert.equal(out.book.activeCell.kind, 'formula');
+    assert.deepEqual(out.book.activeCell.functions, ['SUM']);
+    assert.equal(out.book.sheetShapes[0].formulas, '1');
+    assert.equal(bookShape(b, { sheet: 0, row: 0, col: 0 }).book.activeCell.kind, 'text');
+    const text = JSON.stringify(out);
+    for (const leak of ['Ivan', 'Plate', '1234567', 'A2']) assert.ok(!text.includes(leak), leak + ' in ' + text);
+    assert.deepEqual(sanitizeShape(out, 8192), out, 'the shape passes the shared rule unchanged');
+    assert.deepEqual(bookShape(null), { book: null });
+    // a failed open says how far it got
+    const bad = path.join(tmp, 'diag-broken.xlsx');
+    fs.writeFileSync(bad, Buffer.from('PK\x03\x04 not really a zip'));
+    const err = await Book.open(bad).then(() => null, e => e);
+    assert.ok(err, 'a broken .xlsx fails to open');
+    assert.equal(err.diagStage, 'parse.xlsx');
+    // main wires the shape and the file in, the renderer gives the cell and the grid
+    const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /docContext: \(wc, page\) => \{ const d = docs\.get\(wc\.id\); return d \? bookShape\(d\.book, page && page\.cellRef\) : null; \}/);
+    assert.match(main, /docFile: wc => \{ const d = docs\.get\(wc\.id\); return \(d && d\.book && d\.book\.filePath\) \|\| null; \}/);
+    const app = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+    assert.match(app, /support\.setContext\(\(\) => \{/);
+    assert.match(app, /cellRef: \{ sheet: si, row: act\.r, col: act\.c \}/);
+    assert.match(app, /\.catch\(err => \{ if \(support && support\.caught\) support\.caught\(err\);/);
+  });
+
   await test('report: main reports failed opens and saves and features left out, and tells the user what was left out', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'main.js'), 'utf8');
     const open = main.slice(main.indexOf('async function openPath'), main.indexOf('/** Bytes on disk'));
-    assert.match(open, /catch \(e\) \{\s*support\.fileEvent\(\{ action: 'open'[^\n]*\n\s*reportFileError\(e, `open \$\{formatOf\(file\)\}`\)/);
+    assert.match(open, /catch \(e\) \{\s*support\.fileEvent\(\{ action: 'open'[^\n]*report: false \}\);\n\s*reportFileError\(e, `open \$\{formatOf\(file\)\}`, \{ action: 'open', format: formatOf\(file\), path: file, size: fileSize\(file\) \}\)/);
     assert.match(open, /if \(book\.loadCause\) reportFileError\(book\.loadCause,/);
     assert.match(open, /notePartialOpen\(doc, file\)/);
     assert.match(open, /notePartialOpen\(reuse, file\)/);
-    assert.match(main, /support\.fileEvent\(\{ action: 'save'[^\n]*ok: false[^\n]*\n\s*reportFileError\(e, `save /);
-    assert.match(main, /function reportFileError\(e, context\) \{\s*if \(isFileSystemError\(e\)\) return;\s*try \{ support\.error\('main', reportableError\(e, context\)\);/);
+    assert.match(main, /support\.fileEvent\(\{ action: 'save'[^\n]*ok: false[^\n]*report: false \}\);\n\s*reportFileError\(e, `save [^\n]*stage: 'write', window: doc\.win \}\)/);
+    // one report per failure: through support.fileFailure (stage, size bucket, structural fingerprint from the path)
+    assert.match(main, /function reportFileError\(e, context, file = \{\}\) \{\s*if \(isFileSystemError\(e\)\) return;\s*try \{\s*support\.fileFailure\(\{ \.\.\.file, error: reportableError\(e, context\), stage: file\.stage \|\| \(e && e\.diagStage\) \|\| undefined \}\);/);
     const en = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', 'en.json'), 'utf8'));
     const bs = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', 'bs.json'), 'utf8'));
     const { FEATURES } = require('../src/core/xlsxread');

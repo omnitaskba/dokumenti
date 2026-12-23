@@ -259,16 +259,28 @@ class Book {
    * Opens an .xlsx/.xlsm/.xls/.csv/.tsv. sheetBase is the localised default sheet name stem (as in create()): a
    * CSV/TSV has no sheet names, so its one sheet is named sheetBase + "1" ("List1" in Bosnian).
    */
-  static async open(file, { sheetBase = 'Sheet' } = {}) {
+  static async open(file, opts = {}) {
+    // a failure carries diagStage (read / import.sheetjs / parse.xlsx / model) for the opt-in error report
+    const at = { stage: 'read' };
+    try { return await Book._open(file, opts, at); } catch (e) {
+      if (e && typeof e === 'object' && !e.diagStage) { try { e.diagStage = at.stage; } catch (x) { /* frozen */ } }
+      throw e;
+    }
+  }
+
+  static async _open(file, { sheetBase = 'Sheet' } = {}, at = {}) {
     const ext = path.extname(file).toLowerCase().slice(1);
     let wb;
     let dropped = [];
     let cause = null;
     if (ext === 'xls' || ext === 'csv' || ext === 'tsv') {
+      at.stage = 'import.sheetjs';
       wb = require('./importers').importWithSheetJS(file, ext, { sheetBase });
     } else {
       // robust against files ExcelJS alone cannot read (see xlsxread.js); `dropped` lists what was left out
-      const r = await readXlsx(fs.readFileSync(file));
+      const bytes = fs.readFileSync(file);
+      at.stage = 'parse.xlsx';
+      const r = await readXlsx(bytes);
       wb = r.wb;
       dropped = r.dropped;
       cause = r.cause || null;
@@ -277,6 +289,7 @@ class Book {
           r.cause ? `${r.cause.name}: ${r.cause.message}` : '');
       }
     }
+    at.stage = 'model';
     if (wb.worksheets.length === 0) wb.addWorksheet(sheetBase + '1');
     const book = new Book(wb, { filePath: file, format: ext || 'xlsx', dropped });
     book.loadCause = cause; // the error that made the reader leave features out (for the error report)
