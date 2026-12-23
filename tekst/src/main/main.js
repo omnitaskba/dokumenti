@@ -81,6 +81,8 @@ const support = require('./generated/support-main')({
   settings: { get: () => settings.load().diagnostics, set: d => settings.update({ diagnostics: d }) },
   // a page error while its document loads gets that file's structural fingerprint (never its name or content)
   docFile: wc => { const d = docs.get(wc.id); return (d && d.filePath) || null; },
+  // the OFFERED report only (sent when the user presses Send report): settings as booleans and enums
+  reportSettings: () => { const s = settings.load(); return { language: i18n.getLanguage(), spelling: s.spelling !== false }; },
 });
 // In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
 // Settings "Updates" block; installs by saving every document like --save-all-and-quit (saveAllDocs), then restarting.
@@ -356,11 +358,11 @@ async function openPath(file, { bookmark = null } = {}) {
     support.fileEvent({ action: 'open', format: ext(file), ok: true, size: loaded.bytes.length });
   } catch (e) {
     if (stop) stop();
-    support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file), path: file, stage: e && e.unsupported ? 'type' : 'read' });
+    support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file), path: file, stage: e && e.unsupported ? 'type' : 'read', box: !SMOKE });
     if (e.docxOnly) console.warn('[tekst] not opened (Slova for Windows opens .docx files only):', file);
     if (SMOKE) console.error('[tekst] open failed', e.message);
     else if (e.docxOnly) await dialog.showMessageBox({ type: 'info', title: APP_NAME, message: t('dialog.docxOnly.message'), detail: e.message });
-    else await dialog.showMessageBox({ type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail: e.message });
+    else await support.failureBox(null, { type: 'error', message: t('dialog.openFailed', { name: path.basename(file) }), detail: e.message });
     return null;
   }
   noteRecent(file, bookmark);
@@ -420,10 +422,10 @@ async function saveDoc(doc, bytes, saveAs) {
     writeDocx(target, Buffer.from(bytes), { inPlace: MAS });
     support.fileEvent({ action: 'save', format: 'docx', ok: true, size: bytes.byteLength || bytes.length });
   } catch (e) {
-    support.fileEvent({ action: 'save', format: 'docx', ok: false, error: e, size: bytes.byteLength || bytes.length, stage: 'write', window: doc.win });
+    support.fileEvent({ action: 'save', format: 'docx', ok: false, error: e, size: bytes.byteLength || bytes.length, stage: 'write', window: doc.win, box: !doc.silent });
     console.error('[tekst] save failed:', target, e && e.code, e && e.message);
     if (doc.silent) doc.silentError = e.message;
-    else await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail: saveErrorDetail(e, path.basename(target), t) });
+    else await support.failureBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail: saveErrorDetail(e, path.basename(target), t) });
     return false;
   }
   if (!(SMOKE && doc.smokeTarget)) {
@@ -673,8 +675,8 @@ async function exportOrPrint(doc, bytes, kind) {
   } catch (e) {
     console.error('[tekst] ' + kind + ' failed:', e.message);
     // opt-in diagnostics: message + stack, the print/export stage, the page's context (nothing while off)
-    support.fileFailure({ action: kind === 'pdf' ? 'export' : 'print', format: kind === 'pdf' ? 'pdf' : 'docx', error: e, stage: kind === 'pdf' ? 'export.pdf' : 'print', size: bytes ? bytes.byteLength || bytes.length : undefined, window: doc.win });
-    if (!SMOKE) await dialog.showMessageBox(doc.win, { type: 'error', message: t(kind === 'pdf' ? 'dialog.pdfFailed' : 'dialog.printFailed'), detail: e.message });
+    support.fileFailure({ action: kind === 'pdf' ? 'export' : 'print', format: kind === 'pdf' ? 'pdf' : 'docx', error: e, stage: kind === 'pdf' ? 'export.pdf' : 'print', size: bytes ? bytes.byteLength || bytes.length : undefined, window: doc.win, box: !SMOKE });
+    if (!SMOKE) await support.failureBox(doc.win, { type: 'error', message: t(kind === 'pdf' ? 'dialog.pdfFailed' : 'dialog.printFailed'), detail: e.message });
     doc.lastPrint = { ok: false, error: e.message };
     return doc.lastPrint;
   }

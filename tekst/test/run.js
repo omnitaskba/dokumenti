@@ -658,6 +658,24 @@ async function test(name, fn) {
     assert.match(smoke, /generated\/support-smoke/);
   });
 
+  await test('support: the offered report in Slova (failed open/save/print boxes carry the offer; node-type tree around the selection; a failed .docx as a skeleton; leak test)', () => {
+    const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.js'), 'utf8');
+    assert.match(main, /else await support\.failureBox\(null, \{ type: 'error', message: t\('dialog\.openFailed'/);
+    assert.match(main, /else await support\.failureBox\(doc\.win, \{ type: 'error', message: t\('dialog\.saveFailed'\)/);
+    assert.match(main, /if \(!SMOKE\) await support\.failureBox\(doc\.win, \{ type: 'error', message: t\(kind === 'pdf'/);
+    assert.match(main, /reportSettings: \(\) => \{/);
+    // "only .docx files" is an answer, not a failure: its box stays plain
+    assert.match(main, /else if \(e\.docxOnly\) await dialog\.showMessageBox\(/);
+    const app = fs.readFileSync(path.join(root, 'src', 'renderer', 'src', 'app.js'), 'utf8');
+    assert.match(app, /support\.setReportContext\(\(\) => \{[\s\S]{0,200}support\.pmTree\(editor && editor\.state, \{ attrs: REPORT_ATTRS \}\)/);
+    const rc = require(path.join(root, 'src', 'main', 'generated', 'report-core.js'));
+    const fx = require(path.join(root, '..', 'dokumenti-ui', 'support', 'report-fixtures.js'));
+    const sk = rc.fileSkeleton(fx.markerDocx(), { format: 'docx', part: 'word/document.xml' });
+    assert.ok(sk.trees[0].failing && sk.trees[0].nodes.some(n => n.n === 'w:p'));
+    assert.deepStrictEqual(fx.leaks(sk), []);
+    assert.ok(require('../scripts/sync-ui').MAIN_FILES.includes('support/report-core.js'));
+  });
+
   await test('release: shared release.js self-test (step order, credentials, universal, build numbers)', () => {
     if (WIN) return skippedOnWindows('the signed and notarised macOS release (Apple tools, POSIX paths)');
     const out = runNode(path.join(root, '..', 'dokumenti-ui', 'scripts', 'release.js'), ['--self-test', ...(fs.existsSync(builtApp) ? [builtApp] : [])]);

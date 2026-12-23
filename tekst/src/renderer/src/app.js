@@ -66,6 +66,16 @@ if (support && support.setContext) support.setContext(() => {
   };
 });
 
+// The OFFERED report only (sent when the user presses Send report after an error): the node types around the selection
+// (two levels up, three siblings each side), text as lengths, mark names, attribute names (values only when true/false
+// or one of the few listed below). Never text or attribute values otherwise.
+const REPORT_ATTRS = { textAlign: ['left', 'center', 'right', 'justify', 'both'], listStyleType: ['bullet', 'decimal', 'lowerLetter', 'upperLetter', 'lowerRoman', 'upperRoman'],
+  type: ['header', 'footer', 'default', 'first', 'even', 'odd'], vMerge: ['restart', 'continue'] };
+if (support && support.setReportContext) support.setReportContext(() => {
+  const editor = superdoc && superdoc.activeEditor;
+  return { editor: support.pmTree ? support.pmTree(editor && editor.state, { attrs: REPORT_ATTRS }) : null, ready, headerFooter: !!(editor && editor.options && editor.options.isHeaderOrFooter) };
+});
+
 function setDirty(value) {
   if (dirty === value) return;
   dirty = value;
