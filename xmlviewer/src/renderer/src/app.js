@@ -13,7 +13,9 @@ const { t } = i18n;
 const api = window.xmlviewer;
 const PLATFORM = api.platform || 'darwin';
 const $ = id => document.getElementById(id);
-const describe = e => (e && (e.stack || e.message)) || String(e);
+// every caught failure is logged through describe(): it also goes to the opt-in diagnostics (support.caught; nothing
+// is sent while they are off)
+const describe = e => { if (window.DokumentiSupport && window.DokumentiSupport.caught) window.DokumentiSupport.caught(e); return (e && (e.stack || e.message)) || String(e); };
 // shared Dokumenti support (generated/support-settings.js): renderer errors go to the opt-in diagnostics, usage
 // counters by fixed id, the Settings "Diagnostics" section
 const support = window.DokumentiSupport;
@@ -35,6 +37,36 @@ let expanded = null; // Uint8Array per node: open while not searching
 let rows = new Int32Array(0); // the visible rows (node indexes, ascending)
 let selected = -1; // node index
 let ready = false;
+
+// Diagnostics (opt-in, sent only with an error report): the document's shape: size and encoding kind, node counts by
+// kind as buckets, depth, what is shown (search, selection depth, tab). No element or attribute names, no values:
+// in XML those are often personal or business data.
+const bucket = n => (n <= 1 ? String(n) : n <= 10 ? '2-10' : n <= 100 ? '11-100' : n <= 1000 ? '101-1000' : n <= 10000 ? '1001-10000' : n <= 100000 ? '10001-100000' : n <= 1000000 ? '100001-1000000' : '1000000+');
+const SIZE_LABEL = n => (n < 10240 ? '0-10KB' : n < 102400 ? '10-100KB' : n < 1048576 ? '100KB-1MB' : n < 10485760 ? '1-10MB' : n < 104857600 ? '10-100MB' : '100MB+');
+let docMeta = null;
+function xmlMeta(bytes) {
+  try {
+    if (!bytes) return null;
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let head = '';
+    for (let i = 0; i < Math.min(b.length, 256); i++) head += String.fromCharCode(b[i]);
+    const decl = /^(?:\xEF\xBB\xBF)?<\?xml[^>]*?encoding\s*=\s*["']([A-Za-z0-9._-]{1,30})["']/.exec(head);
+    const bom = b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF ? 'utf-8' : b[0] === 0xFF && b[1] === 0xFE ? 'utf-16le' : b[0] === 0xFE && b[1] === 0xFF ? 'utf-16be' : null;
+    return { sizeBucket: SIZE_LABEL(b.length), bom, declaredEncoding: decl ? decl[1].toLowerCase() : null, xmlDeclaration: /^(?:\xEF\xBB\xBF)?<\?xml/.test(head), doctype: /<!DOCTYPE/i.test(head) };
+  } catch (e) { return null; }
+}
+if (support && support.setContext) support.setContext(() => {
+  const x = { ...(docMeta || {}), ready, group: currentGroup };
+  if (m) {
+    const kinds = [0, 0, 0, 0, 0];
+    let maxDepth = 0;
+    for (let i = 0; i < m.count; i++) { kinds[m.kind[i]]++; if (m.depth[i] > maxDepth) maxDepth = m.depth[i]; }
+    Object.assign(x, { nodes: bucket(m.count), elements: bucket(kinds[1]), texts: bucket(kinds[2]), comments: bucket(kinds[3]), pis: bucket(kinds[4]),
+      attributes: bucket(m.attrNames ? m.attrNames.length : 0), maxDepth, rows: bucket(rows.length), searching: filtering(),
+      matches: find.result ? bucket(find.result.matches.length) : null, selectedDepth: selected >= 0 ? m.depth[selected] : null });
+  }
+  return { loading: !ready, xml: x };
+});
 const find = { term: '', result: null, expanded: null, index: -1, searchIndex: null, timer: null };
 const filtering = () => !!find.result;
 
@@ -791,6 +823,7 @@ async function init() {
   hydrateIcons();
   wireSearch();
   nameColumnPx = info.nameColumn || 420;
+  docMeta = xmlMeta(info.bytes);
   if (info.attrColumns) attrCols = info.attrColumns;
   layoutColumns();
   applyLabels();

@@ -79,6 +79,8 @@ let secondary = false; // this process only forwarded its request to the running
 const support = require('./generated/support-main')({
   app: 'tekst', pkg: require('../../package.json'), dataApp: 'tekst', testMode: TEST_MODE, lang: () => i18n.getLanguage(),
   settings: { get: () => settings.load().diagnostics, set: d => settings.update({ diagnostics: d }) },
+  // a page error while its document loads gets that file's structural fingerprint (never its name or content)
+  docFile: wc => { const d = docs.get(wc.id); return (d && d.filePath) || null; },
 });
 // In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
 // Settings "Updates" block; installs by saving every document like --save-all-and-quit (saveAllDocs), then restarting.
@@ -354,7 +356,7 @@ async function openPath(file, { bookmark = null } = {}) {
     support.fileEvent({ action: 'open', format: ext(file), ok: true, size: loaded.bytes.length });
   } catch (e) {
     if (stop) stop();
-    support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file) });
+    support.fileEvent({ action: 'open', format: ext(file), ok: false, error: e, errorClass: e.unsupported ? 'Unsupported' : undefined, size: fileSize(file), path: file, stage: e && e.unsupported ? 'type' : 'read' });
     if (e.docxOnly) console.warn('[tekst] not opened (Slova for Windows opens .docx files only):', file);
     if (SMOKE) console.error('[tekst] open failed', e.message);
     else if (e.docxOnly) await dialog.showMessageBox({ type: 'info', title: APP_NAME, message: t('dialog.docxOnly.message'), detail: e.message });
@@ -418,7 +420,7 @@ async function saveDoc(doc, bytes, saveAs) {
     writeDocx(target, Buffer.from(bytes), { inPlace: MAS });
     support.fileEvent({ action: 'save', format: 'docx', ok: true, size: bytes.byteLength || bytes.length });
   } catch (e) {
-    support.fileEvent({ action: 'save', format: 'docx', ok: false, error: e, size: bytes.byteLength || bytes.length });
+    support.fileEvent({ action: 'save', format: 'docx', ok: false, error: e, size: bytes.byteLength || bytes.length, stage: 'write', window: doc.win });
     console.error('[tekst] save failed:', target, e && e.code, e && e.message);
     if (doc.silent) doc.silentError = e.message;
     else await dialog.showMessageBox(doc.win, { type: 'error', message: t('dialog.saveFailed'), detail: saveErrorDetail(e, path.basename(target), t) });

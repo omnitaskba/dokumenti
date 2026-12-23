@@ -40,13 +40,41 @@ const view = {
   spelling: true,
 };
 
+// Diagnostics (opt-in, sent only with an error report): the document's structure at that moment: node type names
+// around the selection, where it is (body, header, footer, table cell, text box), node and mark type counts, pages.
+// Never text, attributes, names or the file name (only its extension).
+const SIZE_LABEL = n => (n < 10240 ? '0-10KB' : n < 102400 ? '10-100KB' : n < 1048576 ? '100KB-1MB' : n < 10485760 ? '1-10MB' : n < 104857600 ? '10-100MB' : '100MB+');
+if (support && support.setContext) support.setContext(() => {
+  const editor = superdoc && superdoc.activeEditor;
+  const shape = support.pmShape ? support.pmShape(editor && editor.state, { marks: true }) : {};
+  let where = 'body';
+  try {
+    const o = (editor && editor.options) || {};
+    const anc = (shape.selection && shape.selection.ancestors) || [];
+    if (o.isHeaderOrFooter) where = /^[a-z]+$/.test(o.headerFooterType || '') ? o.headerFooterType : 'header-footer';
+    else if (currentTextBox(editor)) where = 'text-box';
+    else if (anc.includes('tableCell') || anc.includes('tableHeader')) where = 'table-cell';
+  } catch (e) { where = 'unknown'; }
+  const ext = info && info.fileName ? (/\.([A-Za-z0-9]{1,10})$/.exec(info.fileName) || [])[1] : null;
+  return {
+    loading: !ready, // main attaches the file's structural fingerprint to an error while the document loads
+    doc: { state: info && info.fileName ? 'opened' : 'new', dirty, format: ext ? ext.toLowerCase() : 'none',
+      sizeBucket: info && info.bytes ? SIZE_LABEL(info.bytes.byteLength || info.bytes.length || 0) : null },
+    editor: { ...shape, where, ready, pages: counts.pages, page: counts.page, group: view.group, mode: view.mode, commentsPanel: view.commentsPanel,
+      spelling: view.spelling, zoom: view.zoom, exporting: exporting > 0 },
+  };
+});
+
 function setDirty(value) {
   if (dirty === value) return;
   dirty = value;
   api.invoke('doc:dirty', value);
 }
 
+// every caught failure is logged through describe(): it also goes to the opt-in diagnostics (support.caught; nothing
+// is sent while they are off)
 function describe(e) {
+  if (support && support.caught) support.caught(e);
   const err = e && (e.error || e);
   if (err && err.stack) return err.stack;
   try { return JSON.stringify(e); } catch (_) { return String(e); }

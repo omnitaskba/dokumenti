@@ -1494,12 +1494,14 @@ const skippedOnWindows = reason => console.log('     skipped on Windows: ' + rea
     assert.match(main, /app: 'skripta'/);
     assert.match(main, /support\.afterLaunch\(/);
     assert.ok(main.indexOf('support.afterLaunch(') > main.indexOf("if (SMOKE_HOST) return"), 'no prompt in smoke / save-all runs');
-    // every file event: only action, format, ok, error, size (no names, paths or text)
+    // every file event: only action, format, ok, error, size, plus for a failure the stage, the window and the path
+    // (the path only lets support-main read the file's structural fingerprint; it is never sent)
     const events = [...main.matchAll(/support\.fileEvent\((\{[^}]*\})\)/g)].map(m => m[1]);
     assert.ok(events.length >= 5, events.length + ' file events');
     for (const ev of events) {
       const keys = [...ev.matchAll(/(\w+):/g)].map(m => m[1]);
-      assert.deepStrictEqual(keys.filter(k => !['action', 'format', 'ok', 'error', 'size'].includes(k)), [], ev);
+      assert.deepStrictEqual(keys.filter(k => !['action', 'format', 'ok', 'error', 'size', 'stage', 'window', 'path'].includes(k)), [], ev);
+      if (/path:/.test(ev)) assert.match(ev, /ok: false/, 'a path only with a failure');
       assert.match(ev, /action: '(open|save)'/);
     }
     assert.ok(events.some(e => /format: 'pdf'/.test(e)));

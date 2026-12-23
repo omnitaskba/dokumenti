@@ -38,22 +38,35 @@ function isEmptyImport(doc) {
   return !tpText && !(doc.blocks || []).some(b => b.type === 'scene' || model.blockText(b).trim());
 }
 
-function readScript(file, { fsImpl = fs } = {}) {
+// a failure carries diagStage (read / decode / fdx.check / fdx.parse / fountain.frame) for the opt-in diagnostics
+function readScript(file, opts = {}) {
+  const at = { stage: 'type' };
+  try { return readScriptAt(file, opts, at); } catch (err) {
+    if (err && typeof err === 'object' && !err.diagStage) { try { err.diagStage = at.stage; } catch (x) { /* frozen */ } }
+    throw err;
+  }
+}
+function readScriptAt(file, { fsImpl = fs } = {}, at) {
   const e = ext(file);
   if (!OPENABLE.includes(e) || isTempFile(file)) throw fail('skriptaUnsupported', 'unsupported type .' + e);
+  at.stage = 'read';
   const buf = fsImpl.readFileSync(file);
+  at.stage = 'decode';
   const format = FDX.includes(e) ? 'fdx' : 'fountain';
   if (format === 'fdx' && buf.length === 0) throw fail('skriptaUnreadable', 'empty Final Draft file');
   // CRLF and a UTF-8 BOM are read as plain LF text and written back as they were (src/shared/textfile.js)
   const { text, eol, bom } = textfile.decode(decodeUtf8(buf));
   let importedEmpty = false;
   if (format === 'fdx') {
+    at.stage = 'fdx.check';
     const c = fdx.checkFile(text);
     if (!c.ok) throw fail(c.kind === 'unsupported' ? 'skriptaUnsupported' : 'skriptaUnreadable', 'not a Final Draft script: ' + c.reason);
+    at.stage = 'fdx.parse';
     importedEmpty = isEmptyImport(fdx.parse(text));
   }
   // Fountain files are saved in place; a Final Draft file only once the user chooses to keep .fdx. A Fountain file
   // also keeps the blank lines before, after and around its title page (fountain.frame)
+  at.stage = 'fountain.frame';
   const frame = format === 'fountain' ? fountain.frame(text) : null;
   return { text, format, canSaveInPlace: format === 'fountain', style: { format, eol, bom, frame }, importedEmpty };
 }

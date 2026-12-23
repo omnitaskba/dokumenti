@@ -83,7 +83,10 @@ const settings = { language: 'en', paper: 'letter', spelling: true, showTitlePag
 const SCENE_NUMBERS = true;
 const ui = { group: 'home', prevGroup: 'home', zoom: 100, navigator: true, navTab: 'scenes', mode: 'script' };
 
+// every caught failure is logged through describe(): it also goes to the opt-in diagnostics (support.caught; nothing
+// is sent while they are off)
 function describe(e) {
+  if (support && support.caught) support.caught(e);
   const err = e && (e.error || e);
   if (err && err.stack) return err.stack;
   try { return JSON.stringify(e); } catch (_) { return String(e); }
@@ -103,6 +106,27 @@ const tpKey = (tp) => require('./saved-state').titlePageKey(tp);
 const differsFromSaved = () => !view || savedState.differs(view.state.doc, titlePage);
 function markSaved(doc, tp) { savedState.mark(doc, tp); }
 function refreshDirty(force = false) { setDirty(differsFromSaved(), force); }
+
+// Diagnostics (opt-in, sent only with an error report): the script's structure at that moment: element types at and
+// around the cursor, counts, pages, scenes, which panel is open. Never text, names, headings or the file name.
+if (support && support.setContext) support.setContext(() => {
+  const st = view && view.state;
+  const shape = support.pmShape ? support.pmShape(st) : {};
+  const script = { ...shape, format: info && /^[a-z0-9]{1,10}$/.test(info.format || '') ? info.format : 'none', opened: !!(info && info.name), dirty,
+    pages: pagination ? pagination.pageCount : null, scenes: sceneInfo.length, group: ui.group, mode: ui.mode, navTab: ui.navTab, navigator: ui.navigator,
+    titlePage: settings.showTitlePage, paper: settings.paper, ai: settings.ai };
+  try {
+    const $from = st.selection.$from;
+    if ($from.depth >= 1) {
+      const i = $from.index(0);
+      script.element = $from.node(1).type.name;
+      script.prev = i > 0 ? st.doc.child(i - 1).type.name : null;
+      script.next = i + 1 < st.doc.childCount ? st.doc.child(i + 1).type.name : null;
+      script.blockIndexBucket = i < 10 ? 'first10' : i > st.doc.childCount - 10 ? 'last10' : 'middle';
+    }
+  } catch (e) { /* no editor yet */ }
+  return { loading: !ready, script }; // loading: main attaches the file's structural fingerprint
+});
 
 // ------------------------------------------------------------------ document <-> files
 

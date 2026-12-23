@@ -76,6 +76,8 @@ let secondary = false; // this process only forwarded its request to the running
 const support = require('./generated/support-main')({
   app: 'skripta', pkg: require('../../package.json'), dataApp: 'skripta', testMode: TEST_MODE, lang: () => i18n.getLanguage(),
   settings: { get: () => settings.load().diagnostics, set: d => settings.update({ diagnostics: d }) },
+  // a page error while its document loads gets that file's structural fingerprint (never its name or content)
+  docFile: wc => { const d = docs.get(wc.id); return (d && d.filePath) || null; },
 });
 // In-app updater (shared Dokumenti code, copied by scripts/sync-ui.js): "Check for Updates…", the update window, the
 // Settings "Updates" block; installs by saving every script like --save-all-and-quit (saveAllDocs), then restarting.
@@ -386,7 +388,7 @@ async function openPath(file, { bookmark = null } = {}) {
     loaded = loadFile(file);
     support.fileEvent({ action: 'open', format: formatOf(file), ok: true, size: Buffer.byteLength(loaded.text) });
   } catch (e) {
-    support.fileEvent({ action: 'open', format: OPENABLE.includes(ext(file)) ? formatOf(file) : 'none', ok: false, error: e, size: fileSize(file) });
+    support.fileEvent({ action: 'open', format: OPENABLE.includes(ext(file)) ? formatOf(file) : 'none', ok: false, error: e, size: fileSize(file), path: file, stage: e && e.diagStage });
     console.error('[skripta] open failed:', e.message); // the raw error (with its path) only here
     if (stop) stop();
     // a refused or vanished file leaves Open Recent, said in the same message (no second dialog)
@@ -470,7 +472,7 @@ async function saveDoc(doc, payload, saveAs) {
     writeOut(target, text); // in a Mac App Store copy in place (write-file.js writeInPlace), else atomically
     support.fileEvent({ action: 'save', format, ok: true, size: Buffer.byteLength(text) });
   } catch (e) {
-    support.fileEvent({ action: 'save', format, ok: false, error: e, size: Buffer.byteLength(text) });
+    support.fileEvent({ action: 'save', format, ok: false, error: e, size: Buffer.byteLength(text), stage: 'write', window: doc.win });
     // a Mac App Store copy without access to the file (e.g. one dropped on the window, if the sandbox granted it for
     // reading only): the Save dialog grants it, so ask there (once; the same file may be picked again)
     if (MAS && !saveAs && !doc.silent && !doc.forcedTarget && !(SMOKE && doc.smokeTarget) && (e.code === 'EPERM' || e.code === 'EACCES')) {
@@ -671,13 +673,16 @@ async function printDocument(doc, job, kind, target) {
     const report = await ready;
     if (kind === 'pdf') {
       const pdf = await win.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { marginType: 'none' }, generateDocumentOutline: false });
-      try { writeOut(target, pdf); } catch (e) { support.fileEvent({ action: 'save', format: 'pdf', ok: false, error: e, size: pdf.length }); throw e; }
+      try { writeOut(target, pdf); } catch (e) { support.fileEvent({ action: 'save', format: 'pdf', ok: false, error: e, size: pdf.length, stage: 'export.write', window: doc.win }); throw e; }
       // script PDF and treatment PDF alike; the renderer's usage ids (file.export-pdf, file.export-treatment-pdf) tell them apart
       support.fileEvent({ action: 'save', format: 'pdf', ok: true, size: pdf.length });
       return { ok: true, ...report, bytes: pdf.length, file: target };
     }
     const ok = await new Promise(resolve => win.webContents.print({ silent: false, printBackground: true }, (success, reason) => {
-      if (!success && reason && reason !== 'cancelled') console.error('[skripta] print failed:', reason);
+      if (!success && reason && reason !== 'cancelled') {
+        console.error('[skripta] print failed:', reason);
+        support.fileFailure({ action: 'print', format: 'pdf', error: new Error('print failed: ' + String(reason).replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 40)), stage: 'print', window: doc.win });
+      }
       resolve(success);
     }));
     return { ok, ...report };
@@ -819,7 +824,14 @@ async function aiSummary(doc, req) {
   const ctrl = new AbortController();
   doc.aiRequests.set(r.id, ctrl);
   try {
-    return await ai.requestSummary({ appVersion: app.getVersion(), installId: s.installId, locale: i18n.getLanguage(), heading: r.heading, text: r.text, scriptSample: r.scriptSample }, { signal: ctrl.signal });
+    const res = await ai.requestSummary({ appVersion: app.getVersion(), installId: s.installId, locale: i18n.getLanguage(), heading: r.heading, text: r.text, scriptSample: r.scriptSample }, { signal: ctrl.signal });
+    // an unexpected answer (not a limit, a refusal or a cancel) as an opt-in diagnostics report: the kind and the
+    // text's size as a bucket, never the scene
+    if (res && ['unavailable', 'invalid', 'too_large'].includes(res.kind)) {
+      support.report('main', Object.assign(new Error('AI suggestion failed: ' + res.kind), { name: 'AiRequestError' }),
+        { source: 'ai', window: doc.win, context: { ai: { kind: res.kind, textChars: (r.text || '').length < 2000 ? '0-2000' : (r.text || '').length < 10000 ? '2000-10000' : '10000+' } } });
+    }
+    return res;
   } finally {
     doc.aiRequests.delete(r.id);
   }

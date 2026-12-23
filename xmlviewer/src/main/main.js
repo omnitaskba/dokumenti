@@ -48,6 +48,8 @@ let secondary = false;
 const support = require('./generated/support-main')({
   app: 'xmlviewer', pkg, dataApp: 'xmlviewer', testMode: TEST_MODE, lang: () => i18n.getLanguage(),
   settings: { get: () => settings.load().diagnostics, set: d => settings.update({ diagnostics: d }) },
+  // a page error while its document loads gets that file's structural fingerprint (never its name or content)
+  docFile: wc => { const d = docs.get(wc.id); return (d && d.filePath) || null; },
 });
 // In-app updater (shared Dokumenti code): "Check for Updates…", the update window, the Settings "Updates" block. XML
 // Viewer never has unsaved work: nothing to save before a restart.
@@ -188,7 +190,7 @@ async function openPath(file, { smokeDialog = null, bookmark = null } = {}) {
       : openFile.readXml(file);
     support.fileEvent({ action: 'open', format: file, ok: true, size: bytes.length });
   } catch (e) {
-    support.fileEvent({ action: 'open', format: file, ok: false, error: e, size: 0 });
+    support.fileEvent({ action: 'open', format: file, ok: false, error: e, size: 0, path: file, stage: 'read' });
     console.error('[xmlviewer] open failed:', e.message); // the raw error (with its path) only here
     const forgotten = forgetRecent(file);
     const detail = openFile.openErrorDetail(e, t) + (forgotten ? '\n\n' + t('dialog.openError.removedFromRecent') : '');
@@ -379,9 +381,14 @@ function registerIpc() {
   });
   // not well-formed: the page shows the reason and line; the file leaves Open Recent, and the window is replaced by
   // the next file opened
-  handle('doc:failed', (doc) => {
+  handle('doc:failed', (doc, why) => {
     doc.failed = true;
-    support.fileEvent({ action: 'open', format: doc.filePath || 'none', ok: false, error: Object.assign(new Error('malformed'), { code: 'EXML' }), size: 0 });
+    // the parser's reason (its template; element names are replaced by the diagnostics scrubber) and a line bucket
+    const reason = why && typeof why.reason === 'string' ? why.reason.slice(0, 200) : 'malformed';
+    const line = why && Number.isFinite(why.line) ? why.line : null;
+    support.fileEvent({ action: 'open', format: doc.filePath || 'none', ok: false, error: Object.assign(new Error('XML not well-formed: ' + reason), { code: 'EXML', name: 'XmlError' }),
+      size: 0, path: doc.filePath || undefined, stage: 'parse', window: null,
+      context: { xml: { failLine: line === null ? null : line <= 1 ? '1' : line <= 10 ? '2-10' : line <= 1000 ? '11-1000' : '1000+' } } });
     if (doc.filePath) forgetRecent(doc.filePath);
     return true;
   });
