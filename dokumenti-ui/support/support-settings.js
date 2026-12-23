@@ -316,7 +316,20 @@
       });
       el.querySelector('#dk-diag-details').addEventListener('toggle', async e => {
         open = e.target.open;
-        if (open) { d = await invoke('support:diag:get'); const pre = el.querySelector('#dk-diag-pending'); if (pre) pre.textContent = d.enabled ? d.pending || '' : d.s['diag.viewOff']; }
+        if (open) {
+          d = await invoke('support:diag:get');
+          const pre = el.querySelector('#dk-diag-pending');
+          if (pre) {
+            pre.textContent = d.enabled ? d.pending || '' : d.s['diag.viewOff'];
+            // on a short screen the open details still fit the window (which grows only to the screen's height)
+            try {
+              pre.style.maxHeight = '';
+              const room = window.screen.availHeight - 40 - Math.max(0, window.outerHeight - window.innerHeight);
+              const over = document.documentElement.scrollHeight - room;
+              if (over > 0) pre.style.maxHeight = Math.max(60, pre.offsetHeight - over) + 'px';
+            } catch (x) { /* keep the default */ }
+          }
+        }
       });
       el.querySelector('#dk-diag-delete').addEventListener('click', async () => {
         busy = true;
