@@ -51,7 +51,7 @@ function eventOk(e) {
   switch (e.kind) {
     case 'start': return true;
     case 'error': return ['main', 'renderer'].includes(e.process) && typeof e.name === 'string' && typeof e.message === 'string' &&
-      (e.stack === undefined || typeof e.stack === 'string');
+      (e.stack === undefined || typeof e.stack === 'string') && Buffer.byteLength(JSON.stringify(e)) <= 32768 && !errorExtrasProblem(e);
     case 'usage': return !!e.counts && typeof e.counts === 'object' &&
       Object.entries(e.counts).some(([k, n]) => /^[a-z0-9._-]{1,60}$/.test(k) && Number.isInteger(n) && n >= 1 && n <= 1000000);
     case 'file': return ['open', 'save'].includes(e.action) && /^[a-z0-9]{1,10}$/i.test(e.format || '') && typeof e.ok === 'boolean' &&
@@ -59,6 +59,57 @@ function eventOk(e) {
       (e.sizeBucket === undefined || ['<1MB', '1-10MB', '>10MB'].includes(e.sizeBucket));
     default: return false;
   }
+}
+
+// The optional parts of an error event (API.md §2: source, crumbs, context, file) -> null when they follow the
+// server's rules exactly, else what is wrong. (The server ignores a bad optional part; the stub is stricter so that
+// tests notice.)
+const SAFE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+const SAFE_STRING = /^[A-Za-z0-9 ._:+/()#,-]{0,80}$/;
+function shapeProblem(v, depth, where) {
+  if (v === null || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) return null;
+  if (typeof v === 'string') return SAFE_STRING.test(v) ? null : `${where}: unsafe string ${JSON.stringify(v)}`;
+  if (Array.isArray(v)) return `${where}: nested array`;
+  if (typeof v !== 'object') return `${where}: ${typeof v}`;
+  if (depth > 4) return `${where}: deeper than 4`;
+  const keys = Object.keys(v);
+  if (keys.length > 40) return `${where}: more than 40 keys`;
+  for (const k of keys) {
+    if (!SAFE_KEY.test(k)) return `${where}: key ${JSON.stringify(k)}`;
+    const x = v[k];
+    if (Array.isArray(x)) {
+      if (x.length > 30) return `${where}.${k}: more than 30 items`;
+      for (const [i, y] of x.entries()) { const p = shapeProblem(y, depth + 1, `${where}.${k}[${i}]`); if (p) return p; }
+    } else { const p = shapeProblem(x, depth + 1, `${where}.${k}`); if (p) return p; }
+  }
+  return null;
+}
+function errorExtrasProblem(e) {
+  if (e.source !== undefined && !['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'test'].includes(e.source)) return 'source';
+  if (e.crumbs !== undefined) {
+    if (!Array.isArray(e.crumbs) || e.crumbs.length > 30) return 'crumbs';
+    for (const c of e.crumbs) {
+      if (!c || typeof c.a !== 'string' || !/^[a-z0-9._:+-]{1,60}$/.test(c.a) || !Number.isInteger(c.ms) || c.ms < 0 || c.ms > 86400000 ||
+        (c.n !== undefined && (!Number.isInteger(c.n) || c.n < 2 || c.n > 100000))) return 'crumb ' + JSON.stringify(c);
+    }
+  }
+  if (e.context !== undefined) {
+    if (!e.context || typeof e.context !== 'object' || Array.isArray(e.context) || Buffer.byteLength(JSON.stringify(e.context)) > 8192) return 'context';
+    const p = shapeProblem(e.context, 1, 'context');
+    if (p) return p;
+  }
+  if (e.file !== undefined) {
+    const f = e.file;
+    if (!f || !['open', 'save', 'import', 'export', 'print'].includes(f.action) || !/^[a-z0-9]{1,10}$/.test(f.format || '')) return 'file';
+    if (f.stage !== undefined && !/^[a-z0-9._:-]{1,60}$/.test(f.stage)) return 'file.stage';
+    if (f.sizeBucket !== undefined && !['0-10KB', '10-100KB', '100KB-1MB', '1-10MB', '10-100MB', '100MB+'].includes(f.sizeBucket)) return 'file.sizeBucket';
+    if (f.fp !== undefined) {
+      if (!f.fp || typeof f.fp !== 'object' || Buffer.byteLength(JSON.stringify(f.fp)) > 4096) return 'file.fp';
+      const p = shapeProblem(f.fp, 1, 'file.fp');
+      if (p) return p;
+    }
+  }
+  return null;
 }
 
 function start({ port = 0 } = {}) {
@@ -117,4 +168,4 @@ function start({ port = 0 } = {}) {
   });
 }
 
-module.exports = { start, checkFeedback, checkDiagnostics, eventOk };
+module.exports = { start, checkFeedback, checkDiagnostics, eventOk, errorExtrasProblem };

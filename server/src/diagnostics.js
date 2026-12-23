@@ -31,7 +31,7 @@ const MAX_CRUMBS = 30;
 const CRUMB_ACTION = /^[a-z0-9._:+-]{1,60}$/;
 const FILE_ACTIONS = ['open', 'save', 'import', 'export', 'print'];
 const FILE_STAGE = /^[a-z0-9._:-]{1,60}$/;
-const FILE_SIZE_BUCKETS = ['<10KB', '10-100KB', '100KB-1MB', '1-10MB', '10-100MB', '>100MB'];
+const FILE_SIZE_BUCKETS = ['0-10KB', '10-100KB', '100KB-1MB', '1-10MB', '10-100MB', '100MB+'];
 
 // ---------- scrubbing ----------
 

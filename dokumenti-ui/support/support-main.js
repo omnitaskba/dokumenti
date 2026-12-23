@@ -31,6 +31,7 @@ const path = require('path');
 const server = require('./support-server');
 const feedback = require('./feedback-core');
 const diagnostics = require('./diagnostics-core');
+const fileFingerprint = require('./file-fingerprint');
 const STRINGS = require('./support-strings.json');
 // window placement (centred over the app window, on its display) lives in the updater's pure module; without it the
 // windows open where Electron puts them
@@ -58,6 +59,7 @@ module.exports = function createSupport(opts) {
   const name = pkg.productName || electronApp.getName();
   const t = (key, vars) => translate(lang(), key, { app: name, ...(vars || {}) });
   const windows = { feedback: null, consent: null };
+  const windowsOf = windows; // the support windows (not counted as app windows in error context)
   const rendererDir = path.join(__dirname, '..', '..', 'renderer', 'generated');
   const preload = path.join(__dirname, 'support-preload.js');
   const opened = []; // test mode: links that would have opened in the browser
@@ -81,9 +83,74 @@ module.exports = function createSupport(opts) {
     info: () => ({ appVersion: electronApp.getVersion(), build: buildNumber() || '', os: osName(), arch: process.arch, locale: lang() }),
     allowNetwork: allowNet,
     env,
-    scrub: { home: os.homedir(), user, fullName: opts.userFullName || '', appPaths: appPaths.filter(p => p && p.length > 3 && p !== os.homedir()) },
+    scrub: { home: os.homedir(), user, fullName: opts.userFullName || '', appPaths: appPaths.filter(p => p && p.length > 3 && p !== os.homedir()), allow: opts.allow || [] },
+    context: baseContext,
     log: m => console.error('[support] ' + m),
   });
+
+  // ---- what every error report carries besides the envelope (version, build, OS, arch, UI language): structural
+  // facts about the running app, never anything about the user or the document's content
+  const MB = 1024 * 1024;
+  const memBucket = b => (b < 512 * MB ? '0-512MB' : b < 2048 * MB ? '512MB-2GB' : b < 8192 * MB ? '2-8GB' : '8GB+');
+  const ageBucket = s => (s < 60 ? '0-1min' : s < 600 ? '1-10min' : s < 3600 ? '10-60min' : s < 8 * 3600 ? '1-8h' : '8h+');
+  function channel() {
+    if (process.mas) return 'mac-app-store';
+    if (process.windowsStore) return 'microsoft-store';
+    return electronApp.isPackaged ? 'github' : 'dev';
+  }
+  function baseContext() {
+    let windows = 0;
+    try { windows = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() && !Object.values(windowsOf).includes(w)).length; } catch (e) { /* none */ }
+    let sysLocale = '';
+    try { sysLocale = electronApp.getLocale(); } catch (e) { /* none */ }
+    return {
+      app: {
+        channel: channel(), electron: process.versions.electron || '', chrome: process.versions.chrome || '',
+        uiLang: lang(), sysLocale: /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/.test(sysLocale) ? sysLocale : '',
+        windows, sinceLaunch: ageBucket(process.uptime()), freeMem: memBucket(os.freemem()), totalMem: memBucket(os.totalmem()),
+      },
+    };
+  }
+
+  // The renderer's own structural context (DokumentiSupport.snapshot() in support-settings.js: the app's provider,
+  // e.g. node types around the cursor), asked for when an error happens in the main process on behalf of a window
+  // (a failed open, save or print). At most SNAPSHOT_MS; never throws.
+  const SNAPSHOT_MS = 400;
+  async function snapshotOf(win) {
+    try {
+      const w = win && !win.isDestroyed() ? win : BrowserWindow.getFocusedWindow();
+      if (!w || w.isDestroyed() || Object.values(windowsOf).includes(w)) return null;
+      const js = w.webContents.executeJavaScript('(window.DokumentiSupport && window.DokumentiSupport.snapshot) ? window.DokumentiSupport.snapshot() : null', false);
+      return await Promise.race([js.catch(() => null), new Promise(r => { const tm = setTimeout(() => r(null), SNAPSHOT_MS); if (tm.unref) tm.unref(); })]);
+    } catch (e) { return null; }
+  }
+
+  // report(proc, err, { source, context, file, window }): an error with the renderer's snapshot (when a window is
+  // given or focused) and, for a file, its structural fingerprint. Async; never throws; nothing while diagnostics are off.
+  async function report(proc, err, extra = {}) {
+    try {
+      if (!client.enabled()) return false;
+      const snap = extra.window === null ? null : await snapshotOf(extra.window);
+      const context = { ...(snap && typeof snap === 'object' ? snap : {}), ...(extra.context || {}) };
+      return client.error(proc, err, { source: extra.source, context, file: extra.file });
+    } catch (e) { return false; }
+  }
+
+  // fileFailure({ action: 'open'|'save'|'import'|'export'|'print', format, error, stage, path?, bytes?, size?, window? }):
+  // a failed file operation as a full error report: message + stack, the stage it failed at and, computed only now
+  // and only while diagnostics are on, the file's structural fingerprint (file-fingerprint.js; the path and bytes are
+  // used to look and never sent).
+  function fileFailure(f = {}) {
+    if (!client.enabled() || !f.error) return Promise.resolve(false);
+    let fp = null;
+    const fmt = diagnostics.formatOf(f.format || f.path || '');
+    try { if (f.bytes || f.path) fp = fileFingerprint.fingerprint(f.bytes || f.path, { format: fmt }); } catch (e) { fp = null; }
+    let size = f.size;
+    if (!Number.isFinite(size) && f.bytes) size = f.bytes.length;
+    const err = f.error instanceof Error || (f.error && typeof f.error === 'object') ? f.error : new Error(String(f.error));
+    const source = f.action === 'print' ? 'print' : f.action === 'export' ? 'export' : 'file';
+    return report('main', err, { source, window: f.window, file: { action: f.action, format: fmt, stage: f.stage || (err && err.diagStage), size, fp } });
+  }
 
   let build;
   function buildNumber() {
@@ -101,11 +168,74 @@ module.exports = function createSupport(opts) {
   }
 
   // ---- errors in the main process (uncaughtExceptionMonitor leaves Electron's own handling as it is)
-  process.on('uncaughtExceptionMonitor', err => { try { client.error('main', err); client.persistNow(); } catch (e) { /* never throw here */ } });
+  process.on('uncaughtExceptionMonitor', err => { try { client.error('main', err, { source: /^Dokumenti diagnostics test/.test(String(err && err.message)) ? 'test' : 'uncaught' }); client.persistNow(); } catch (e) { /* never throw here */ } });
   process.on('unhandledRejection', reason => {
     console.error('Unhandled promise rejection:', reason); // what Node would print without a listener
-    try { client.error('main', reason instanceof Error ? reason : { name: 'UnhandledRejection', message: String(reason) }); } catch (e) { /* ignore */ }
+    try { client.error('main', reason instanceof Error ? reason : { name: 'UnhandledRejection', message: String(reason) }, { source: 'rejection' }); } catch (e) { /* ignore */ }
   });
+
+  // ---- crashes of a renderer or a helper process (GPU, network, utility): no stack, the reason and exit code
+  const kindOf = wc => { try { const w = BrowserWindow.fromWebContents(wc); return w && Object.values(windows).includes(w) ? 'support' : 'document'; } catch (e) { return 'unknown'; } };
+  electronApp.on('render-process-gone', (_e, wc, d) => {
+    try {
+      if (!d || d.reason === 'clean-exit') return;
+      client.error('main', { name: 'RenderProcessGone', message: `renderer ${d.reason}, exit code ${d.exitCode}` },
+        { source: 'render-gone', context: { gone: { reason: String(d.reason), exitCode: Number(d.exitCode) || 0, window: kindOf(wc) } } });
+      client.persistNow();
+    } catch (e) { /* ignore */ }
+  });
+  electronApp.on('child-process-gone', (_e, d) => {
+    try {
+      if (!d || d.reason === 'clean-exit') return;
+      client.error('main', { name: 'ChildProcessGone', message: `${d.type} ${d.reason}, exit code ${d.exitCode}` },
+        { source: 'child-gone', context: { gone: { type: String(d.type), reason: String(d.reason), exitCode: Number(d.exitCode) || 0, service: String(d.serviceName || d.name || '').slice(0, 60) } } });
+      client.persistNow();
+    } catch (e) { /* ignore */ }
+  });
+
+  // ---- a failing IPC handler (registered after this module was created): reported with the main-process stack and
+  // the channel name (our own identifier), then rethrown so the renderer sees the same rejection as before
+  if (!ipcMain.__dkWrapped) {
+    const handle = ipcMain.handle.bind(ipcMain);
+    const failed = (channel, e, err) => {
+      if (String(channel).startsWith('support:')) return;
+      client.crumb('ipc.fail');
+      let win = null;
+      try { win = BrowserWindow.fromWebContents(e.sender); } catch (x) { /* none */ }
+      report('main', err, { source: 'ipc', window: win, context: { ipc: String(channel).slice(0, 60) } });
+    };
+    // a synchronous handler stays synchronous (same return value), a promise is passed on with the report attached
+    ipcMain.handle = (channel, fn) => handle(channel, (e, ...args) => {
+      let r;
+      try { r = fn(e, ...args); } catch (err) { failed(channel, e, err); throw err; }
+      return r && typeof r.then === 'function' ? r.then(v => v, err => { failed(channel, e, err); throw err; }) : r;
+    });
+    ipcMain.__dkWrapped = true;
+  }
+
+  // ---- breadcrumbs from the main process: window focus changes and the system dialogs (open, save, message box)
+  electronApp.on('browser-window-focus', (_e, w) => client.crumb(Object.values(windows).includes(w) ? 'window.focus.support' : 'window.focus'));
+  electronApp.on('browser-window-blur', () => client.crumb('window.blur'));
+  const dialog = electron.dialog;
+  if (dialog && !dialog.__dkWrapped) {
+    const names = { showOpenDialog: 'dialog.open-file', showSaveDialog: 'dialog.save-file', showMessageBox: 'dialog.message' };
+    for (const [m, name] of Object.entries(names)) {
+      const orig = dialog[m];
+      if (typeof orig !== 'function') continue;
+      dialog[m] = function (...args) {
+        client.crumb(name);
+        const p = orig.apply(this, args);
+        if (p && typeof p.then === 'function') p.then(r => client.crumb(name + (r && r.canceled ? '.cancel' : '.close')), () => {});
+        return p;
+      };
+      const sync = m + 'Sync';
+      if (typeof dialog[sync] === 'function') {
+        const origSync = dialog[sync];
+        dialog[sync] = function (...args) { client.crumb(name); const r = origSync.apply(this, args); client.crumb(name + '.close'); return r; };
+      }
+    }
+    dialog.__dkWrapped = true;
+  }
 
   // ---- links
   function openExternal(url) {
@@ -213,10 +343,13 @@ module.exports = function createSupport(opts) {
   ipcMain.handle('support:error', (_e, err) => {
     if (!client.enabled() || !err || typeof err !== 'object') return false;
     const c = v => (typeof v === 'string' ? v.slice(0, 20000) : undefined);
-    client.error('renderer', { name: c(err.name) || 'Error', message: c(err.message) || '', stack: c(err.stack) });
-    return true;
+    const source = ['uncaught', 'rejection', 'test'].includes(err.source) ? err.source : undefined;
+    return client.error('renderer', { name: c(err.name) || 'Error', message: c(err.message) || '', stack: c(err.stack) },
+      { source, context: err.context && typeof err.context === 'object' ? err.context : undefined });
   });
   ipcMain.handle('support:track', (_e, id) => { client.track(id); return true; });
+  ipcMain.handle('support:crumb', (_e, name) => { client.crumb(name); return true; });
+  ipcMain.handle('support:diag:on', () => client.enabled());
   ipcMain.handle('support:diag:get', () => diagInfo());
   ipcMain.handle('support:diag:set', (_e, on) => {
     if (on) { client.optIn(); startTimer(); } else { client.optOut(); stopTimer(); }
@@ -278,12 +411,33 @@ module.exports = function createSupport(opts) {
       .finally(() => { client.persistNow(); electronApp.quit(); });
   });
 
+  // ---- the test hook (smoke runs and tests only): DOKUMENTI_DIAG_TEST=1 or testErrors() makes a real uncaught
+  // error in the window's page (window 'error' event -> forwardErrors -> support:error) and an error through the
+  // main process's own uncaught-exception listener (without Electron's crash dialog). Nothing happens while
+  // diagnostics are off: the same code paths simply drop them.
+  async function testErrors(win) {
+    const w = win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows().find(x => !Object.values(windows).includes(x));
+    if (w) {
+      try {
+        await w.webContents.executeJavaScript(`setTimeout(() => { throw new TypeError("Dokumenti diagnostics test (renderer) for 'Ivan Horvat' at /Users/ivan/Documents/Plan 2026.docx"); }, 0); true`, false);
+      } catch (e) { /* the page may be gone */ }
+    }
+    const err = new Error("Dokumenti diagnostics test (main) for ivan@example.com in C:\\Users\\ivan\\Desktop\\Budget.xlsx");
+    process.emit('uncaughtExceptionMonitor', err, 'uncaughtException');
+    await new Promise(r => setTimeout(r, 300));
+    return true;
+  }
+
   let launched = false;
   function afterLaunch(getWindow) {
     if (launched) return;
     launched = true;
     client.init();
     if (client.enabled()) { client.start(); startTimer(); }
+    if (env.DOKUMENTI_DIAG_TEST === '1' && (testMode || /^http:\/\/127\.0\.0\.1:/.test(env.DOKUMENTI_SERVER || ''))) {
+      const tm = setTimeout(() => testErrors(typeof getWindow === 'function' ? getWindow() : null), 3000);
+      if (tm.unref) tm.unref();
+    }
     if (!testMode && !client.state().asked) {
       const timerPrompt = setTimeout(() => {
         if (client.state().asked) return;
@@ -319,8 +473,17 @@ module.exports = function createSupport(opts) {
     afterLaunch,
     refresh,
     track: id => client.track(id),
-    fileEvent: ev => client.file(ev),
-    error: (proc, err) => client.error(proc, err),
+    // fileEvent({ action, format, ok, error, size, path?, bytes?, stage?, window? }): the counter as before; a failure
+    // also becomes a full error report (fileFailure) when diagnostics are on
+    fileEvent: ev => {
+      client.file(ev);
+      if (ev && !ev.ok && ev.error) fileFailure(ev);
+    },
+    fileFailure,
+    error: (proc, err, extra) => client.error(proc, err, extra),
+    report,
+    crumb: name => client.crumb(name),
+    testErrors,
     client, windows, opened, details, openExternal,
   };
 };

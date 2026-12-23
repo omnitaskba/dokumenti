@@ -20,6 +20,7 @@ const QUEUE_FILE = 'diagnostics-queue.json';
 const LIMITS = {
   queueEvents: 200, queueBytes: 256 * 1024, batchEvents: 50, batchBytes: 60 * 1024, usageKeys: 200, usageMax: 1000000,
   errorsPerSession: 20, name: 100, message: 500, stack: 4000, maxAgeMs: 30 * 24 * 3600 * 1000,
+  crumbs: 30, context: 8192, fp: 4096, errorEvent: 32 * 1024,
   backoffBaseMs: 10 * 60 * 1000, backoffMaxMs: 6 * 3600 * 1000,
 };
 
@@ -62,7 +63,57 @@ function scrub(input, ctx = {}) {
   for (const name of [ctx.fullName, ctx.user].filter(n => n && String(n).trim().length >= 3).sort((a, b) => String(b).length - String(a).length)) {
     s = s.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(String(name).trim())}(?=$|[^\\p{L}\\p{N}])`, 'giu'), '$1<user>');
   }
+  // web addresses (they can carry tokens or names in the path and query), IP addresses, UUIDs, long digit runs
+  // (account, phone or ID numbers). Digits right after ':' are stack positions (app.js:107:25145) and stay.
+  s = s.replace(/\b(?:https?|wss?|ftp):\/\/[^\s'"`<>()]+/gi, '<url>');
+  s = s.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>');
+  s = s.replace(/(?<![\w.:])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g, '<ip>');
+  s = s.replace(/(?<![\w:])(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:])[0-9a-f]{0,4}::(?:[0-9a-f]{1,4}:?){1,6}(?![\w:])/gi, '<ip>');
+  s = s.replace(/(?<![A-Za-z0-9_:.-])\d{6,}(?![A-Za-z0-9_]|\.m?js)/g, '<n>');
   return s;
+}
+
+// Quoted parts of an error MESSAGE are often user content ("Unexpected token 'I', "Ivan" is not valid JSON",
+// "cannot find sheet 'Plate 2026'"). They become '<str>' unless they are clearly ours:
+// - a placeholder the scrubber put there (<path>, <file>, …) or punctuation only ('}', '<', ')');
+// - an identifier in a V8/DOM message template about code (reading 'content', setting 'x', property 'x',
+//   access 'x', Identifier 'x', execute 'insertBefore' on 'Node', remote method 'doc:save') that starts lower-case
+//   or with _/$, or is an ALL_CAPS code (ENOENT);
+// - one of the app's own identifiers (ctx.allow: node type names, command ids, IPC channels).
+const QUOTES = [["'", "'"], ['"', '"'], ['`', '`'], ['“', '”'], ['‘', '’'], ['„', '“'], ['„', '”'], ['«', '»']];
+const QUOTE_RE = new RegExp(QUOTES.map(([o, c]) => `(?<![\\p{L}\\p{N}])${escapeRe(o)}([^\\n]{0,400}?)${escapeRe(c)}(?![\\p{L}\\p{N}])`).join('|'), 'gu');
+const TEMPLATE_BEFORE = /(?:reading|setting|property|access|Identifier|execute|on|method|module|export|named|function|element|type|event|attribute|of)\s*\(?\s*$/;
+// built-in interface names that DOM and JS messages quote ("Failed to execute 'x' on 'Node'")
+const BUILTINS = new Set(['Node', 'Element', 'Document', 'DocumentFragment', 'Range', 'Selection', 'Window', 'HTMLElement', 'Text',
+  'CharacterData', 'DOMTokenList', 'CSSStyleDeclaration', 'CSSStyleSheet', 'EventTarget', 'MutationObserver', 'ResizeObserver',
+  'IntersectionObserver', 'FileReader', 'Blob', 'File', 'URL', 'Worker', 'Response', 'Request', 'Headers', 'TextDecoder', 'TextEncoder',
+  'CanvasRenderingContext2D', 'HTMLCanvasElement', 'HTMLImageElement', 'Image', 'ImageData', 'Clipboard', 'DataTransfer', 'Map', 'Set',
+  'WeakMap', 'Array', 'Object', 'String', 'Number', 'Promise', 'Symbol', 'Uint8Array', 'ArrayBuffer', 'DataView', 'JSON', 'Intl']);
+function keepQuoted(inner, before, allow) {
+  if (BUILTINS.has(inner) && TEMPLATE_BEFORE.test(before)) return true;
+  if (inner === '' || /^<(?:path|file|email|user|url|ip|uuid|n|str)>$/.test(inner)) return true;
+  if (/^[^\p{L}\p{N}\s]{1,3}$/u.test(inner)) return true;
+  if (allow && allow.has(inner)) return true;
+  if (/^[A-Z][A-Z0-9_]{2,30}$/.test(inner)) return true;
+  if (/^[a-z_$][\w$:.-]{0,59}$/.test(inner) && TEMPLATE_BEFORE.test(before)) return true;
+  return false;
+}
+function scrubMessage(input, ctx = {}) {
+  const s = scrub(input, ctx);
+  const allow = ctx.allow instanceof Set ? ctx.allow : new Set(ctx.allow || []);
+  return s.replace(QUOTE_RE, (m, ...groups) => {
+    const offset = groups[groups.length - 2];
+    const inner = groups.slice(0, QUOTES.length).find(g => g !== undefined);
+    if (keepQuoted(inner, s.slice(Math.max(0, offset - 24), offset), allow)) return m;
+    return m[0] + '<str>' + m[m.length - 1];
+  });
+}
+// A stack: its header (the "Name: message" lines before the first "    at " frame) is a message; frames are code.
+function scrubStack(input, ctx = {}) {
+  const lines = String(input == null ? '' : input).split('\n');
+  let i = lines.findIndex(l => /^\s+at\s/.test(l));
+  if (i < 0) i = lines.length;
+  return [scrubMessage(lines.slice(0, i).join('\n'), ctx), ...lines.slice(i).map(l => scrub(l, ctx))].join('\n');
 }
 
 function errorEvent(proc, err, ctx, t) {
@@ -72,10 +123,71 @@ function errorEvent(proc, err, ctx, t) {
     kind: 'error', t,
     process: proc === 'renderer' ? 'renderer' : 'main',
     name: cut(scrub(name, ctx), LIMITS.name) || 'Error',
-    message: cut(scrub(e.message == null ? String(err) : e.message, ctx), LIMITS.message),
+    message: cut(scrubMessage(e.message == null ? String(err) : e.message, ctx), LIMITS.message),
   };
-  if (typeof e.stack === 'string' && e.stack) ev.stack = cut(scrub(e.stack, ctx), LIMITS.stack);
+  if (typeof e.stack === 'string' && e.stack) ev.stack = cut(scrubStack(e.stack, ctx), LIMITS.stack);
   return ev;
+}
+
+// ------------------------------------------------------------------ structural context (context, file.fp)
+// One rule, the same as the server's (server/src/diagnostics.js sanitiseStructure): depth ≤ 4, ≤ 40 keys per object,
+// keys /^[A-Za-z][A-Za-z0-9_]{0,31}$/, values booleans, null, finite numbers, short "identifier-like" strings
+// (no quotes, @, \ or other punctuation that free text needs), arrays ≤ 30; anything else is dropped. Strings are
+// scrubbed first. Returns null for a non-object or when the JSON is over maxBytes.
+const SAFE_KEY = /^[A-Za-z][A-Za-z0-9_]{0,31}$/;
+const SAFE_STRING = /^[A-Za-z0-9 ._:+/()#,-]{0,80}$/;
+const isPlain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+function shapeValue(v, depth, ctx) {
+  if (v === null || typeof v === 'boolean') return v;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+  if (typeof v === 'string') { const s = scrub(v, ctx); return SAFE_STRING.test(s) ? s : undefined; }
+  if (isPlain(v)) return depth <= 4 ? shapeObject(v, depth, ctx) : undefined;
+  return undefined;
+}
+function shapeObject(obj, depth, ctx) {
+  const out = {};
+  let keys = 0;
+  for (const [k, v] of Object.entries(obj)) {
+    if (keys >= 40) break;
+    if (!SAFE_KEY.test(k) || v === undefined) continue;
+    let val;
+    if (Array.isArray(v)) {
+      if (v.length > 30) continue;
+      val = v.map(x => shapeValue(x, depth + 1, ctx)).filter(x => x !== undefined);
+    } else {
+      val = shapeValue(v, depth + 1, ctx);
+      if (val === undefined) continue;
+    }
+    out[k] = val;
+    keys++;
+  }
+  return out;
+}
+function sanitizeShape(v, maxBytes, ctx = {}) {
+  if (!isPlain(v)) return null;
+  let out;
+  try { out = shapeObject(v, 1, ctx); } catch (e) { return null; }
+  return Buffer.byteLength(JSON.stringify(out)) > maxBytes ? null : out;
+}
+
+const SOURCES = ['uncaught', 'rejection', 'render-gone', 'child-gone', 'ipc', 'file', 'print', 'export', 'ai', 'test'];
+const FILE_ACTIONS = ['open', 'save', 'import', 'export', 'print'];
+const STAGE_RE = /^[a-z0-9._:-]{1,60}$/;
+const CRUMB_RE = /^[a-z0-9._:+-]{1,60}$/;
+const FINE_BUCKETS = ['0-10KB', '10-100KB', '100KB-1MB', '1-10MB', '10-100MB', '100MB+'];
+function fineSizeBucket(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return undefined;
+  const k = 1024, m = k * k;
+  return bytes < 10 * k ? FINE_BUCKETS[0] : bytes < 100 * k ? FINE_BUCKETS[1] : bytes < m ? FINE_BUCKETS[2]
+    : bytes < 10 * m ? FINE_BUCKETS[3] : bytes < 100 * m ? FINE_BUCKETS[4] : FINE_BUCKETS[5];
+}
+// a count as a bucket: 0, 1, 2-5, 6-20, 21-100, 101-1000, 1001-10000, >10000 (for things whose exact number says
+// more than we need, such as the rows of a sheet)
+function countBucket(n) {
+  if (!Number.isFinite(n) || n < 0) return undefined;
+  if (n <= 1) return String(Math.floor(n));
+  for (const [hi, label] of [[5, '2-5'], [20, '6-20'], [100, '21-100'], [1000, '101-1000'], [10000, '1001-10000']]) if (n <= hi) return label;
+  return '>10000';
 }
 
 // ------------------------------------------------------------------ small helpers
@@ -191,18 +303,58 @@ function createClient(opts) {
     push({ kind: 'start', t: iso(now()) });
   }
 
-  function error(proc, err) {
-    if (!enabled() || sessionErrors >= LIMITS.errorsPerSession) return;
-    const ev = errorEvent(proc, err, ctx, iso(now()));
+  // ---- breadcrumbs: the last LIMITS.crumbs actions, in memory only (never written to disk on their own, never
+  // kept while diagnostics are off); a repeat of the same action raises its count instead of adding an entry
+  const ring = [];
+  function crumb(name) {
+    if (!enabled() || typeof name !== 'string' || !CRUMB_RE.test(name)) return;
+    const at = now();
+    const last = ring[ring.length - 1];
+    if (last && last.a === name) { last.n++; last.t = at; return; }
+    ring.push({ a: name, t: at, n: 1 });
+    if (ring.length > LIMITS.crumbs) ring.shift();
+  }
+  const crumbsAt = at => ring.map(c => (c.n > 1 ? { a: c.a, ms: Math.max(0, at - c.t), n: Math.min(c.n, 100000) } : { a: c.a, ms: Math.max(0, at - c.t) }));
+
+  const reported = new WeakSet(); // one report per error object (an IPC handler's error may also reach a file report)
+  // error(proc, err, { source, context, file: { action, format, stage, size, fp } }) -> true when queued
+  function error(proc, err, extra = {}) {
+    if (!enabled() || sessionErrors >= LIMITS.errorsPerSession) return false;
+    if (err && typeof err === 'object') { if (reported.has(err)) return false; reported.add(err); }
+    const at = now();
+    const ev = errorEvent(proc, err, ctx, iso(at));
     const frame = (ev.stack || '').split('\n').find(l => /^\s+at /.test(l)) || '';
     const key = [ev.process, ev.name, ev.message, frame.trim()].join('|');
-    if (seenErrors.has(key)) return;
+    if (seenErrors.has(key)) return false;
     seenErrors.add(key);
     sessionErrors++;
+    if (SOURCES.includes(extra.source)) ev.source = extra.source;
+    if (ring.length) ev.crumbs = crumbsAt(at);
+    let base = {};
+    try { base = (opts.context && opts.context()) || {}; } catch (e) { /* none */ }
+    const c = sanitizeShape({ ...base, ...(isPlain(extra.context) ? extra.context : {}) }, LIMITS.context, ctx);
+    if (c && Object.keys(c).length) ev.context = c;
+    const f = extra.file;
+    if (isPlain(f) && FILE_ACTIONS.includes(f.action)) {
+      const file = { action: f.action, format: formatOf(f.format) };
+      if (typeof f.stage === 'string' && STAGE_RE.test(f.stage)) file.stage = f.stage;
+      const b = FINE_BUCKETS.includes(f.sizeBucket) ? f.sizeBucket : fineSizeBucket(f.size);
+      if (b) file.sizeBucket = b;
+      const fp = sanitizeShape(f.fp, LIMITS.fp, ctx);
+      if (fp) file.fp = fp;
+      ev.file = file;
+    }
+    // the whole event stays under LIMITS.errorEvent: drop the biggest optional parts first
+    for (const drop of ['context', 'crumbs', 'file']) {
+      if (Buffer.byteLength(JSON.stringify(ev)) <= LIMITS.errorEvent) break;
+      delete ev[drop];
+    }
     push(ev);
+    return true;
   }
 
   function track(id) {
+    if (typeof id === 'string' && COMMAND_RE.test(id)) crumb(id);
     if (!enabled() || typeof id !== 'string' || !COMMAND_RE.test(id)) return;
     load();
     if (!(id in q.usage) && Object.keys(q.usage).length >= LIMITS.usageKeys) return;
@@ -214,6 +366,7 @@ function createClient(opts) {
   // file({ action: 'open'|'save', format: 'docx' or a file name, ok, error?, errorClass?, size? })
   function fileEvent({ action, format, ok, error: err, errorClass, size } = {}) {
     if (!enabled() || (action !== 'open' && action !== 'save')) return;
+    crumb(`file.${action}.${ok ? 'ok' : 'fail'}`);
     const ev = { kind: 'file', t: iso(now()), action, format: formatOf(format), ok: !!ok };
     if (!ok) ev.errorClass = errorClass && ERROR_CLASS_RE.test(errorClass) ? errorClass : errorClassOf(err);
     const b = sizeBucket(size);
@@ -337,6 +490,7 @@ function createClient(opts) {
   function clearQueue() {
     if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
     q = null;
+    ring.length = 0;
     seenErrors.clear();
     sessionErrors = 0;
     try { fs.rmSync(file, { force: true }); } catch (e) { /* ignore */ }
@@ -366,9 +520,9 @@ function createClient(opts) {
   }
 
   return {
-    init, enabled, state, start, error, track, file: fileEvent, batches, pending, flush, persistNow, optIn, optOut, markAsked, deleteData,
+    init, enabled, state, start, error, crumb, track, file: fileEvent, batches, pending, flush, persistNow, optIn, optOut, markAsked, deleteData,
     queueFile: file, _queue: () => q, _backoff: () => ({ failures, backoffUntil }),
   };
 }
 
-module.exports = { UUID_RE, COMMAND_RE, LIMITS, QUEUE_FILE, scrub, errorEvent, sizeBucket, errorClassOf, formatOf, sanitizeState, newInstallId, createClient };
+module.exports = { UUID_RE, COMMAND_RE, CRUMB_RE, SOURCES, LIMITS, QUEUE_FILE, scrub, scrubMessage, scrubStack, errorEvent, sanitizeShape, fineSizeBucket, countBucket, sizeBucket, errorClassOf, formatOf, sanitizeState, newInstallId, createClient };

@@ -436,14 +436,275 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     } finally { await stub.close(); }
   });
 
+  // ------------------------------------------------------------------ reproduction data: scrubber, breadcrumbs, context, fingerprint
+  await test('scrub: messages lose quoted user content but keep code identifiers; URLs, IPs, UUIDs, long numbers', () => {
+    const ctx = { home: '/Users/jane', user: 'jane', fullName: 'Jane Doe', allow: ['tableCell', 'Plate'] };
+    const m = x => diag.scrubMessage(x, ctx);
+    const cases = [
+      [`Unexpected token 'I', "Ivan Horvat" is not valid JSON`, `Unexpected token '<str>', "<str>" is not valid JSON`],
+      [`cannot find sheet 'Plate 2026'`, `cannot find sheet '<str>'`],
+      [`Worksheet name "Plaće – siječanj" exceeds 31 chars`, `Worksheet name "<str>" exceeds 31 chars`],
+      [`Cannot read properties of null (reading 'content')`, `Cannot read properties of null (reading 'content')`],
+      [`Cannot read properties of undefined (reading 'Ivan')`, `Cannot read properties of undefined (reading '<str>')`],
+      [`Cannot destructure property 'attrs' of 'node' as it is undefined.`, `Cannot destructure property 'attrs' of 'node' as it is undefined.`],
+      [`Failed to execute 'insertBefore' on 'Node': The node is not a child`, `Failed to execute 'insertBefore' on 'Node': The node is not a child`],
+      [`Error invoking remote method 'doc:save': Error: EACCES`, `Error invoking remote method 'doc:save': Error: EACCES`],
+      [`Unexpected token '}'`, `Unexpected token '}'`],
+      [`Invalid content for node 'tableCell'`, `Invalid content for node 'tableCell'`],
+      [`Can't open 'Tajno.docx' today`, `Can't open '<file>' today`],
+      ['„Marko Marković“ nije pronađen u «Imenik»', '„<str>“ nije pronađen u «<str>»'],
+      [`template \`Hello ${'x'}\` failed`, 'template `<str>` failed'],
+      ['ENOENT: no such file, open \'/Users/jane/Documents/Ugovor Ivan.docx\'', "ENOENT: no such file, open '<path>'"],
+      ['fetch https://api.example.com/v1/users?email=x&token=abc failed', 'fetch <url> failed'],
+      ['connect ECONNREFUSED 192.168.1.20:8080 and fe80::1ff:fe23:4567:890a', 'connect ECONNREFUSED <ip>:8080 and <ip>'],
+      ['id 3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b row 4111111111111111 IBAN BA391290079401028494', 'id <uuid> row <n> IBAN BA391290079401028494'],
+      ['phone 0038761123456 total 12345', 'phone <n> total 12345'],
+      ['mail jane.doe@example.com', 'mail <email>'],
+      [`reading 'Plate'`, `reading 'Plate'`],
+    ];
+    for (const [input, want] of cases) assert.strictEqual(m(input), want, input);
+    // the stack header is a message; frames are code (positions such as :107:25145 and big minified columns stay)
+    const st = diag.scrubStack(`TypeError: Cannot read properties of null (reading 'content') near "Ivan"\n    at backspaceNextToRun (src/renderer/build/app.js:107:25145)\n    at src/renderer/build/chunk-ABC12345.js:1:1234567`, ctx);
+    assert.strictEqual(st, `TypeError: Cannot read properties of null (reading 'content') near "<str>"\n    at backspaceNextToRun (src/renderer/build/app.js:107:25145)\n    at src/renderer/build/chunk-ABC12345.js:1:1234567`);
+    const ev = diag.errorEvent('renderer', { name: 'SyntaxError', message: `Unexpected token 'J', "Jane's budget" is not valid JSON`, stack: `SyntaxError: Unexpected token 'J', "Jane's budget" is not valid JSON\n    at JSON.parse (<anonymous>)` }, ctx, '2026-12-23T10:00:00.000Z');
+    assert.ok(!/Jane|budget/.test(JSON.stringify(ev)), JSON.stringify(ev));
+  });
+
+  await test('structural context: only safe keys and short identifier-like values survive; size and depth capped', () => {
+    const out = diag.sanitizeShape({
+      app: { channel: 'github', windows: 2, ok: true, none: null, inf: Infinity },
+      'bad key': 1, __proto__x: 2,
+      doc: { format: 'docx', text: 'Dear Ivan, "hello"', path: '/Users/jane/a.docx', mail: 'a@b.ba', counts: { paragraph: 12, table: 1 } },
+      list: ['paragraph', 'tableCell', 'x y', 'it\'s'],
+      deep: { a: { b: { c: { d: 1 } } } },
+      fn: () => 1, sym: Symbol('x'),
+    }, 8192, { home: '/Users/jane' });
+    assert.deepStrictEqual(out, {
+      app: { channel: 'github', windows: 2, ok: true, none: null },
+      doc: { format: 'docx', counts: { paragraph: 12, table: 1 } },
+      list: ['paragraph', 'tableCell', 'x y'],
+      deep: { a: { b: {} } },
+    });
+    assert.strictEqual(diag.sanitizeShape({ big: Array.from({ length: 30 }, (_, i) => 'x'.repeat(70) + i) }, 1000), null);
+    assert.strictEqual(diag.sanitizeShape('text', 1000), null);
+    assert.strictEqual(diag.countBucket(0), '0');
+    assert.strictEqual(diag.countBucket(3), '2-5');
+    assert.strictEqual(diag.countBucket(50000), '>10000');
+    assert.strictEqual(diag.fineSizeBucket(5), '0-10KB');
+    assert.strictEqual(diag.fineSizeBucket(200 * 1024 * 1024), '100MB+');
+  });
+
+  await test('breadcrumbs: ring of 30 in memory, repeats counted, ms before the error, none while off, cleared on opt-out', () => {
+    const c = makeClient();
+    c.client.crumb('key.backspace'); // off: ignored
+    c.client.optIn();
+    for (let i = 0; i < 40; i++) { c.client.crumb('step.' + i); c.tick(10); }
+    for (let i = 0; i < 3; i++) { c.client.crumb('key.backspace'); c.tick(100); }
+    c.client.crumb('Not Valid!');
+    c.client.track('edit.paste-plain');
+    c.tick(50);
+    assert.ok(c.client.error('renderer', new TypeError('boom'), { source: 'uncaught', context: { editor: { selection: 'text' } } }));
+    const ev = c.client.batches()[0].body.events.find(e => e.kind === 'error');
+    assert.strictEqual(ev.crumbs.length, 30);
+    assert.deepStrictEqual(ev.crumbs.slice(-2), [{ a: 'key.backspace', ms: 150, n: 3 }, { a: 'edit.paste-plain', ms: 50 }]);
+    assert.strictEqual(ev.crumbs[0].a, 'step.12');
+    assert.strictEqual(ev.source, 'uncaught');
+    assert.deepStrictEqual(ev.context, { editor: { selection: 'text' } });
+    assert.strictEqual(stubServer.errorExtrasProblem(ev), null);
+    c.client.optOut();
+    c.client.optIn();
+    c.client.error('main', new Error('after'));
+    const ev2 = c.client.batches()[0].body.events.find(e => e.kind === 'error');
+    assert.strictEqual(ev2.crumbs, undefined, 'ring cleared by opt-out');
+  });
+
+  await test('error events: file part (fine size bucket, stage, fingerprint), 32 KB cap drops context first, one report per error object', () => {
+    const c = makeClient();
+    c.client.optIn();
+    const err = new TypeError('x');
+    assert.ok(c.client.error('main', err, { source: 'file', file: { action: 'open', format: '/Users/jane/Plan.XLSX', stage: 'parse.worksheet', size: 300 * 1024, fp: { container: 'zip', parts: { worksheets: 3 }, producer: 'Microsoft Excel' } } }));
+    assert.strictEqual(c.client.error('main', err, { source: 'ipc' }), false, 'same error object once');
+    const ev = c.client.batches()[0].body.events.find(e => e.kind === 'error');
+    assert.deepStrictEqual(ev.file, { action: 'open', format: 'xlsx', stage: 'parse.worksheet', sizeBucket: '100KB-1MB', fp: { container: 'zip', parts: { worksheets: 3 }, producer: 'Microsoft Excel' } });
+    const big = {};
+    for (let i = 0; i < 40; i++) big['k' + i] = Array.from({ length: 30 }, () => 'y'.repeat(60));
+    c.client.error('main', new Error('big'), { context: { a: big } });
+    const ev2 = c.client.batches()[0].body.events.filter(e => e.kind === 'error')[1];
+    assert.strictEqual(ev2.context, undefined); // over 8 KB: dropped by the shape rule
+    assert.ok(Buffer.byteLength(JSON.stringify(ev2)) <= 32768);
+  });
+
+  // a tiny zip writer for the fingerprint tests (stored and deflated entries)
+  function makeZip(entries) {
+    const zlib = require('zlib');
+    const locals = [], central = [];
+    let off = 0;
+    for (const [name, text, deflate] of entries) {
+      const data = Buffer.from(text);
+      const comp = deflate ? zlib.deflateRawSync(data) : data;
+      const n = Buffer.from(name);
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(deflate ? 8 : 0, 8);
+      lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(n.length, 26);
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(deflate ? 8 : 0, 10);
+      ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(off, 42);
+      locals.push(lh, n, comp);
+      central.push(ch, n);
+      off += 30 + n.length + comp.length;
+    }
+    const cd = Buffer.concat(central);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+    end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+    return Buffer.concat([...locals, cd, end]);
+  }
+
+  await test('file fingerprint: xlsx part types, producer, strict, 1904, hidden sheets; never core.xml, names or values', () => {
+    const ff = require('./file-fingerprint');
+    const xlsx = makeZip([
+      ['[Content_Types].xml', '<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.ms-excel.sheet.macroEnabled.main+xml"/></Types>', true],
+      ['_rels/.rels', '<Relationships><Relationship Type="http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>', true],
+      ['docProps/app.xml', '<Properties><Application>Microsoft Excel</Application><AppVersion>16.0300</AppVersion><Company>Ivanova firma d.o.o.</Company></Properties>', true],
+      ['docProps/core.xml', '<cp:coreProperties><dc:creator>Ivan Horvat</dc:creator><dc:title>Plate 2026</dc:title></cp:coreProperties>', true],
+      ['xl/workbook.xml', '<workbook><workbookPr date1904="1"/><sheets><sheet name="Plate 2026" sheetId="1"/><sheet name="Tajno" state="hidden" sheetId="2"/><sheet name="Graf" sheetId="3"/></sheets><definedNames><definedName name="Ivan">Plate!A1</definedName></definedNames></workbook>', true],
+      ['xl/worksheets/sheet1.xml', '<worksheet><c><v>123456789</v></c></worksheet>', true],
+      ['xl/worksheets/sheet2.xml', '<worksheet/>', false],
+      ['xl/chartsheets/sheet1.xml', '<chartsheet/>', false],
+      ['xl/pivotTables/pivotTable1.xml', '<p/>', false],
+      ['xl/tables/table1.xml', '<t/>', false],
+      ['xl/externalLinks/externalLink1.xml', '<e/>', false],
+      ['xl/vbaProject.bin', 'VBA', false],
+      ['customXml/item1.xml', '<x>Ivan</x>', false],
+      ['xl/media/Ivan Horvat photo.png', 'png', false],
+    ]);
+    const fp = ff.fingerprint(xlsx, { format: 'xlsm' });
+    assert.strictEqual(fp.container, 'zip');
+    assert.deepStrictEqual(fp.parts, { worksheets: 2, chartsheets: 1, pivotTables: 1, tables: 1, externalLinks: 1, customXml: 1, media: 1 });
+    assert.ok(fp.has.includes('vbaProject') && fp.has.includes('appProps'));
+    assert.strictEqual(fp.ooxml, 'strict');
+    assert.strictEqual(fp.date1904, true);
+    assert.strictEqual(fp.sheets, 3);
+    assert.strictEqual(fp.hiddenSheets, 1);
+    assert.strictEqual(fp.definedNames, 1);
+    assert.strictEqual(fp.producer, 'Microsoft Excel');
+    assert.strictEqual(fp.producerVersion, '16.0300');
+    assert.strictEqual(fp.mainType, 'ms-excel.sheet.macroEnabled.main+xml');
+    const json = JSON.stringify(fp);
+    assert.ok(!/Ivan|Plate|Tajno|Graf|firma|123456789|photo/.test(json), json);
+    assert.deepStrictEqual(diag.sanitizeShape(fp, 4096), fp, 'a fingerprint passes the shape rule unchanged');
+    // the same from a file on disk, and LibreOffice's long Application string is cut at '$'
+    const file = path.join(tmpRoot, 'x.xlsx');
+    fs.writeFileSync(file, makeZip([['docProps/app.xml', '<Properties><Application>LibreOffice/7.6.4.1$MacOSX_AARCH64 LibreOffice_project/e19e</Application></Properties>', true]]));
+    assert.strictEqual(ff.fingerprint(file).producer, 'LibreOffice/7.6.4.1');
+  });
+
+  await test('file fingerprint: never throws; text encodings, BOM, line endings, csv delimiter; cfb, pdf, broken zips', () => {
+    const ff = require('./file-fingerprint');
+    assert.deepStrictEqual(ff.fingerprint(path.join(tmpRoot, 'missing.xlsx')), { container: 'unknown', fingerprintError: 'ENOENT' });
+    assert.deepStrictEqual(ff.fingerprint(Buffer.alloc(0)), { sizeBucket: '0-10KB', container: 'empty' });
+    let fp = ff.fingerprint(Buffer.from('﻿Ime;Prezime;Plata\r\nIvan;Horvat;1200\r\n'), { format: 'csv' });
+    assert.deepStrictEqual(fp, { sizeBucket: '0-10KB', container: 'text', encoding: 'utf-8', bom: true, lineEndings: 'crlf', delimiter: 'semicolon', quotes: false });
+    fp = ff.fingerprint(Buffer.from([0x49, 0x76, 0x61, 0x6e, 0x20, 0xe8, 0x0a, 0x41, 0x0d, 0x0a]), { format: 'txt' });
+    assert.strictEqual(fp.encoding, '8bit');
+    assert.strictEqual(fp.lineEndings, 'mixed');
+    fp = ff.fingerprint(Buffer.from('<?xml version="1.0" encoding="windows-1250"?>\n<FinalDraft><Content><Paragraph><Text>Ivan</Text></Paragraph></Content></FinalDraft>'), { format: 'fdx' });
+    assert.deepStrictEqual(fp, { sizeBucket: '0-10KB', container: 'text', bom: false, encoding: 'ascii', lineEndings: 'lf', xmlDeclaration: true, declaredEncoding: 'windows-1250' });
+    const cfb = Buffer.alloc(4096);
+    Buffer.from('d0cf11e0a1b11ae1', 'hex').copy(cfb, 0);
+    Buffer.from('EncryptedPackage', 'utf16le').copy(cfb, 1024);
+    assert.deepStrictEqual(ff.fingerprint(cfb), { sizeBucket: '0-10KB', container: 'cfb', encrypted: true, kind: 'encrypted-ooxml' });
+    fp = ff.fingerprint(Buffer.from('%PDF-1.7\n1 0 obj<</Linearized 1>>\ntrailer<</Encrypt 5 0 R>>\n%%EOF\n'));
+    assert.deepStrictEqual(fp, { sizeBucket: '0-10KB', container: 'pdf', pdfVersion: '1.7', encrypted: true, linearized: true, eofMarker: true });
+    assert.deepStrictEqual(ff.fingerprint(Buffer.from('PK\u0003\u0004 truncated')), { sizeBucket: '0-10KB', container: 'zip', zip: 'no-end-record' });
+    const z = makeZip([['a.xml', '<a/>', true]]);
+    z.writeUInt32LE(9999999, z.length - 6); // central directory offset beyond the end
+    assert.strictEqual(ff.fingerprint(z).zip, 'truncated');
+    for (let i = 0; i < 200; i++) { const junk = require('crypto').randomBytes(64 + i); junk.write('PK\u0003\u0004', 0, 'latin1'); ff.fingerprint(junk); } // never throws
+  });
+
+  await test('end to end: a thrown error reaches the local stub with breadcrumbs, context and scrubbed fields; with diagnostics off nothing is sent', async () => {
+    const stub = await stubServer.start();
+    try {
+      const env = { DOKUMENTI_SERVER: stub.base };
+      const off = makeClient({ env, fetchImpl: undefined });
+      off.client.crumb('key.enter');
+      off.client.error('renderer', new TypeError("Cannot read properties of null (reading 'content') in 'Ivan Horvat'"), { source: 'uncaught' });
+      off.client.file({ action: 'open', format: 'xlsx', ok: false, error: new TypeError('x') });
+      assert.deepStrictEqual(await off.client.flush(), { skipped: 'off' });
+      assert.strictEqual(stub.requests.length, 0, 'nothing sent while off');
+      assert.ok(!fs.existsSync(off.client.queueFile));
+
+      const c = makeClient({ env, fetchImpl: undefined });
+      c.client.optIn();
+      c.client.track('insert.image');
+      c.client.crumb('key.backspace'); c.client.crumb('key.backspace');
+      c.tick(120);
+      let thrown;
+      try { null.content; } catch (e) { thrown = e; } // a real TypeError with a real stack
+      thrown.message += " near 'Ivan Horvat' in /Users/jane/Documents/Plan 2026.docx";
+      c.client.error('renderer', thrown, { source: 'uncaught', context: { editor: { selection: { kind: 'text', empty: true, ancestors: ['doc', 'table', 'tableRow', 'tableCell', 'paragraph'] } }, text: 'Ivan Horvat' } });
+      assert.deepStrictEqual(await c.client.flush(), { sent: 1 });
+      const body = stub.requests[stub.requests.length - 1].body;
+      assert.deepStrictEqual(stubServer.checkDiagnostics(body), { accepted: 3, dropped: 0 });
+      const ev = body.events.find(e => e.kind === 'error');
+      assert.deepStrictEqual(ev.crumbs, [{ a: 'insert.image', ms: 120 }, { a: 'key.backspace', ms: 120, n: 2 }]);
+      assert.deepStrictEqual(ev.context.editor.selection.ancestors, ['doc', 'table', 'tableRow', 'tableCell', 'paragraph']);
+      assert.strictEqual(ev.context.text, 'Ivan Horvat'); // a safe-looking string passes the shape rule: providers must never put text there
+      assert.match(ev.message, /^Cannot read properties of null \(reading 'content'\) near '<str>' in '?<path>/);
+      assert.ok(!/jane|Plan 2026/.test(JSON.stringify(body)));
+    } finally { await stub.close(); }
+  });
+
+  await test('support-main: file failures become full reports with a fingerprint (only while on); crashes and failing IPC handlers are reported', async () => {
+    const h = loadSupportMain();
+    const sup = h.support;
+    // off: nothing, and no fingerprint is computed
+    assert.strictEqual(await sup.fileFailure({ action: 'open', format: 'xlsx', error: new TypeError('x'), path: path.join(tmpRoot, 'nope.xlsx') }), false);
+    sup.client.optIn();
+    const file = path.join(tmpRoot, 'Plate Ivan.xlsx');
+    fs.writeFileSync(file, makeZip([['xl/worksheets/sheet1.xml', '<w/>', true], ['docProps/core.xml', '<dc:creator>Ivan</dc:creator>', true]]));
+    const err = new TypeError("Cannot read properties of undefined (reading 'sheets')");
+    err.diagStage = 'parse.workbook';
+    sup.fileEvent({ action: 'open', format: file, ok: false, error: err, size: 200, path: file });
+    await new Promise(r => setTimeout(r, 50));
+    // a failing IPC handler (registered after support-main) is reported with its channel, then rethrown
+    const events = () => sup.client.batches().flatMap(b => b.body.events);
+    let ev = events().find(e => e.kind === 'error' && e.source === 'file');
+    assert.ok(ev, JSON.stringify(events()));
+    assert.deepStrictEqual(ev.file, { action: 'open', format: 'xlsx', stage: 'parse.workbook', sizeBucket: '0-10KB', fp: { sizeBucket: '0-10KB', container: 'zip', entries: 2, parts: { worksheets: 1 }, methods: ['deflate'] } });
+    assert.ok(ev.crumbs.some(c => c.a === 'file.open.fail'));
+    assert.strictEqual(ev.context.app.channel, 'dev');
+    assert.ok(!/Ivan|Plate/.test(JSON.stringify(ev)));
+    // render-process-gone / child-process-gone
+    h.appEvents['render-process-gone']({}, {}, { reason: 'oom', exitCode: 9 });
+    h.appEvents['child-process-gone']({}, { type: 'GPU', reason: 'crashed', exitCode: 1 });
+    h.appEvents['render-process-gone']({}, {}, { reason: 'clean-exit', exitCode: 0 });
+    ev = events().filter(e => e.source === 'render-gone' || e.source === 'child-gone');
+    assert.deepStrictEqual(ev.map(e => [e.name, e.message]), [['RenderProcessGone', 'renderer oom, exit code 9'], ['ChildProcessGone', 'GPU crashed, exit code 1']]);
+    h.ipcHandle('doc:save', async () => { throw new RangeError('disk says no'); });
+    await assert.rejects(() => h.handlers['doc:save']({ sender: {} }), /disk says no/);
+    await new Promise(r => setTimeout(r, 20));
+    ev = events().find(e => e.source === 'ipc');
+    assert.strictEqual(ev.context.ipc, 'doc:save');
+    assert.strictEqual(ev.name, 'RangeError');
+    // the renderer's error IPC carries its context; the test hook's main error is marked 'test'
+    await h.handlers['support:error']({}, { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f (app.js:1:2)', source: 'uncaught', context: { editor: { pages: 3 } } });
+    ev = events().find(e => e.process === 'renderer');
+    assert.deepStrictEqual([ev.source, ev.context.editor.pages, ev.context.app.uiLang], ['uncaught', 3, 'en']);
+    sup.client.optOut();
+  });
+
   // ------------------------------------------------------------------ window placement (support-main.js, fake Electron)
   // Loaded the way the apps load it (generated/: next to the updater's update-core.js, which holds placeWindow).
   function loadSupportMain({ withPlacement = true } = {}) {
     const dir = fs.mkdtempSync(path.join(tmpRoot, 'gen-'));
-    for (const f of ['support-main.js', 'support-server.js', 'feedback-core.js', 'diagnostics-core.js', 'support-strings.json']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
+    for (const f of ['support-main.js', 'support-server.js', 'feedback-core.js', 'diagnostics-core.js', 'file-fingerprint.js', 'support-strings.json']) fs.copyFileSync(path.join(__dirname, f), path.join(dir, f));
     if (withPlacement) fs.copyFileSync(path.join(__dirname, '..', 'update', 'update-core.js'), path.join(dir, 'update-core.js'));
     const all = [];
     const handlers = {};
+    const appEvents = {};
+    let diagState = { asked: true, enabled: false, installId: null };
     let focused = null;
     const rect = b => ({ ...b });
     class FakeBrowserWindow {
@@ -473,7 +734,7 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
       getDisplayMatching: r => (r.x + r.width / 2 < 0 ? LEFT : PRIMARY),
     };
     const electron = {
-      app: { getName: () => 'Tekst', getVersion: () => '1.0.1', isPackaged: false, getPath: () => path.join(dir, 'userData'), getAppPath: () => dir, on() {}, quit() {} },
+      app: { getName: () => 'Tekst', getVersion: () => '1.0.1', isPackaged: false, getPath: () => path.join(dir, 'userData'), getAppPath: () => dir, getLocale: () => 'bs-BA', on: (ev, fn) => { appEvents[ev] = fn; }, quit() {} },
       BrowserWindow: FakeBrowserWindow, ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; } }, shell: { openExternal() {} }, screen,
     };
     const Module = require('module');
@@ -483,7 +744,7 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     let support;
     try {
       support = require(path.join(dir, 'support-main.js'))({ app: 'tekst', pkg: { productName: 'Tekst' }, testMode: true, env: { DOKUMENTI_SERVER: '' },
-        settings: { get: () => ({ asked: true, enabled: false, installId: null }), set() {} } });
+        settings: { get: () => diagState, set: v => { diagState = v; } } });
     } finally {
       Module._load = origLoad;
       // the module hooks process errors for diagnostics; not in this test process
@@ -491,7 +752,7 @@ const fakeFetch = (answers, calls = []) => async (url, init) => {
     }
     const docWin = new FakeBrowserWindow({ width: 1200, height: 772 });
     docWin.b = { x: -2000, y: 100, width: 1200, height: 800 };
-    return { support, handlers, docWin, all, setFocused: w => { focused = w; } };
+    return { support, handlers, appEvents, ipcHandle: (ch, fn) => electron.ipcMain.handle(ch, fn), docWin, all, setFocused: w => { focused = w; } };
   }
 
   await test('windows: report window and first-run prompt open over the app window on its display, not on the primary', () => {

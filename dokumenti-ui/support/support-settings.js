@@ -3,7 +3,13 @@
    by its scripts/sync-ui.js). Global DokumentiSupport:
 
      DokumentiSupport.forwardErrors(invoke)            window error / unhandledrejection -> main (dropped there while
-                                                       diagnostics are off; at most 20 per page)
+                                                       diagnostics are off; at most 20 per page), with the context
+                                                       below; also starts the breadcrumbs (keys, dialogs)
+     DokumentiSupport.setContext(() => ({ … }))        the app's structural context at the time of an error (node
+                                                       types, counts, buckets; never text, values or names). Must be
+                                                       cheap and synchronous; errors in it are ignored.
+     DokumentiSupport.crumb(invoke, 'dialog.find')     an extra breadcrumb (an id /^[a-z0-9._:+-]{1,60}$/)
+     DokumentiSupport.snapshot()                       the context now (main asks for it after a failed file operation)
      DokumentiSupport.track(invoke, 'format.bold')     a usage counter (fire and forget)
      const section = DokumentiSupport.mountDiagnostics(el, invoke)   the Settings "Diagnostics" section in `el`;
                                                        section.refresh() after a language change
@@ -44,26 +50,88 @@
     document.head.append(st);
   }
 
+  // ---- the app's structural context at the time of an error
+  let provider = null;
+  function setContext(fn) { provider = typeof fn === 'function' ? fn : null; }
+  function snapshot() {
+    const out = { page: { visible: document.visibilityState === 'visible', focused: document.hasFocus(), zoom: Math.round((window.devicePixelRatio || 1) * 100) / 100,
+      width: Math.round(window.innerWidth / 100) * 100, height: Math.round(window.innerHeight / 100) * 100 } };
+    if (!provider) return out;
+    try { const c = provider(); if (c && typeof c === 'object') Object.assign(out, c); } catch (e) { out.contextError = String(e && e.name || 'Error').slice(0, 40); }
+    return out;
+  }
+
+  // ---- breadcrumbs: names of actions, never what was typed. Sent to main only while diagnostics are on (asked at
+  // start and whenever the window gets the focus back, e.g. after Settings).
+  const KEYS = { Backspace: 'backspace', Delete: 'delete', Enter: 'enter', Tab: 'tab', Escape: 'escape', ArrowLeft: 'left', ArrowRight: 'right',
+    ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Insert: 'insert', ContextMenu: 'menu' };
+  // a key as a name: 'key.backspace', 'key.shift+left', 'key.mod+z' (mod = ⌘ or Ctrl), 'key.mod+shift+v', 'key.f5';
+  // a character typed without ⌘/Ctrl is only 'key.type' (counted, never which character); IME input 'key.compose'
+  function keyName(e) {
+    if (e.isComposing || e.keyCode === 229) return 'key.compose';
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'Dead', 'Unidentified', 'AltGraph'].includes(e.key)) return null;
+    const mod = e.metaKey || e.ctrlKey;
+    const mods = [mod && 'mod', e.altKey && 'alt', e.shiftKey && 'shift'].filter(Boolean);
+    let k = KEYS[e.key] || (/^F\d{1,2}$/.test(e.key) ? e.key.toLowerCase() : null);
+    if (!k) {
+      if (!mod) return 'key.type';
+      const c = /^(?:Key([A-Z])|Digit(\d))$/.exec(e.code || '');
+      k = c ? (c[1] || c[2]).toLowerCase() : ({ Minus: 'minus', Equal: 'equal', Comma: 'comma', Period: 'period', Slash: 'slash', BracketLeft: 'bracketleft', BracketRight: 'bracketright', Backslash: 'backslash', Semicolon: 'semicolon', Quote: 'quote', Backquote: 'backquote', Space: 'space' })[e.code] || 'other';
+    }
+    return 'key.' + (mods.length ? mods.join('+') + '+' : '') + k;
+  }
+  let crumbsOn = false, crumbsStarted = false;
+  function crumb(invoke, name) {
+    if (!crumbsOn || typeof name !== 'string' || !/^[a-z0-9._:+-]{1,60}$/.test(name)) return;
+    try { Promise.resolve(invoke('support:crumb', name)).catch(() => {}); } catch (e) { /* ignore */ }
+  }
+  const dialogId = el => String(el.id || el.getAttribute('aria-label') && 'unnamed' || el.className || 'dialog').toLowerCase().split(/\s+/)[0].replace(/[^a-z0-9-]/g, '').slice(0, 40) || 'dialog';
+  function startCrumbs(invoke) {
+    if (crumbsStarted) return;
+    crumbsStarted = true;
+    const ask = () => { try { Promise.resolve(invoke('support:diag:on')).then(on => { crumbsOn = on === true; }, () => {}); } catch (e) { /* ignore */ } };
+    ask();
+    window.addEventListener('focus', ask);
+    window.addEventListener('keydown', e => { if (crumbsOn) { const n = keyName(e); if (n) crumb(invoke, n); } }, { capture: true, passive: true });
+    // in-page dialogs: <dialog>, role=dialog and .modal elements shown or hidden (by the hidden attribute or open)
+    const isDialog = el => el && el.nodeType === 1 && (el.tagName === 'DIALOG' || el.getAttribute('role') === 'dialog' || el.getAttribute('role') === 'alertdialog' || el.classList.contains('modal'));
+    try {
+      new MutationObserver(list => {
+        if (!crumbsOn) return;
+        for (const m of list) {
+          const el = m.target;
+          if (!isDialog(el)) continue;
+          const shown = el.tagName === 'DIALOG' ? el.open : !el.hidden;
+          crumb(invoke, 'dialog.' + dialogId(el) + (shown ? '' : '.close'));
+        }
+      }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
+    } catch (e) { /* ignore */ }
+  }
+
   function forwardErrors(invoke) {
     let n = 0;
-    const send = (name, message, stack) => {
+    startCrumbs(invoke);
+    const send = (name, message, stack, source) => {
       if (n >= 20) return;
       n++;
-      try { Promise.resolve(invoke('support:error', { name: String(name || 'Error'), message: String(message || ''), stack: stack ? String(stack) : undefined })).catch(() => {}); } catch (e) { /* ignore */ }
+      let context;
+      try { context = snapshot(); } catch (e) { context = undefined; }
+      try { Promise.resolve(invoke('support:error', { name: String(name || 'Error'), message: String(message || ''), stack: stack ? String(stack) : undefined, source, context })).catch(() => {}); } catch (e) { /* ignore */ }
     };
     window.addEventListener('error', e => {
       const err = e.error;
-      if (err && typeof err === 'object') send(err.name, err.message, err.stack);
-      else if (e.message) send('Error', e.message, '');
+      const test = err && /^Dokumenti diagnostics test/.test(String(err.message || ''));
+      if (err && typeof err === 'object') send(err.name, err.message, err.stack, test ? 'test' : 'uncaught');
+      else if (e.message) send('Error', e.message, '', 'uncaught');
     });
     window.addEventListener('unhandledrejection', e => {
       const r = e.reason;
-      if (r && typeof r === 'object') send(r.name || 'UnhandledRejection', r.message, r.stack);
-      else send('UnhandledRejection', String(r), '');
+      if (r && typeof r === 'object') send(r.name || 'UnhandledRejection', r.message, r.stack, 'rejection');
+      else send('UnhandledRejection', String(r), '', 'rejection');
     });
   }
 
-  function track(invoke, id) {
+  function track(invoke, id) { // usage counter; main also keeps it as a breadcrumb
     try { Promise.resolve(invoke('support:track', id)).catch(() => {}); } catch (e) { /* ignore */ }
   }
 
@@ -92,6 +160,7 @@
       el.querySelector('#dk-diag-switch').addEventListener('change', async e => {
         status = { text: '', error: false };
         d = await invoke('support:diag:set', e.target.checked);
+        if (crumbsStarted) crumbsOn = !!d.enabled;
         render();
       });
       el.querySelector('#dk-diag-details').addEventListener('toggle', async e => {
@@ -119,5 +188,5 @@
     return { refresh, element: el, state: () => d };
   }
 
-  window.DokumentiSupport = { forwardErrors, track, mountDiagnostics };
+  window.DokumentiSupport = { forwardErrors, track, mountDiagnostics, setContext, snapshot, crumb, keyName };
 })();
